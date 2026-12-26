@@ -9,7 +9,8 @@
   uv run tools/pictures.py --build     only build demo.gif and social.png from what was taken before
 
 The scenes are in tools/scenes.json: a name, the commands that bring the screen up, and for the moving demo
-how long to film and which keys to press meanwhile."""
+how long to film and which keys to press meanwhile. A third part of a key is the command that is sent
+instead of the press, for made-up pages that a real press would leave."""
 import argparse, colorsys, json, math, pathlib, sys, time
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
@@ -59,7 +60,8 @@ def take(scenes, port):
         while time.time() - start < s["film"]:
             at = time.time() - start
             while keys and keys[0][0] <= at:
-                t.send("key " + keys.pop(0)[1])
+                k = keys.pop(0)
+                t.send(k[2] if len(k) > 2 else "key " + k[1])
             grab(t).save(folder / f"{n:03} {int((time.time() - start) * 1000):05}.png")
             n += 1
             time.sleep(max(0, .09 - (time.time() - start - at)))
@@ -163,6 +165,8 @@ def film(scenes, back=(10, 12, 18)):
         presses = [k for k in s.get("keys", []) if k[1].startswith("turn")]
         for i, (ms, im) in enumerate(shots):
             end = shots[i + 1][0] if i + 1 < len(shots) else ms + 300
+            if "each" in s:         # full screens take seconds to fetch: show each one this long instead
+                end = ms + s["each"]
             for k in [k for k in presses if k[0] * 1000 <= ms]:
                 turn += 18 * int(k[1].split()[1])
                 presses.remove(k)

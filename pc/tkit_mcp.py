@@ -107,6 +107,7 @@ FREE = {
     "prank": "status names stop",
     "knob": "status",
     "sound": "level show spectrum tuner stop tone metronome note play claps",
+    "flyover": "status columns sky listen stop demo preview units",
     "clock": "status face hours timer stopwatch focus alarms alarm snooze stop weather",
     "battery": "status history page",
     "settings": "show zones clock about",

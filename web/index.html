@@ -252,6 +252,7 @@ body:has(#claude.on) #toast{bottom:calc(var(--bar) + 84px + env(safe-area-inset-
           <div id="dial" role="slider" aria-label="Knob" aria-valuenow="0" tabindex="0"><div class="cap" id="cap"></div></div>
           <div class="side"><button class="round" id="home" aria-label="Home"></button><span>Home</span></div>
         </div>
+        <button class="btn main" id="fly" hidden>Show Flyover here</button>
         <p class="hint" id="hint">Turn the knob with your finger. Tap it to select, hold it for the second choice.</p>
         <form class="row extras" id="typer"><input type="text" id="typed" placeholder="Type for the device" autocomplete="off" maxlength="200"><button class="btn">Send</button><button class="btn" type="button" id="snap" aria-label="Save a picture of the screen"></button></form>
         <div class="list extras" id="caught" hidden></div>
@@ -512,6 +513,7 @@ function showInfo() {
   const a = apps.find(a => a.id === info.app)
   document.documentElement.style.setProperty('--c', a ? a.color : '#e8825a')
   for (const t of document.querySelectorAll('.app')) t.classList.toggle('live', t.dataset.id === info.app)
+  $('#fly').hidden = info.app !== 'flyover'
 }
 const cv = $('#cv').getContext('2d'), img = cv.createImageData(320, 170), px = new Uint32Array(img.data.buffer), N = 320 * 170
 const RGB = new Uint32Array(65536)
@@ -529,7 +531,7 @@ function paint(r) { // triples: count and color, or 0 and how many pixels stay
   return true
 }
 function show() { cv.putImageData(img, 0, 0); $('#wait').hidden = true }
-const watching = () => !document.hidden && (tab === 'screen' || matchMedia('(min-width:920px)').matches)
+const watching = () => !document.hidden && !flyHost && (tab === 'screen' || matchMedia('(min-width:920px)').matches)
 async function pictures() {
   let fresh = true, no = -1
   for (;;) {
@@ -706,7 +708,20 @@ $('#apps').onclick = async e => {
   if ('new' in b.dataset) return newSheet()
   open_(b.dataset.id)
 }
-async function open_(id) { const r = await tell('open ' + id); if (!r.error) { go('screen'); setTimeout(refresh, 250) } }
+async function open_(id) { const r = await tell('open ' + id); if (!r.error) { go('screen'); setTimeout(refresh, 250); if (id === 'flyover') flyover() } }
+let flyHost = null, flyHear = null // Flyover has the whole page while it is open
+async function flyover() {
+  if (flyHost) return
+  flyHost = document.createElement('div')
+  flyHost.style.cssText = 'position:fixed;inset:0;z-index:4;background:var(--bg)'
+  $('#gate').before(flyHost)
+  const closed = () => { window.TKitFlyover?.close(); flyHost?.remove(); flyHost = flyHear = null }
+  try {
+    window.TKitFlyover || await new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'flyover.js'; s.onload = ok; s.onerror = no; document.head.append(s) })
+    TKitFlyover.open(flyHost, { send, data: send, toast, closed, on: f => { flyHear = f; return () => { flyHear = null } } })
+  } catch { closed(); toast('A part of this page did not load. Try again') }
+}
+$('#fly').onclick = flyover
 function newSheet() {
   const s = openSheet(`<h2>New app</h2><div class="list"><button data-a="ask">${icon('spark')}<span class="grow">Ask Claude for it<small>${chat.connected ? 'Say what it should do. It is on the device a few minutes later.' : 'Say what it should do. The Claude app on your phone writes it.'}</small></span></button><button data-a="own">${icon('code')}<span class="grow">Write it yourself<small>In Lua, starting from a small example.</small></span></button></div>`)
   s.querySelector('[data-a=ask]').onclick = () => { if (!chat.connected) return waySheet(way.id ? {} : null); s.close(); go('claude'); $('#q').value = 'Make an app that '; $('#q').focus() }
@@ -1223,6 +1238,7 @@ const SAY = { // event → [icon, title, details], or nothing if it is not worth
 }
 const line = e => { try { return e.event in SAY ? SAY[e.event](e) : ['star', String(e.title || e.text || e.what || e.event), apps.find(a => a.id === e.event)?.title] } catch { return null } }
 function happened(e, old) {
+  if (e.event === 'flyover') { if (!old) flyHear?.(e); return }
   heard = [...heard, { ...e, n: ++heardNo }].slice(-200)
   if (e.event === 'claude') {
     if (e.what === 'answer') { badge('claude'); loadApps() }

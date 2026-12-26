@@ -344,7 +344,7 @@ class PrankApp : public App {
     return micOn = true;
   }
   void listen(uint32_t t) {
-    if (isOpen(soundApp()) || isOpen(lightApp()) || isOpen(claudeApp()) || !mic(true)) return;  // they have the microphone
+    if (isOpen(soundApp()) || isOpen(flyoverApp()) || isOpen(lightApp()) || isOpen(claudeApp()) || !mic(true)) return;  // they have the microphone
     int16_t b[256];
     size_t got = 0;
     for (int k = 0; k < 3 && i2s_read(I2S_NUM_0, b, sizeof b, &got, 0) == ESP_OK && got; k++) {

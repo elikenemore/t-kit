@@ -173,6 +173,10 @@ esp_err_t webGet(httpd_req_t* r) {
 #ifdef HAS_CLAUDE_JS
   if (!strncmp(r->uri, "/claude.js", 10)) return sendBlob(r, "text/javascript; charset=utf-8", CLAUDE_GZ, sizeof CLAUDE_GZ, true);
 #endif
+#ifdef HAS_FLYOVER_JS
+  if (!strncmp(r->uri, "/flyover.js", 11)) return sendBlob(r, "text/javascript; charset=utf-8", FLYOVER_GZ, sizeof FLYOVER_GZ, true);
+  if (!strncmp(r->uri, "/flyover-core.js", 16)) return sendBlob(r, "text/javascript; charset=utf-8", FLYOVER_CORE_GZ, sizeof FLYOVER_CORE_GZ, true);
+#endif
   httpd_resp_set_status(r, "404 Not Found");
   return httpd_resp_send(r, "Not here", 8);
 }

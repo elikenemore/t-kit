@@ -29,6 +29,8 @@ text += array("PAGE_GZ", packed("index.html"))
 text += array("GUEST_GZ", packed("guest.html"))
 if os.path.exists(os.path.join(web, "claude.js")):
     text += "#define HAS_CLAUDE_JS 1\n" + array("CLAUDE_GZ", packed("claude.js"))
+if os.path.exists(os.path.join(web, "flyover.js")) and os.path.exists(os.path.join(web, "flyover-core.js")):
+    text += "#define HAS_FLYOVER_JS 1\n" + array("FLYOVER_GZ", packed("flyover.js")) + array("FLYOVER_CORE_GZ", packed("flyover-core.js"))
 text += array("ICON_PNG", read("icon.png")) + array("MANIFEST", read("manifest.webmanifest"))
 out = os.path.join(project, "src", "page.gen.h")
 old = open(out).read() if os.path.exists(out) else ""

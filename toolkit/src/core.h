@@ -12,7 +12,7 @@
 using fs::File;  // TFT_eSPI hides the global one
 
 #define FW_NAME "T-Kit"
-#define FW_VERSION "2.1.0"
+#define FW_VERSION "2.2.0"
 
 // ---------------------------------------------------------------- input
 struct Input {

@@ -397,26 +397,24 @@ void run(Client& from, const String& line) {
 
 // ---------------------------------------------------------------- USB
 namespace {
-// Waits for room before each piece: the USB driver throws away what does not fit when the PC is slow to read.
+// Straight into the USB hardware, 64 bytes at a time. Arduino's Serial drops packets when a busy chip makes it think
+// for a moment that the cable was pulled.
 bool usbPut(const void* data, size_t n) {
   const uint8_t* p = (const uint8_t*)data;
-  uint32_t moved = millis();
-  for (size_t room, before = 0; n;) {
-    room = Serial.availableForWrite();
-    if (room != before) moved = millis();
-    before = room;
-    size_t w = min<size_t>(n, 1024);
-    if (room < w) {
-      if (millis() - moved > 300) return false;  // nobody is reading
+  usb_serial_jtag_ll_disable_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);
+  for (uint32_t moved = millis(); n;) {
+    uint32_t w = usb_serial_jtag_ll_txfifo_writable() ? usb_serial_jtag_ll_write_txfifo(p, min<size_t>(n, 64)) : 0;
+    if (w) {
       usb_serial_jtag_ll_txfifo_flush();
-      delay(1);
-      continue;
+      p += w;
+      n -= w;
+      moved = millis();
+    } else {
+      uint32_t still = millis() - moved;
+      if (still > 300) return false;  // nobody is reading
+      if (still > 2) delay(1);
+      else delayMicroseconds(10);
     }
-    if (Serial.write(p, w) != w) return false;
-    p += w;
-    n -= w;
-    moved = millis();
-    before = 0;
   }
   return true;
 }

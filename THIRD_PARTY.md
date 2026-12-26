@@ -22,6 +22,18 @@ T-Kit's own code is under the [MIT license](LICENSE). The finished firmware also
 
 The full texts of the longer licenses are in [LICENSES](LICENSES).
 
+## Data from the internet
+
+Nothing of this is part of the firmware. The T-Embed asks for it when you use the app.
+
+| Service | Used for | Terms |
+|---|---|---|
+| [adsb.fi](https://adsb.fi) | Flights, in Flyover | Personal, non-commercial use only, with a link to adsb.fi |
+| [adsb.lol](https://adsb.lol) | Flights, when adsb.fi does not answer | ODbL 1.0 |
+| [Open-Meteo](https://open-meteo.com) | Weather, towns, height of the land | CC BY 4.0, the free service is for non-commercial use |
+| [ipwho.is](https://ipwho.is) | A rough start area, only if you choose it | See their site |
+| [radio-browser.info](https://www.radio-browser.info) | Radio stations | See their site |
+
 ## Swapping a library
 
 The LGPL lets you change those libraries and use your own version in T-Kit. All the source needed for that is public: change the version in `toolkit/platformio.ini`, or put your copy in `toolkit/lib`, then run `pio run -t upload` in `toolkit`. The versions are fixed, so a release can be built again from its tag.

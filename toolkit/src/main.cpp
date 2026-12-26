@@ -35,7 +35,7 @@ void setup() {
   coreBegin();
   shelve(SIGNALS, {rfApp(), sensorsApp(), wifiApp(), bleApp(), irApp(), nfcApp()});
   shelve(CONNECT, {guestApp(), extenderApp(), claudeApp(), linkApp(), smartApp(), createApp(), knobApp()});
-  shelve(TOOLS, {soundApp(), clockApp(), batteryApp(), settingsApp()});
+  shelve(TOOLS, {soundApp(), flyoverApp(), clockApp(), batteryApp(), settingsApp()});
   shelve(PLAY, {radioApp(), lightApp(), gameApp(), prankApp()});
   scripts::begin();
   canvas.fillSprite(col::bg);

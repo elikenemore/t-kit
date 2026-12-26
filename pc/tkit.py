@@ -373,8 +373,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/icon.png":
             with open(os.path.join(WEB, "icon.png"), "rb") as f:
                 return self.reply(f.read(), "image/png")
-        if u.path == "/claude.js":
-            with open(os.path.join(WEB, "claude.js"), encoding="utf-8") as f:
+        if u.path in ("/claude.js", "/flyover.js", "/flyover-core.js"):
+            with open(os.path.join(WEB, u.path[1:]), encoding="utf-8") as f:
                 return self.reply(f.read(), "text/javascript; charset=utf-8")
         if u.path == "/frame":  # 320x170, two bytes a pixel, high byte first. no=<number you have> waits up to 2 s for another, now=1 looks at the device once more
             l.viewer = time.time()

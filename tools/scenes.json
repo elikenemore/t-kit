@@ -15,11 +15,13 @@
       "claude answer $id {\"text\":\"Done. Focus is in your apps: turn the knob to set the minutes, press to start.\",\"app\":\"focus\"}"],
       "settle": 1.5, "color": "#e2855e", "film": 2.6},
     {"name": "sound", "do": ["open sound", "sound demo 4"], "color": "#7ddc5a", "film": 2.6},
+    {"name": "flyover", "do": ["open flyover", "flyover preview 2"], "color": "#ff9654", "film": 5.0, "each": 1900, "keys": [[1.4, "turn 1", "flyover preview 3"], [2.8, "turn 1", "flyover preview 4"]]},
+    {"name": "flyover-map", "do": ["open flyover", "flyover preview 4"], "color": "#ff9654"},
     {"name": "guests", "do": ["open guests", "guests preview 43"], "color": "#ff7a5c", "film": 2.6},
     {"name": "extend", "do": ["open extend", "extend preview 6"], "color": "#818cf8", "film": 2.4},
     {"name": "lights", "do": ["open smart", "smart demo 28"], "color": "#b070ff", "film": 2.4, "keys": [[0.5, "turn 2"], [0.9, "turn 3"], [1.3, "turn 3"], [1.7, "turn 3"]]},
     {"name": "prank", "do": ["open prank", "prank demo 5"], "color": "#a3e635"}
   ],
-  "film": ["rf", "guests", "ble", "lights", "ir", "create", "sound", "radio", "claude"],
+  "film": ["rf", "guests", "flyover", "ble", "lights", "ir", "create", "sound", "radio", "claude"],
   "social": ["rf", "ble", "guests", "lights", "radio", "claude"]
 }
