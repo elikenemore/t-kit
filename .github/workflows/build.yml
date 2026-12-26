@@ -1,0 +1,92 @@
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.platformio
+            toolkit/.pio/libdeps
+          key: pio-${{ runner.os }}-${{ hashFiles('toolkit/platformio.ini') }}
+      - run: pip install platformio==6.2.0 'esptool>=5,<6'
+      - run: pio run -d toolkit
+      - name: Collect the files
+        run: |
+          B=toolkit/.pio/build/tkit
+          mkdir -p dist
+          cp $B/bootloader.bin $B/partitions.bin $B/firmware.bin dist/
+          cp ~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin dist/
+          python -m esptool --chip esp32s3 merge-bin -o dist/tkit-full.bin 0x0 dist/bootloader.bin 0x8000 dist/partitions.bin 0xe000 dist/boot_app0.bin 0x10000 dist/firmware.bin
+          tar -czf dist/libraries-source.tar.gz -C toolkit .pio/libdeps/tkit lib
+      - uses: actions/upload-artifact@v7
+        with:
+          name: firmware
+          path: dist/
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: firmware
+          path: dist
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            dist/tkit-full.bin
+            dist/firmware.bin
+            dist/libraries-source.tar.gz
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+
+  pages:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: firmware
+          path: bins
+      - name: Put the site together
+        run: |
+          cp bins/bootloader.bin bins/partitions.bin bins/boot_app0.bin bins/firmware.bin site/
+          mkdir -p site/app && cp web/* site/app/ && cp web/icon.png site/
+          cp -r docs/shots site/shots
+          V=$(sed -n 's/.*FW_VERSION "\(.*\)".*/\1/p' toolkit/src/core.h)
+          sed -i "s/\"version\": \".*\"/\"version\": \"$V\"/" site/manifest.json
+          sed -i "s/VERSION/$V/g" site/index.html
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v5

@@ -1,0 +1,21 @@
+{
+  "scenes": [
+    {"name": "rf", "do": ["open rf", "rf demo 2"], "color": "#ff9d3b", "film": 2.6},
+    {"name": "fob", "do": ["open rf", "rf demo 9"], "color": "#ff9d3b"},
+    {"name": "sensors", "do": ["open sensors", "sensors demo 1"], "color": "#4fd08a", "film": 2.4, "keys": [[0.8, "turn 1"], [1.5, "turn 1"]]},
+    {"name": "ble", "do": ["open ble", "ble demo 1"], "color": "#5b8cff", "film": 2.8, "keys": [[0.9, "turn 1"], [1.8, "turn 1"]]},
+    {"name": "wifi", "do": ["open wifi", "settings wifi demo 4"], "color": "#39c6e8", "film": 2.4, "keys": [[0.8, "turn 1"], [1.5, "turn 1"]]},
+    {"name": "smart", "do": ["open smart", "smart demo 11"], "color": "#b070ff", "film": 2.4, "keys": [[0.7, "turn 1"], [1.4, "turn 1"]]},
+    {"name": "ir", "do": ["open ir", "ir demo 3"], "color": "#ff5c6c", "film": 2.4, "keys": [[0.7, "turn 1"], [1.4, "turn 1"]]},
+    {"name": "radio", "do": ["open radio", "radio demo 1"], "color": "#ff6fae", "film": 2.8},
+    {"name": "nfc", "do": ["open nfc", "nfc demo 6"], "color": "#37d2b0"},
+    {"name": "create", "do": ["open create", "create demo 7"], "color": "#ffc83d", "film": 2.4, "keys": [[0.6, "turn 1"], [1.1, "turn 1"], [1.6, "turn 1"]]},
+    {"name": "claude", "do": ["claude clear", "claude relay", "open claude",
+      "claude ask Make me a focus timer with a ring that fills up", "claude doing $id Writing the app", "wait 0.5",
+      "claude answer $id {\"text\":\"Done. Focus is in your apps: turn the knob to set the minutes, press to start.\",\"app\":\"focus\"}"],
+      "settle": 1.5, "color": "#e2855e", "film": 2.6},
+    {"name": "sound", "do": ["open sound", "sound demo 4"], "color": "#7ddc5a", "film": 2.6}
+  ],
+  "film": ["rf", "sensors", "ble", "smart", "ir", "create", "sound", "radio", "claude"],
+  "social": ["rf", "ble", "smart", "create", "radio", "claude"]
+}

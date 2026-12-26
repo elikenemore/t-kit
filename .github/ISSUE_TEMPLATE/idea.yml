@@ -1,0 +1,7 @@
+name: Idea
+description: Something T-Kit should do
+labels: [idea]
+body:
+  - type: textarea
+    attributes: { label: "What would you use it for?" }
+    validations: { required: true }

@@ -1,0 +1,1164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0a0c12">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="T-Kit">
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<title>T-Kit</title>
+<style>
+:root{--bg:#0a0c12;--panel:#141824;--panel2:#1e2434;--line:#2a3146;--text:#eef2fa;--dim:#96a0b6;--good:#4ade80;--warn:#fbbf24;--bad:#ff7b7b;--c:#e8825a;--bar:58px;
+  color-scheme:dark;font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{background:var(--bg);color:var(--text);overflow:hidden;overscroll-behavior:none}
+button,input,textarea,select{font:inherit;color:inherit}
+button{background:none;border:0;padding:0;cursor:pointer;text-align:inherit;touch-action:manipulation}
+[hidden]{display:none!important}
+:focus-visible{outline:2px solid var(--c);outline-offset:2px}
+h2{font-size:1.02rem;font-weight:650;margin:26px 0 10px}
+h2:first-child{margin-top:4px}
+#remotes>div:not(:empty)~div>h2:first-child{margin-top:26px}
+p{color:var(--dim);text-wrap:pretty}
+svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+
+#app{height:100dvh;display:grid;grid-template-rows:auto 1fr auto;padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left)}
+header{display:flex;align-items:center;gap:10px;padding:10px 16px;min-height:52px}
+header b{font-size:1.12rem;font-weight:700}
+header .now{color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
+.pill{display:flex;align-items:center;gap:7px;color:var(--dim);font-size:.88rem;font-variant-numeric:tabular-nums;white-space:nowrap}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--bad)}
+.dot.on{background:var(--good)}
+.cell{width:25px;height:12px;border:1.5px solid var(--dim);border-radius:3px;padding:1.5px;position:relative}
+.cell:after{content:"";position:absolute;right:-4px;top:2.5px;width:2px;height:4px;background:var(--dim);border-radius:1px}
+.cell i{display:block;height:100%;background:var(--good);border-radius:1px}
+main{min-height:0;position:relative}
+section{position:absolute;inset:0;overflow-y:auto;padding:4px 16px 28px;display:none;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+section.on{display:block}
+nav{display:flex;border-top:1px solid var(--line);background:var(--bg);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;height:var(--bar);display:grid;place-content:center;justify-items:center;gap:2px;color:var(--dim);font-size:.75rem;position:relative;white-space:nowrap}
+nav button[aria-selected=true]{color:var(--text)}
+nav button[aria-selected=true] svg{color:var(--c)}
+nav .badge{position:absolute;top:8px;left:calc(50% + 8px);width:9px;height:9px;border-radius:50%;background:var(--c);border:2px solid var(--bg);box-sizing:content-box}
+
+/* the device */
+#screen{padding-top:2px;text-align:center}
+.stage{display:flex;flex-direction:column;align-items:center;min-height:100%;gap:18px;justify-content:space-evenly;max-width:640px;margin:auto}
+.glass{width:100%;border-radius:16px;background:#000;border:1px solid var(--line);padding:8px;position:relative;touch-action:none;cursor:ns-resize}
+.glass canvas{display:block;width:100%;image-rendering:pixelated;border-radius:7px;aspect-ratio:320/170}
+.glass .wait{position:absolute;inset:8px;display:grid;place-content:center;background:#07090e;border-radius:7px;color:var(--dim)}
+.pad{display:flex;align-items:center;justify-content:center;gap:clamp(14px,6vw,34px);width:100%}
+.side{display:grid;gap:12px;justify-items:center}
+.round{width:60px;height:60px;border-radius:50%;background:var(--panel2);display:grid;place-items:center;transition:transform .08s,background .15s}
+.round:active{transform:scale(.93);background:var(--line)}
+.side span{font-size:.8rem;color:var(--dim);margin-top:-6px}
+#dial{width:min(50vw,100vw - 184px,236px,34dvh);aspect-ratio:1;border-radius:50%;position:relative;background:var(--panel);touch-action:none;cursor:grab;flex:none}
+#dial .led{position:absolute;inset:0;pointer-events:none}
+#dial .led:after{content:"";position:absolute;left:50%;top:4.5%;width:9.5%;height:9.5%;margin-left:-4.75%;border-radius:50%;background:var(--l);opacity:.85}
+#dial .cap{position:absolute;inset:21%;border-radius:50%;background:#edf1fa;transition:transform .09s}
+#dial .cap:after{content:"";position:absolute;left:50%;top:11%;width:17%;height:17%;margin-left:-8.5%;border-radius:50%;background:var(--c)}
+#dial.down .cap{scale:.95}
+#dial.held .cap{background:var(--c)}
+#dial.held .cap:after{background:#fff}
+.hint{font-size:.88rem;max-width:34ch}
+.row{display:flex;gap:8px;align-items:center}
+.row>input,.row>textarea,.row>select{flex:1;min-width:0}
+input[type=text],input[type=password],input[inputmode],textarea,select{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:11px 13px;width:100%;font-size:16px}
+input::placeholder,textarea::placeholder{color:#7d879e}
+.btn{background:var(--panel2);border-radius:12px;padding:11px 16px;font-weight:600;white-space:nowrap;text-align:center;min-height:46px}
+.btn .i{display:block}
+.btn:active{background:var(--line)}
+.btn.main{background:var(--c);color:#14090a}
+.btn.bad{color:var(--bad)}
+.btn:disabled{opacity:.45}
+.extras{width:100%;max-width:480px}
+
+/* lists */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.app{background:var(--panel);border-radius:14px;padding:13px;display:grid;gap:3px;align-content:start;min-height:108px;position:relative;width:100%}
+.app svg.i{color:var(--c);width:27px;height:27px;margin-bottom:5px}
+.app b{font-weight:650}
+.app small{color:var(--dim);font-size:.82rem;line-height:1.35}
+.app.live{box-shadow:inset 0 0 0 1.5px var(--c)}
+.more{position:absolute;right:2px;top:2px;width:44px;height:44px;display:grid;place-items:center;color:var(--dim);border-radius:10px}
+.tile{position:relative;display:grid}
+.list{background:var(--panel);border-radius:14px;overflow:hidden}
+.list>*{display:flex;align-items:center;gap:12px;width:100%;padding:12px 14px;min-height:52px;border-top:1px solid var(--line)}
+.list>*:first-child{border-top:0}
+.list .grow{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.list small{color:var(--dim);display:block;overflow:hidden;text-overflow:ellipsis}
+.list button:active{background:var(--panel2)}
+.list label.grow{flex:0 0 38%}
+.list output{color:var(--dim);font-variant-numeric:tabular-nums;min-width:3.4em;text-align:right}
+input[type=range]{flex:1;accent-color:var(--c);min-width:0;height:28px}
+input[type=checkbox]{appearance:none;width:46px;height:28px;border-radius:14px;background:var(--line);position:relative;transition:background .15s;flex:none;cursor:pointer}
+input[type=checkbox]:after{content:"";position:absolute;left:3px;top:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:left .15s}
+input[type=checkbox]:checked{background:var(--c)}
+input[type=checkbox]:checked:after{left:21px}
+.bars{display:flex;align-items:flex-end;gap:2px;height:16px;flex:none}
+.bars i{width:4px;border-radius:1px;background:var(--line)}
+.bars i.on{background:var(--good)}
+.seg{display:flex;background:var(--panel);border-radius:12px;padding:4px;gap:4px;margin-bottom:10px}
+.seg button{flex:1;text-align:center;padding:9px 4px;border-radius:9px;color:var(--dim);font-size:.92rem}
+.seg button.on{background:var(--panel2);color:var(--text);font-weight:600}
+.note{font-size:.9rem;margin:8px 2px 0}
+
+/* remotes */
+.pick{flex:1;min-width:0;display:flex;align-items:center;gap:12px;align-self:stretch}
+.list svg.i{color:var(--c)}
+.round.small{width:44px;height:44px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.chips button{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:8px 14px;font-size:.92rem;min-height:40px}
+.chips button.on{border-color:var(--c)}
+dialog .chips button{background:var(--panel2)}
+.remote{display:grid;gap:12px;justify-content:center}
+.remote>div{display:flex;gap:12px;justify-content:center}
+.remote button{width:clamp(58px,19vw,74px);height:52px;border-radius:16px;background:var(--panel2);display:grid;place-items:center;font-weight:600;touch-action:none;user-select:none}
+.remote .cross button{width:66px;height:66px;border-radius:50%}
+.remote .cross{margin:-3px 0}
+.remote button:active,.keys button:active{background:var(--c);color:#14090a}
+.remote .ok{background:var(--c);color:#14090a}
+.remote .power{color:var(--bad)}
+.keys{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:10px}
+.keys .btn{min-height:58px;white-space:normal;touch-action:none;user-select:none}
+.degrees{display:flex;align-items:center;justify-content:center;gap:26px;margin:18px 0}
+.degrees b{font-size:3.2rem;font-weight:650;min-width:2.4em;text-align:center;font-variant-numeric:tabular-nums}
+.degrees .round{text-align:center;font-size:1.7rem}
+dialog .seg{background:var(--bg)}
+.swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(44px,1fr));gap:10px;margin-top:14px;justify-items:center}
+.swatches>*{width:44px;height:44px;border-radius:50%;overflow:hidden;position:relative}
+.swatches label{background:conic-gradient(red,#ff0,#0f0,#0ff,#00f,#f0f,red)}
+.swatches input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+#caught{text-align:left}
+
+/* chat */
+#claude.on{display:grid;grid-template:1fr auto/minmax(0,1fr);padding:0}
+#log{overflow-y:auto;padding:8px 16px 14px;display:flex;flex-direction:column;gap:12px;min-height:0}
+#log>:first-child{margin-top:auto}
+.me{align-self:flex-end;background:var(--panel2);padding:10px 14px;border-radius:16px 16px 4px 16px;max-width:85%;overflow-wrap:anywhere}
+.it{max-width:92%;overflow-wrap:anywhere;color:var(--text);white-space:pre-wrap}
+.it .btn{display:inline-flex;gap:8px;align-items:center;margin-top:10px}
+.busy{display:flex;align-items:center;gap:12px;color:var(--dim)}
+.busy .grow{flex:1}
+.spark{width:22px;height:22px;color:#e8825a;animation:spin 3s linear infinite}
+@keyframes spin{to{rotate:360deg}}
+.askbox{background:#2b2411;border:1px solid #6b5518;border-radius:16px;padding:14px;display:grid;gap:10px}
+.askbox code{background:#17140a;border-radius:8px;padding:7px 10px;color:var(--warn);overflow-wrap:anywhere;font-size:.9rem}
+.askbox .btn{flex:1}
+.hello{text-align:center;display:grid;gap:10px;justify-items:center;padding:16px 0;margin:auto}
+.hello .spark{width:64px;height:64px;animation-duration:24s}
+.hello.off .spark{color:var(--line);animation:none}
+.hello b{font-size:1.3rem;font-weight:680}
+.hello p{max-width:38ch}
+.ideas{display:flex;gap:8px;overflow-x:auto;padding:2px 16px 8px;scrollbar-width:none}
+.ideas button{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:8px 14px;white-space:nowrap;font-size:.92rem}
+.say{padding:6px 12px 12px}
+.say textarea{resize:none;max-height:130px;min-height:46px;height:46px;border-radius:23px;padding:11px 18px}
+.send{width:46px;height:46px;border-radius:50%;background:var(--c);color:#14090a;display:grid;place-items:center;flex:none}
+.send:disabled{background:var(--panel2);color:var(--dim)}
+
+/* connect, sheets, toasts */
+#gate{position:fixed;inset:0;background:var(--bg);display:grid;place-items:center;padding:24px;z-index:5;overflow:auto}
+#gate>div{max-width:380px;width:100%;display:grid;gap:14px;text-align:center;justify-items:stretch}
+#gate img{width:112px;height:112px;border-radius:26px;margin:0 auto 4px}
+#gate h1{font-size:1.55rem;font-weight:700;letter-spacing:-.01em}
+#gate input{text-align:center;font-size:1.7rem;letter-spacing:.3em;font-variant-numeric:tabular-nums;padding-left:calc(13px + .3em)}
+dialog{border:0;background:var(--panel);color:var(--text);border-radius:20px 20px 0 0;padding:20px 16px calc(20px + env(safe-area-inset-bottom));width:100%;max-width:640px;margin:auto auto 0;max-height:88dvh}
+dialog::backdrop{background:#0009}
+dialog .list{background:var(--panel2)}
+dialog h2{margin-top:0}
+dialog textarea.code{font:13px/1.5 ui-monospace,Consolas,monospace;height:52dvh;white-space:pre;tab-size:2;margin-bottom:10px;background:var(--bg)}
+#toast{position:fixed;left:50%;bottom:calc(var(--bar) + 22px + env(safe-area-inset-bottom));translate:-50% 0;background:#f1f4fb;color:#10131c;border-radius:12px;padding:10px 16px;font-weight:550;opacity:0;pointer-events:none;transition:opacity .2s;z-index:9;max-width:88vw}
+#toast.on{opacity:1}
+
+@media (min-width:920px){
+  #app{grid-template:auto 1fr/minmax(400px,46%) 1fr;grid-template-areas:"h h" "s m";max-width:1360px;margin:auto}
+  header{grid-area:h;padding:14px 24px}
+  nav{order:1;border:0;grid-area:h;justify-self:end;width:auto;margin-right:210px;align-items:center;background:none;padding:0}
+  nav button{display:flex;align-items:center;height:40px;padding:0 14px;gap:8px;font-size:.95rem;border-radius:10px}
+  nav button[aria-selected=true]{background:var(--panel)}
+  nav button[data-tab=screen]{display:none}
+  nav .badge{left:26px;top:6px}
+  header .now{max-width:240px}
+  header .push{flex:1}
+  main{display:contents}
+  main section{position:static;grid-area:m;padding:8px 28px 28px}
+  main #screen{display:block;grid-area:s;border-right:1px solid var(--line);padding:8px 28px 28px}
+  #dial{width:min(230px,32dvh)}
+  #claude.on{padding:0 12px}
+  dialog{border-radius:20px;margin:auto}
+  #toast{bottom:28px}
+}
+@media (max-height:560px) and (max-width:919px){ /* phone on its side */
+  .hello .spark{display:none}
+  .stage{flex-direction:row;gap:16px;max-width:none}
+  .glass{width:auto;flex:1;max-width:calc((100dvh - 130px)*1.88)}
+  .pad{width:auto;gap:12px}.extras,.stage .hint{display:none}
+  #dial{width:min(22vw,46dvh)}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <b>T-Kit</b><span class="now" id="now"></span><span class="push"></span>
+    <span class="pill"><i class="dot" id="dot"></i><span id="via"></span></span>
+    <span class="pill" id="batt" hidden><span id="pct"></span><span class="cell"><i></i></span></span>
+  </header>
+  <main>
+    <section id="screen" class="on">
+      <div class="stage">
+        <div class="glass" id="glass"><canvas id="cv" width="320" height="170" aria-label="What the T-Embed shows"></canvas><div class="wait" id="wait">Waiting for the picture</div></div>
+        <div class="pad">
+          <div class="side"><button class="round" id="back" aria-label="Back"></button><span>Back</span></div>
+          <div id="dial" role="slider" aria-label="Knob" aria-valuenow="0" tabindex="0"><div class="cap" id="cap"></div></div>
+          <div class="side"><button class="round" id="home" aria-label="Home"></button><span>Home</span></div>
+        </div>
+        <p class="hint" id="hint">Turn the knob with your finger. Tap it to select, hold it for the second choice.</p>
+        <form class="row extras" id="typer"><input type="text" id="typed" placeholder="Type for the device" autocomplete="off" maxlength="200"><button class="btn">Send</button><button class="btn" type="button" id="snap" aria-label="Save a picture of the screen"></button></form>
+        <div class="list extras" id="caught" hidden></div>
+      </div>
+    </section>
+    <section id="remotes"></section>
+    <section id="apps"></section>
+    <section id="claude"><div id="log"></div><div><div class="ideas" id="ideas"></div><form class="row say" id="say"><textarea id="q" rows="1" maxlength="900" placeholder="Ask for an app or a change" aria-label="Your question"></textarea><button class="send" aria-label="Send"></button></form></div></section>
+        <section id="setup"></section>
+  </main>
+  <nav role="tablist" id="nav"></nav>
+</div>
+<div id="gate"><div id="gatein"></div></div>
+<dialog id="sheet"></dialog>
+<div id="toast" role="status"></div>
+<script>
+'use strict'
+const $ = s => document.querySelector(s), PC = !!window.TKIT_PC, Q = new URLSearchParams(location.search)
+const store = { get: k => { try { return localStorage.getItem('tkit.' + k) } catch { return null } }, set(k, v) { try { localStorage.setItem('tkit.' + k, v) } catch {} } }
+const sleep = ms => new Promise(r => setTimeout(r, ms))
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt()};`)
+
+// ------------------------------------------------ icons, in the order of the firmware's list
+const NAMES = 'radio nfc ir wifi ble knob sound light clock battery game gear phone spark code plus home music sensor key star heart dice chart chat tv flame headphones mouse keyboard watch tag laptop car speaker door'.split(' ')
+const PATHS = {
+  radio: 'M12 13v8M8.5 21h7M12 11.5v.01M8 15.5a5.6 5.6 0 0 1 0-8M16 7.5a5.6 5.6 0 0 1 0 8M5.2 18.3a9.6 9.6 0 0 1 0-13.6M18.8 4.7a9.6 9.6 0 0 1 0 13.6',
+  nfc: 'M4 5h16v14H4zM8 15V9.5l5 5V9M16 8.5v7', ir: 'M5 9v6a2 2 0 0 0 2 2h4V7H7a2 2 0 0 0-2 2zM11 9.5a2.5 2.5 0 0 1 0 5M16 8a5.7 5.7 0 0 1 0 8M19 5.5a9.6 9.6 0 0 1 0 13',
+  wifi: 'M2.5 9a14 14 0 0 1 19 0M5.8 12.6a9 9 0 0 1 12.4 0M9 16.1a4.3 4.3 0 0 1 6 0M12 19.5v.01', ble: 'M7 7.5l10 9-5 4.5V3l5 4.5-10 9',
+  knob: 'M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM12 8V4.5', sound: 'M4 10v4M8 6.5v11M12 3.5v17M16 7.5v9M20 10v4',
+  light: 'M9 18h6M10 21h4M8.5 15.2a6 6 0 1 1 7 0c-.6.5-.8 1.2-.8 2.8H9.3c0-1.6-.2-2.3-.8-2.8z', clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3.3 2',
+  battery: 'M3 8h15v8H3zM21 11v2M6 11v2M9 11v2M12 11v2', game: 'M7 8h10a4 4 0 0 1 4 4.6l-.5 3a2.3 2.3 0 0 1-4.1 1L15 15H9l-1.4 1.6a2.3 2.3 0 0 1-4.1-1L3 12.6A4 4 0 0 1 7 8zM8 10.5v3M6.5 12h3M16.5 11.5v.01',
+  gear: 'M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM12 3v2.5M12 18.5V21M21 12h-2.5M5.5 12H3M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8M18.4 18.4l-1.8-1.8M7.4 7.4L5.6 5.6',
+  phone: 'M8 3h8a1.5 1.5 0 0 1 1.5 1.5v15A1.5 1.5 0 0 1 16 21H8a1.5 1.5 0 0 1-1.5-1.5v-15A1.5 1.5 0 0 1 8 3zM11 18h2', spark: 'M12 3v7M12 14v7M3 12h7M14 12h7M5.6 5.6l5 5M13.5 13.5l5 5M18.4 5.6l-5 5M10.5 13.5l-5 5',
+  code: 'M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14', plus: 'M12 5v14M5 12h14', home: 'M4 11.5L12 4l8 7.5M6 10v10h12V10M10 20v-5h4v5', music: 'M9 18V5.5l11-2V16M9 18a2.7 2.7 0 1 1-5.4 0A2.7 2.7 0 0 1 9 18zM20 16a2.7 2.7 0 1 1-5.4 0 2.7 2.7 0 0 1 5.4 0z',
+  sensor: 'M10 14.5V5a2 2 0 1 1 4 0v9.5a4 4 0 1 1-4 0zM12 9v8', key: 'M8 19a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zM11.3 11.3L19.5 3M16 6.5l3 3', star: 'M12 3.5l2.6 5.5 6 .8-4.4 4.2 1.1 6L12 17l-5.3 3 1.1-6L3.4 9.8l6-.8z',
+  heart: 'M12 20S3.5 15 3.5 9.2A4.5 4.5 0 0 1 12 7a4.5 4.5 0 0 1 8.5 2.2C20.5 15 12 20 12 20z', dice: 'M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM8.5 8.5v.01M15.5 15.5v.01M12 12v.01M15.5 8.5v.01M8.5 15.5v.01',
+  chart: 'M4 4v16h16M7.5 15l3.5-4 3 2.5L19 7.5', chat: 'M4 5h16v11h-9l-4.5 4v-4H4z', tv: 'M3 6h18v11H3zM8 20.5h8', flame: 'M12 21a6.5 6.5 0 0 0 6.5-6.5c0-4.5-4-6-4.5-11-3 1.5-4.5 4.5-4 7.5-1-.5-1.7-1.5-2-2.5a8.5 8.5 0 0 0-2.5 6A6.5 6.5 0 0 0 12 21z',
+  headphones: 'M4 17v-4a8 8 0 0 1 16 0v4M4 14.5h3v5.5H5.5A1.5 1.5 0 0 1 4 18.5zM20 14.5h-3v5.5h1.5a1.5 1.5 0 0 0 1.5-1.5z', mouse: 'M12 3a5.5 5.5 0 0 1 5.5 5.5v7a5.5 5.5 0 0 1-11 0v-7A5.5 5.5 0 0 1 12 3zM12 7v3.5',
+  keyboard: 'M3 7h18v10H3zM7 10.5v.01M10.5 10.5v.01M14 10.5v.01M17.5 10.5v.01M8 14h8', watch: 'M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM9 7.5L9.7 3h4.6l.7 4.5M9 16.5l.7 4.5h4.6l.7-4.5', tag: 'M4 4h8l8.5 8.5-8 8L4 12zM8 8v.01',
+  laptop: 'M5 5h14v10H5zM2.5 19h19', car: 'M4 16v-3.5L6 7h12l2 5.5V16zM4 12.5h16M6.5 16v2.5M17.5 16v2.5', speaker: 'M6 3h12v18H6zM12 17.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM12 6.5v.01', door: 'M6 21V3h12v18M4 21h16M14.5 12v.01',
+  back: 'M15 5l-7 7 7 7', send: 'M12 19V5M6 11l6-6 6 6', more: 'M12 6v.01M12 12v.01M12 18v.01', camera: 'M4 8h3.5L9 5.5h6L16.5 8H20v11H4zM12 16.5a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z',
+  plug: 'M9 3v5M15 3v5M6.5 8h11v3a5.5 5.5 0 0 1-11 0zM12 16.5V21', snow: 'M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9M9.5 4.5L12 7l2.5-2.5M9.5 19.5L12 17l2.5 2.5', power: 'M12 3.5v8M7 6.8a7.5 7.5 0 1 0 10 0', play: 'M8 5l11 7-11 7z', pause: 'M8.5 5v14M15.5 5v14', rev: 'M12 6v12l-8-6zM20 6v12l-8-6z', fwd: 'M12 6v12l8-6zM4 6v12l8-6z',
+  up: 'M5 15l7-7 7 7', down: 'M5 9l7 7 7-7', left: 'M15 5l-7 7 7 7', right: 'M9 5l7 7-7 7', mute: 'M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16 9.5l5 5M21 9.5l-5 5', quieter: 'M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16 12h5', louder: 'M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16 12h5M18.5 9.5v5',
+  trash: 'M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13',
+}
+const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[typeof n === 'number' ? NAMES[n] : n] || PATHS.star}"/></svg>`
+
+// ------------------------------------------------ connections. Each has: name, open(), write(line), close(), and calls got(kind, text|head, bytes) and gone(why)
+const dec = new TextDecoder(), enc = new TextEncoder()
+const HOST = Q.get('host') || location.host
+class WebSock {
+  name = 'Wi-Fi'
+  async open() {
+    this.s = new WebSocket('ws://' + HOST + '/ws')
+    this.s.binaryType = 'arraybuffer'
+    await new Promise((ok, no) => { this.s.onopen = ok; this.s.onerror = this.s.onclose = () => no(Error('The T-Embed does not answer')); setTimeout(() => no(Error('The T-Embed does not answer')), 6000) })
+    this.s.onclose = () => gone(this)
+    this.s.onmessage = m => {
+      if (typeof m.data === 'string') return got(m.data[0], m.data.slice(1))
+      const b = new Uint8Array(m.data), n = b.indexOf(10)
+      got('#', dec.decode(b.subarray(0, n)), b.subarray(n + 1))
+    }
+  }
+  write(l) { this.s.send(l) }
+  close() { this.s.onclose = null; this.s.close() }
+}
+const NUS = n => `6e40000${n}-b5a3-f393-e0a9-e50e24dcca9e`
+class Bluetooth {
+  name = 'Bluetooth'
+  buf = new Uint8Array(0)
+  chain = Promise.resolve()
+  async open() {
+    this.d ??= await navigator.bluetooth.requestDevice({ filters: [{ services: [NUS(1)] }] })
+    this.d.ongattserverdisconnected = () => gone(this)
+    const s = await (await this.d.gatt.connect()).getPrimaryService(NUS(1))
+    this.rx = await s.getCharacteristic(NUS(2))
+    const tx = await s.getCharacteristic(NUS(3))
+    tx.oncharacteristicvaluechanged = e => this.more(new Uint8Array(e.target.value.buffer))
+    await tx.startNotifications()
+  }
+  more(b) { // 'T' or 'B', the length in 4 bytes, then the bytes
+    const all = new Uint8Array(this.buf.length + b.length)
+    all.set(this.buf); all.set(b, this.buf.length)
+    let at = 0
+    while (all.length - at >= 5) {
+      const n = new DataView(all.buffer, at + 1, 4).getUint32(0, true)
+      if (all.length - at < 5 + n) break
+      const body = all.slice(at + 5, at + 5 + n)
+      if (all[at] === 84) got(String.fromCharCode(body[0]), dec.decode(body.subarray(1)))
+      else { const k = body.indexOf(10); got('#', dec.decode(body.subarray(0, k)), body.subarray(k + 1)) }
+      at += 5 + n
+    }
+    this.buf = all.slice(at)
+  }
+  write(l) {
+    const b = enc.encode(l + '\n')
+    this.chain = this.chain.then(async () => { for (let i = 0; i < b.length; i += 180) await this.rx.writeValueWithResponse(b.slice(i, i + 180)) }).catch(() => gone(this))
+  }
+  close() { this.d.ongattserverdisconnected = null; this.d.gatt.disconnect() }
+}
+class Usb {
+  name = 'USB'
+  async open() {
+    this.p ??= await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x303a }] })
+    await this.p.open({ baudRate: 115200 })
+    this.w = this.p.writable.getWriter()
+    this.read()
+  }
+  async read() {
+    let s = ''
+    const r = this.r = this.p.readable.getReader()
+    try {
+      for (;;) {
+        const { value, done } = await r.read()
+        if (done) break
+        const lines = (s += dec.decode(value, { stream: true })).split('\n')
+        s = lines.pop()
+        for (const l of lines) {
+          if (l[0] !== '#') { got(l[0], l.slice(1).replace(/\r$/, '')); continue }
+          const k = l.lastIndexOf(' ')
+          try { got('#', l.slice(1, k), Uint8Array.from(atob(l.slice(k + 1).trim()), c => c.charCodeAt())) } catch { got('#', 'broken', new Uint8Array(0)) }
+        }
+      }
+    } catch {}
+    r.releaseLock()
+    gone(this)
+  }
+  write(l) { this.w.write(enc.encode(l + '\n')).catch(() => gone(this)) }
+  async close() { try { await this.r.cancel(); this.w.releaseLock(); await this.p.close() } catch {} }
+}
+
+// ------------------------------------------------ asking and answers
+let link = null, waiting = [], info = null, helper = null, apps = [], code = ''
+function got(kind, text, bytes) {
+  if (kind === '!') { try { happened(JSON.parse(text)) } catch {} return }
+  if (kind !== '>' && kind !== '#') return
+  const w = waiting.shift()
+  if (!w) return
+  clearTimeout(w.timer)
+  if (kind === '#') return w.ok({ head: text, bytes })
+  let d; try { d = JSON.parse(text) } catch { d = { error: 'Unexpected answer' } }
+  w.ok(d)
+}
+function gone(l) {
+  if (l !== link) return
+  link = null
+  for (const w of waiting) { clearTimeout(w.timer); w.ok({ error: 'The connection dropped' }) }
+  waiting = []
+  offline()
+}
+// One line to the device. The answer is an object, with .error if it went wrong, or {head, bytes}.
+async function send(line, wait = 12) {
+  if (PC) {
+    try {
+      const r = await fetch('/', { method: 'POST', headers: { 'X-TKit': '1' }, body: JSON.stringify({ cmds: [line], wait }) })
+      if (r.headers.get('X-Head')) return { head: decodeURIComponent(r.headers.get('X-Head')), bytes: new Uint8Array(await r.arrayBuffer()) }
+      return await r.json()
+    } catch { return { error: 'The T-Kit window on this computer is closed' } }
+  }
+  const l = link
+  if (!l) return { error: 'Not connected' }
+  return new Promise(ok => {
+    const w = { ok }
+    w.timer = setTimeout(() => { const t = l; try { t.close() } catch {} gone(t) }, wait * 1000)
+    waiting.push(w)
+    try { l.write(line) } catch { gone(l) }
+  })
+}
+// The same, and shows what went wrong.
+async function tell(line, wait) {
+  const r = await send(line, wait)
+  if (r.error) toast(r.error)
+  return r
+}
+async function pc(path, body) {
+  try { return await (await fetch(path, body ? { method: 'POST', headers: { 'X-TKit': '1' }, body: JSON.stringify(body) } : {})).json() } catch { return { error: 'The T-Kit window on this computer is closed' } }
+}
+
+// ------------------------------------------------ getting connected
+const WEB = location.protocol === 'https:' && !PC // the copy on the internet: Bluetooth and USB, no Wi-Fi
+let tries = 0, wanted = true
+function zone() { // the time zone the way the device wants it, with the daylight saving rules of North America and Europe
+  const y = new Date().getFullYear(), w = -new Date(y, 0, 1).getTimezoneOffset(), s = -new Date(y, 6, 1).getTimezoneOffset(), n = Intl.DateTimeFormat().resolvedOptions().timeZone || ''
+  const f = m => { const a = Math.abs(m); return (m > 0 ? '-' : '') + Math.floor(a / 60) + (a % 60 ? ':' + String(a % 60).padStart(2, '0') : '') }
+  if (s > w && n.startsWith('America/')) { const k = { '-4': 'A', '-5': 'E', '-6': 'C', '-7': 'M', '-8': 'P', '-9': 'AK' }[w / 60] || 'L'; return `${k}ST${f(w)}${k}DT,M3.2.0,M11.1.0` }
+  if (s > w && n.startsWith('Europe/')) { const k = { 0: 'GMT0BST,M3.5.0/1,M10.5.0', 60: 'CET-1CEST,M3.5.0,M10.5.0/3', 120: 'EET-2EEST,M3.5.0/3,M10.5.0/4' }[w]; if (k) return k }
+  if (w === s && w === 0) return 'UTC0'
+  if (w === s && w === -420) return 'MST7'
+  const m = -new Date().getTimezoneOffset(), a = Math.abs(m)
+  return `<${m < 0 ? '-' : '+'}${String(Math.floor(a / 60)).padStart(2, '0')}${a % 60 ? String(a % 60).padStart(2, '0') : ''}>${f(m)}`
+}
+async function connect(t) {
+  gate(`<img src="icon.png" alt=""><h1>Connecting</h1><p>${t.name === 'Bluetooth' ? 'If the T-Embed or your phone asks to pair, say yes.' : 'One moment.'}</p>`)
+  try { await t.open() } catch (e) { return e.name === 'NotFoundError' ? choose() : failed(t, e.message) }
+  link = t
+  let r = await send('hello ' + code, 30)
+  if (r.error && r.code) { const l = link; link = null; l.close(); return askCode(t, code ? r.error : '') }
+  if (r.error && t.name !== 'USB') return // gone() takes over
+  store.set('code', code)
+  tries = 0
+  await send(`time ${Math.floor(Date.now() / 1000)} ${zone()}`)
+  started()
+}
+async function failed(t, why) {
+  if (t.name === 'Wi-Fi' && ++tries < 4) { await sleep(1200); return connect(new WebSock()) }
+  gate(`<img src="icon.png" alt=""><h1>Not connected</h1><p>${esc(why)}. ${t.name === 'Wi-Fi' ? 'Check that it is on and that this phone is on the same Wi-Fi.' : 'Check that it is on and nearby, and that no other program uses it.'}</p><button class="btn main" id="again">Try again</button>`)
+  $('#again').onclick = () => { tries = 0; WEB ? choose() : connect(new WebSock()) }
+}
+function offline() {
+  $('#dot').classList.remove('on')
+  if (!wanted) return
+  if (WEB) return failed(new Bluetooth(), 'The connection dropped')
+  tries = 0
+  connect(new WebSock())
+}
+function askCode(t, why) {
+  gate(`<img src="icon.png" alt=""><h1>Access code</h1><p>${why ? esc(why) + '. ' : ''}It is on the T-Embed: open Phone.</p><form class="row"><input inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="one-time-code" aria-label="Access code"></form><button class="btn main" id="go">Connect</button>`)
+  const f = $('#gatein form'), i = f.firstChild
+  const go = () => { code = i.value.replace(/\D/g, ''); if (code.length === 6) connect(t.name === 'Wi-Fi' ? new WebSock() : t) }
+  i.oninput = () => i.value.length === 6 && go()
+  f.onsubmit = e => { e.preventDefault(); go() }
+  $('#go').onclick = go
+  i.focus()
+}
+function choose() {
+  const b = 'bluetooth' in navigator, u = 'serial' in navigator
+  gate(`<img src="icon.png" alt=""><h1>Connect your T-Embed</h1>${b ? '<p>On the T-Embed open Phone and choose Bluetooth.</p><button class="btn main" id="b">Connect with Bluetooth</button>' : ''}${u ? '<button class="btn" id="u">Connect with a USB cable</button>' : ''}${b || u ? '' : '<p>This browser has no Bluetooth for web pages. Use Chrome or Edge on Android or a computer. On an iPhone open Phone on the T-Embed and choose Wi-Fi: that works in every browser.</p>'}`)
+  if (b) $('#b').onclick = () => connect(new Bluetooth())
+  if (u) $('#u').onclick = () => connect(new Usb())
+}
+function gate(html) { $('#gate').hidden = !html; $('#gatein').innerHTML = html || '' }
+
+async function started() {
+  gate('')
+  await refresh()
+  loadApps()
+  chatLog()
+  if (tab === 'setup') drawSetup()
+  if (tab === 'remotes') loadRemotes()
+}
+
+// ------------------------------------------------ keeping up: state, picture, events
+async function refresh() {
+  const r = PC ? helper?.info : await send('info')
+  if (r && r.version) { info = r; showInfo() }
+}
+function showInfo() {
+  const b = info.battery || {}
+  $('#dot').classList.add('on')
+  $('#via').textContent = PC ? (helper.via === 'wifi' ? 'Wi-Fi' : 'USB') : link?.name || ''
+  $('#now').textContent = info.title
+  $('#batt').hidden = !b.ok
+  if (b.ok) { $('#pct').textContent = b.percent + '%'; const i = $('#batt i'); i.style.width = b.percent + '%'; i.style.background = b.percent < 15 ? 'var(--bad)' : 'var(--good)' }
+  const a = apps.find(a => a.id === info.app)
+  document.documentElement.style.setProperty('--c', a ? a.color : '#e8825a')
+  for (const t of document.querySelectorAll('.app')) t.classList.toggle('live', t.dataset.id === info.app)
+}
+const cv = $('#cv').getContext('2d'), img = cv.createImageData(320, 170), px = new Uint32Array(img.data.buffer), N = 320 * 170
+const RGB = new Uint32Array(65536)
+for (let v = 0; v < 65536; v++) RGB[v] = 0xff000000 | Math.round((v & 31) * 255 / 31) << 16 | Math.round((v >> 5 & 63) * 255 / 63) << 8 | Math.round((v >> 11) * 255 / 31)
+function paint(r) { // triples: count and color, or 0 and how many pixels stay
+  const b = r.bytes, kind = r.head.split(' ')[0]
+  if (kind === 'same') return true
+  let at = 0
+  for (let i = 0; i + 2 < b.length; i += 3) {
+    const v = b[i + 1] << 8 | b[i + 2]
+    if (b[i]) { px.fill(RGB[v], at, at + b[i]); at += b[i] } else at += v
+  }
+  if (at !== N) return false
+  show()
+  return true
+}
+function show() { cv.putImageData(img, 0, 0); $('#wait').hidden = true }
+const watching = () => !document.hidden && (tab === 'screen' || matchMedia('(min-width:920px)').matches)
+async function pictures() {
+  let fresh = true, no = -1
+  for (;;) {
+    if (!watching() || (PC ? !helper?.info : !link || !info)) { await sleep(200); fresh = true; continue }
+    if (PC) {
+      try {
+        const r = await fetch('/frame?no=' + no), b = new Uint8Array(await r.arrayBuffer())
+        no = +r.headers.get('X-No')
+        if (b.length === N * 2) { for (let i = 0; i < N; i++) px[i] = RGB[b[2 * i] << 8 | b[2 * i + 1]]; show() }
+      } catch { await sleep(1000) }
+      continue
+    }
+    const r = await send(fresh ? 'shot' : 'shotd')
+    fresh = !r.head || !paint(r)
+    await sleep(r.head === 'same' ? 90 : 30)
+  }
+}
+async function heartbeat() {
+  for (;;) {
+    await sleep(3000)
+    if (!PC && link && info && !document.hidden) await refresh()
+  }
+}
+async function helperLoop() { // on the computer everything comes from tkit.py
+  let since = 0, had = false
+  for (;;) {
+    const s = await pc(`/state?since=${since}&wait=${helper?.info ? 3 : 1}`)
+    if (s.error) { had = false; helper = null; $('#dot').classList.remove('on'); gate(`<img src="icon.png" alt=""><h1>T-Kit is closed</h1><p>Start T-Kit on this computer again. This page then carries on by itself.</p>`); await sleep(1500); continue }
+    const first = !helper
+    helper = s
+    if (s.info) { info = s.info; showInfo(); if (!had) { had = true; started() } } else { had = false; $('#dot').classList.remove('on'); gate(`<img src="icon.png" alt=""><h1>Looking for the T-Embed</h1><p>${esc(s.problem)}</p>`) }
+    since = s.last
+    for (const e of s.events) if (!first || e.event !== 'claude') happened(e, first)
+  }
+}
+
+// ------------------------------------------------ tabs
+let tab = 'screen'
+const TABS = [['screen', 'knob', 'Screen'], ['remotes', 'ir', 'Remotes'], ['claude', 'spark', 'Claude'], ['apps', 'home', 'Apps'], ['setup', 'gear', 'Set up']]
+$('#nav').innerHTML = TABS.map(([id, i, n]) => `<button role="tab" data-tab="${id}" aria-selected="false">${icon(i)}<span>${n}</span></button>`).join('')
+for (const b of $('#nav').children) b.onclick = () => go(b.dataset.tab)
+function go(t) {
+  if (t === 'screen' && matchMedia('(min-width:920px)').matches) t = tab === 'screen' ? 'remotes' : tab
+  tab = t
+  for (const s of document.querySelectorAll('main>section')) s.classList.toggle('on', s.id === t)
+  for (const b of $('#nav').children) { b.setAttribute('aria-selected', b.dataset.tab === t); if (b.dataset.tab === t) b.querySelector('.badge')?.remove() }
+  if (t === 'setup') drawSetup()
+  if (t === 'apps') loadApps()
+  if (t === 'claude') { chatLog(); const l = $('#log'); l.scrollTop = 1e9 }
+  if (t === 'remotes') { drawRemotes(); if (ready()) loadRemotes() }
+}
+function badge(t) {
+  const b = $(`#nav [data-tab=${t}]`)
+  if (tab !== t && !b.querySelector('.badge')) b.insertAdjacentHTML('beforeend', '<i class="badge"></i>')
+}
+let toastTimer
+function toast(s) { const t = $('#toast'); t.textContent = s; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 3200) }
+const sheet = $('#sheet')
+sheet.onclick = e => { if (e.target === sheet) sheet.close() }
+function openSheet(html) { sheet.innerHTML = html; sheet.open || sheet.showModal(); return sheet }
+
+// ------------------------------------------------ the knob
+$('#back').innerHTML = icon('back'); $('#home').innerHTML = icon('home'); $('#snap').innerHTML = icon('camera'); $('.send').innerHTML = icon('send')
+const COLORS = ['#ff4040', '#ffc83c', '#a8ff3c', '#3cff78', '#3cf6ff', '#3c78ff', '#a03cff', '#ff3cd2'], dial = $('#dial')
+COLORS.forEach((c, i) => dial.insertAdjacentHTML('afterbegin', `<div class="led" style="rotate:${i * 45}deg;--l:${c}"></div>`))
+let owed = 0, turning = false, angle = 0
+const buzz = n => navigator.vibrate?.(n)
+async function turn(n) { // steps that come in while one is on its way go together
+  owed += n
+  angle += n * 18
+  $('#cap').style.rotate = angle + 'deg'
+  buzz(6)
+  if (turning) return
+  turning = true
+  while (owed) { const k = Math.max(-50, Math.min(50, owed)); owed -= k; await tell('key turn ' + k) }
+  turning = false
+}
+const key = k => { buzz(k === 'hold' ? 35 : 12); tell(k === 'home' ? 'home' : 'key ' + k) }
+function knob(el, steps) { // steps(event, start) gives how far it moved since the last call
+  let id = null, moved = false, held = false, timer
+  const end = () => { clearTimeout(timer); el.classList.remove('down', 'held'); id = null }
+  el.onpointerdown = e => {
+    if (id !== null || e.button) return
+    id = e.pointerId; moved = held = false
+    try { el.setPointerCapture(id) } catch {}
+    el.classList.add('down')
+    steps(e, true)
+    timer = setTimeout(() => { if (!moved) { held = true; el.classList.add('held'); key('hold') } }, 520)
+  }
+  el.onpointermove = e => {
+    if (e.pointerId !== id || held) return
+    const n = steps(e, false)
+    if (n) { moved = true; clearTimeout(timer); turn(n) }
+  }
+  el.onpointerup = e => { if (e.pointerId !== id) return; const click = !moved && !held; end(); if (click) key('click') }
+  el.onpointercancel = end
+  el.oncontextmenu = e => e.preventDefault()
+}
+{
+  let last = 0, sum = 0
+  const at = e => { const r = dial.getBoundingClientRect(); return Math.atan2(e.clientY - r.top - r.height / 2, e.clientX - r.left - r.width / 2) * 180 / Math.PI }
+  knob(dial, (e, start) => {
+    const a = at(e)
+    if (start) { last = a; sum = 0; return 0 }
+    sum += ((a - last + 540) % 360) - 180
+    last = a
+    const n = Math.trunc(sum / 18)
+    sum -= n * 18
+    return n
+  })
+  let y = 0
+  knob($('#glass'), (e, start) => { // on the picture: drag up and down
+    if (start) { y = e.clientY; return 0 }
+    const n = Math.trunc((y - e.clientY) / 22)
+    y -= n * 22
+    return -n
+  })
+}
+for (const el of [dial, $('#glass')]) el.addEventListener('wheel', e => { e.preventDefault(); turn(e.deltaY > 0 ? 1 : -1) }, { passive: false })
+$('#back').onclick = () => key('back')
+$('#home').onclick = () => key('home')
+addEventListener('keydown', e => {
+  if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.ctrlKey || e.metaKey || e.altKey || sheet.open || !$('#gate').hidden) return
+  if (e.target.tagName === 'BUTTON' && (e.key === 'Enter' || e.key === ' ')) return
+  const k = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]
+  if (k) turn(k)
+  else if (e.key === 'Enter' || e.key === ' ') key(e.shiftKey ? 'hold' : 'click')
+  else if (e.key === 'Escape' || e.key === 'Backspace') key('back')
+  else return
+  e.preventDefault()
+})
+if (matchMedia('(hover:hover)').matches) $('#hint').textContent = 'Drag or scroll the knob to turn it, click to select, hold for the second choice. The arrow keys, Enter and Esc work too.'
+$('#typer').onsubmit = async e => {
+  e.preventDefault()
+  const t = $('#typed'), s = t.value.trim()
+  if (!s) return
+  let r = await send('type ' + s)
+  if (r.error) { r = await tell('say ' + s); if (!r.error) toast('Shown on the device') } // no field is open there, so show it as a message
+  if (!r.error) { t.value = ''; t.blur() }
+}
+$('#snap').onclick = () => {
+  const c = Object.assign(document.createElement('canvas'), { width: 1280, height: 680 }), g = c.getContext('2d')
+  g.imageSmoothingEnabled = false
+  g.drawImage($('#cv'), 0, 0, 1280, 680)
+  c.toBlob(b => save(b, `t-embed-${info?.app || 'screen'}.png`))
+}
+function save(blob, name) { const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 9e3) }
+
+// ------------------------------------------------ apps
+const SHELVES = { signals: 'Signals', connect: 'Connect', tools: 'Tools', play: 'Play', mine: 'Your own apps' }
+let loading = false
+async function loadApps() {
+  if (loading) return
+  loading = true
+  const r = await send('apps')
+  loading = false
+  if (r.apps) { apps = r.apps; drawApps(); info && showInfo() }
+}
+function drawApps() {
+  let h = ''
+  for (const s in SHELVES) {
+    const l = apps.filter(a => a.shelf === s)
+    if (!l.length && s !== 'mine') continue
+    h += `<h2>${SHELVES[s]}</h2><div class="grid">` + l.map(a => `<div class="tile" style="--c:${esc(a.color)}"><button class="app" data-id="${esc(a.id)}">${icon(a.icon)}<b>${esc(a.title)}</b><small>${esc(a.blurb)}</small></button>${s === 'mine' ? `<button class="more" aria-label="More about ${esc(a.title)}" data-more="${esc(a.id)}">${icon('more')}</button>` : ''}</div>`).join('')
+    if (s === 'mine') h += `<div class="tile"><button class="app" data-new>${icon('plus')}<b>New app</b><small>Tell Claude what you want, or write it yourself</small></button></div>`
+    h += '</div>'
+  }
+  $('#apps').innerHTML = h
+}
+$('#apps').onclick = async e => {
+  const b = e.target.closest('button')
+  if (!b) return
+  if (b.dataset.more) return appSheet(apps.find(a => a.id === b.dataset.more))
+  if ('new' in b.dataset) return newSheet()
+  open_(b.dataset.id)
+}
+async function open_(id) { const r = await tell('open ' + id); if (!r.error) { go('screen'); setTimeout(refresh, 250) } }
+function newSheet() {
+  const s = openSheet(`<h2>New app</h2><div class="list"><button data-a="ask">${icon('spark')}<span class="grow">Ask Claude for it<small>Say what it should do. It is on the device a minute later.</small></span></button><button data-a="own">${icon('code')}<span class="grow">Write it yourself<small>In Lua, starting from a small example.</small></span></button></div>`)
+  s.querySelector('[data-a=ask]').onclick = () => { s.close(); go('claude'); $('#q').value = 'Make an app that '; $('#q').focus() }
+  s.querySelector('[data-a=own]').onclick = () => editor('', EXAMPLE)
+}
+const EXAMPLE = `-- title: My app
+-- blurb: Turn the knob
+-- icon: star
+-- color: #ffb43c
+
+local n = 50
+
+function turn(d) n = math.max(0, math.min(100, n + d)) end
+function click() beep(880, 60) end
+
+function draw()
+  screen.gauge(160, 88, 54, n / 100)
+  screen.text(n, 160, 88, 4, "white", "center")
+end
+`
+function appSheet(a) {
+  const s = openSheet(`<h2>${esc(a.title)}</h2><div class="list"><button data-a="ask">${icon('spark')}<span class="grow">Ask Claude to change it</span></button><button data-a="code">${icon('code')}<span class="grow">See and edit the code</span></button><button data-a="del" style="color:var(--bad)">${icon('trash')}<span class="grow">Remove it</span></button></div>`)
+  s.querySelector('[data-a=ask]').onclick = () => { s.close(); go('claude'); $('#q').value = `Change my app "${a.title}": `; $('#q').focus() }
+  s.querySelector('[data-a=code]').onclick = async () => { const t = await readFile(`/apps/${a.id}.lua`); if (t !== null) editor(a.id, t) }
+  s.querySelector('[data-a=del]').onclick = async e => {
+    const b = e.currentTarget
+    if (!b.dataset.sure) { b.dataset.sure = 1; b.querySelector('span').textContent = 'Tap again to remove it for good'; return }
+    if (info?.app === a.id) await send('home')
+    if (!(await tell('script remove ' + a.id)).error) { s.close(); toast(a.title + ' is gone'); loadApps() }
+  }
+}
+async function readFile(path) {
+  let out = [], at = 0, size = 1
+  while (at < size) {
+    const r = await tell(`file read ${path} ${at}`)
+    if (!r.head) return null
+    size = +r.head.split(' ')[2]
+    if (!r.bytes.length) break
+    out.push(r.bytes); at += r.bytes.length
+  }
+  return new Blob(out).text()
+}
+async function saveApp(id, text) {
+  const b = enc.encode(text)
+  for (let i = 0; i < Math.max(1, b.length); i += 2400) {
+    const r = await send(`file write /new.lua ${i} ${btoa(String.fromCharCode(...b.subarray(i, i + 2400)))}`)
+    if (r.error) return r
+  }
+  return send(`script save ${id} /new.lua`)
+}
+function editor(id, text) {
+  const s = openSheet(`<h2>${id ? esc(id) + '.lua' : 'New app'}</h2><textarea class="code" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Code"></textarea><p class="note" id="err" style="color:var(--bad)" hidden></p><div class="row" style="margin-top:10px">${id ? '' : '<input type="text" id="aid" placeholder="Short name, like timer" maxlength="20" autocapitalize="off">'}<button class="btn" data-a="x">Close</button><button class="btn main" data-a="s">Save and run</button></div>`)
+  const t = s.querySelector('textarea')
+  t.value = text
+  t.onkeydown = e => { if (e.key === 'Tab') { e.preventDefault(); t.setRangeText('  ', t.selectionStart, t.selectionEnd, 'end') } }
+  s.querySelector('[data-a=x]').onclick = () => s.close()
+  s.querySelector('[data-a=s]').onclick = async () => {
+    const name = id || $('#aid').value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '')
+    const bad = m => { const p = $('#err'); p.hidden = false; p.textContent = m }
+    if (!/^[a-z]/.test(name)) return bad('Give it a short name that starts with a letter')
+    await send('home')
+    scriptError = ''
+    let r = await saveApp(name, t.value)
+    if (r.error) return bad(r.error)
+    r = await send('open ' + name)
+    await sleep(700)
+    if (scriptError) return bad(scriptError)
+    s.close(); toast('Saved'); await loadApps(); go('screen')
+  }
+}
+
+// ------------------------------------------------ Claude
+const IDEAS = [['What is around me?', 'Look at what this device picks up around me right now (Bluetooth, Wi-Fi, sub-GHz) and tell me in short what is there.'], ['Focus timer', 'Make an app: a focus timer. 25 minutes of work, 5 minutes of break, a big ring that empties, matching lights and a soft sound at the end. The knob changes the length.'],
+  ['Weather', 'Make an app that shows the weather where I am, now and for the next hours, with a drawn picture for the sky. Use open-meteo.com and find the place from the internet address.'], ['A small game', 'Make a new small game for the knob that is fun for a minute at a time, with a high score. Surprise me.'], ['Improve my last app', 'Look at the app you made last, find what could look or work better, and improve it.']]
+let chat = { connected: false, working: false, messages: [] }, workingSince = 0
+$('#ideas').innerHTML = IDEAS.map(([n], i) => `<button data-i="${i}">${n}</button>`).join('')
+$('#ideas').onclick = e => { const b = e.target.closest('button'); if (b) ask(IDEAS[b.dataset.i][1]) }
+async function chatLog() {
+  const r = await send('claude log')
+  if (!r.messages) return
+  if (r.working && !chat.working) workingSince = Date.now()
+  chat = r
+  drawChat()
+}
+async function ask(text) {
+  const r = await tell('ask ' + text.replace(/\s*\n\s*/g, ' '))
+  if (r.error) return false
+  chat.working || (workingSince = Date.now())
+  await chatLog()
+  return true
+}
+function drawChat() {
+  const l = $('#log'), low = l.scrollHeight - l.scrollTop - l.clientHeight < 80, off = !chat.connected
+  let h = ''
+  if (!chat.messages.length && !chat.working && !chat.confirm) {
+    const why = PC && helper?.claude?.problem
+    h = `<div class="hello ${off ? 'off' : ''}">${icon('spark').replace('class="i"', 'class="i spark"')}<b>${off ? 'Claude lives on your computer' : 'What should I make?'}</b><p>${off ? (why ? esc(why) + '.' : 'Start T-Kit there and leave it open. Then you can ask from here or from the device.') : 'I can write a new app for the T-Embed, change one, or tell you what its sensors see.'}</p></div>`
+  }
+  for (const m of chat.messages) {
+    const a = m.app && apps.find(a => a.id === m.app)
+    h += m.mine ? `<div class="me">${esc(m.text)}</div>` : `<div class="it">${esc(m.text)}${m.app ? `<br><button class="btn" data-open="${esc(m.app)}">${icon(a ? a.icon : 'code')}Open ${esc(a ? a.title : m.app)}</button>` : ''}</div>`
+  }
+  if (chat.confirm) h += `<div class="askbox"><span>Claude wants to <b>${esc(chat.confirm.text)}</b></span><code>${esc(chat.confirm.cmd)}</code><div class="row"><button class="btn" data-no="${chat.confirm.id}">No</button><button class="btn main" data-yes="${chat.confirm.id}">Allow</button></div></div>`
+  if (chat.working) h += `<div class="busy">${icon('spark').replace('class="i"', 'class="i spark"')}<span class="grow">${esc(chat.doing || 'Thinking')} <span id="secs"></span></span><button class="btn" data-stop>Stop</button></div>`
+  else if (chat.messages.length) h += `<div class="busy"><button class="btn" data-clear>New conversation</button>${off ? '<span>Your computer is not connected</span>' : ''}</div>`
+  l.innerHTML = h
+  if (low) l.scrollTop = 1e9
+  $('#ideas').hidden = off || chat.messages.length > 0 || chat.working
+  $('.send').disabled = off || chat.working
+  seconds()
+}
+function seconds() { const s = $('#secs'); if (s) { const n = Math.round((Date.now() - workingSince) / 1000); s.textContent = n > 2 ? `${n} s` : '' } }
+setInterval(seconds, 1000)
+$('#log').onclick = async e => {
+  const d = e.target.closest('button')?.dataset
+  if (!d) return
+  if (d.open) return open_(d.open)
+  if (d.yes) await tell('claude yes ' + d.yes)
+  if (d.no) await tell('claude no ' + d.no)
+  if ('stop' in d) await tell('claude stop')
+  if ('clear' in d) await tell('claude clear')
+  chatLog()
+}
+const q = $('#q')
+q.oninput = () => { q.style.height = '46px'; q.style.height = Math.min(130, q.scrollHeight + 2) + 'px' }
+q.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#say').requestSubmit() } }
+$('#say').onsubmit = async e => { e.preventDefault(); const t = q.value.trim(); if (t && !$('.send').disabled && await ask(t)) { q.value = ''; q.oninput() } }
+
+// ------------------------------------------------ what it picked up
+let seen = [], scriptError = '', chatTimer
+const list = (...a) => a.filter(x => x != null && x !== '' && x !== false).join(', ')
+const SAY = { // event → [icon, title, details], or nothing if it is not worth a line
+  ir: e => e.timer ? ['clock', `Timer: ${e.button}`, e.remote] : e.listen ? null : ['ir', e.what || 'Remote button', list(e.detail, e.type && `${e.type} ${e.value || ''}`)],
+  rf: e => e.what === 'press' ? ['radio', e.model || (e.use ? `Remote, ${e.use}` : 'Radio remote'), list(`${e.mhz} MHz`, e.dbm && `${e.dbm} dBm`, e.code && `code: ${e.code}`, e.text)] : e.what === 'check' ? ['key', 'Checked the code: ' + e.result, `${e.mhz} MHz`] : null,
+  sensors: e => ['sensor', e.what === 'alarm' ? e.text : e.sensor?.name || e.sensor?.model || 'Sensor', e.sensor && list(...reading(e.sensor, R.sensors?.units || 'F'))],
+  nfc: e => ['nfc', e.records?.[0]?.text || e.kind || 'Tag', list(e.kind, e.size)],
+  nfcwrite: e => ['nfc', e.ok ? 'Tag written' : 'Tag not written', e.result],
+  radio: e => e.title ? ['music', e.title, e.station] : null,
+  clock: e => e.ringing ? ['clock', e.ringing === 'timer' ? 'The timer is done' : 'The alarm rings', ''] : null,
+  create: e => ['chat', e.text || e.what, e.who],
+  ble: e => null, smart: e => null, wifi: e => null, clap: e => null,
+}
+const line = e => { try { return e.event in SAY ? SAY[e.event](e) : ['star', String(e.title || e.text || e.what || e.event), apps.find(a => a.id === e.event)?.title] } catch { return null } }
+function happened(e, old) {
+  if (e.event === 'claude') {
+    if (e.what === 'answer') { badge('claude'); loadApps() }
+    if (e.what === 'confirm') { go('claude'); buzz(60) }
+    clearTimeout(chatTimer)
+    chatTimer = setTimeout(chatLog, 60)
+    return
+  }
+  if (e.event === 'script' && e.error) { scriptError = e.error; if (!old) toast(e.error) }
+  if (e.event === 'joined') return joined(e)
+  if (['script', 'log', 'boot'].includes(e.event)) return
+  if (e.event === 'smart') { if (e.apps) appsTo?.(e.apps); else if (e.ok === false && !old) toast(list(e.name, e.text)) }
+  if (tab === 'remotes' && !old && ASK[e.event]) later(e.event)
+  if (!line(e)) return
+  e.at ??= Date.now() / 1000
+  seen = [e, ...seen].slice(0, 100)
+  drawFeed()
+}
+const row = e => { const [i, n, more] = line(e); return `${icon(i)}<span class="grow">${esc(n)}<small>${esc(more)}</small></span><small>${passed(Math.max(0, Math.round(Date.now() / 1000 - e.at)))}</small>` }
+const feedList = () => `<h2>Picked up</h2><div class="list" id="feed">${seen.map(e => `<div>${row(e)}</div>`).join('')}</div>`
+function drawFeed() { // the newest under the knob, all of it in a sheet
+  const b = $('#caught')
+  b.hidden = !seen.length
+  if (!seen.length) return
+  b.innerHTML = `<button>${row(seen[0])}</button>`
+  if (sheet.open && $('#feed')) sheet.innerHTML = feedList()
+}
+$('#caught').onclick = () => openSheet(feedList())
+setInterval(() => seen.length && !document.hidden && drawFeed(), 10000)
+
+// ------------------------------------------------ remotes: everything the T-Embed can switch, as buttons
+const R = {}, ASK = { smart: 'smart list', ir: 'ir list', rf: 'rf saved', radio: 'radio status', favs: 'radio favs', sensors: 'sensors list' }
+const LOOKS = { Roku: 'tv', 'Speaker or TV': 'speaker', 'Sonos speaker': 'speaker', 'Google speaker or TV': 'speaker', 'Hue bridge': 'home', 'Kasa switch': 'plug', Shelly: 'plug', Tasmota: 'plug' }
+const ready = () => !document.hidden && $('#gate').hidden && (PC ? helper?.info : link && info)
+let asking = false, drawn = {}
+async function loadRemotes(...only) {
+  if (asking) return
+  asking = true
+  for (const k in ASK) if (!only.length || only.includes(k)) { R[k] = await send(ASK[k]); if (tab === 'remotes') drawRemotes(k) }
+  asking = false
+  if (!only.length && tab === 'remotes') drawRemotes()
+}
+const holds = el => el.contains(document.activeElement) && document.activeElement.type === 'range' || el.querySelector(':active')
+function part(id, html) { // only what changed is drawn again, and never under a finger
+  let el = $('#r-' + id)
+  if (!el) { drawn = {}; $('#remotes').innerHTML = ['none', 'smart', 'ir', 'rf', 'music', 'sensors'].map(k => `<div id="r-${k}"></div>`).join(''); el = $('#r-' + id) }
+  if (drawn[id] === html || holds(el)) return
+  drawn[id] = html
+  el.innerHTML = html
+}
+const degrees = (s, u) => s[u === 'F' ? 'tempF' : 'tempC']
+function reading(s, u) { // the one value that matters most, and the rest in words
+  const v = []
+  if (s.tirePsi != null) v.push(s.tirePsi + ' psi')
+  if (degrees(s, u) != null) v.push(Math.round(degrees(s, u) * 10) / 10 + ' °' + u)
+  if (s.open != null) v.push(s.open ? 'Open' : 'Closed')
+  if (s.active != null) v.push(s.active ? 'Active' : 'Quiet')
+  if (s.humidity != null) v.push(s.humidity + ' % humidity')
+  if (s.windKmh != null) v.push(u === 'F' ? Math.round(s.windKmh / 1.609) + ' mph wind' : Math.round(s.windKmh) + ' km/h wind')
+  if (s.rainMm != null) v.push(u === 'F' ? Math.round(s.rainMm / .254) / 100 + ' in rain' : s.rainMm + ' mm rain')
+  if (s.hPa != null) v.push(Math.round(s.hPa) + ' hPa')
+  if (s.lowBattery) v.push('battery low')
+  return v
+}
+const passed = s => s == null ? '' : s < 5 ? 'now' : s < 60 ? s + ' s ago' : s < 3600 ? Math.round(s / 60) + ' min ago' : Math.round(s / 3600) + ' h ago'
+function drawRemotes(k) {
+  const smart = R.smart?.devices || [], ir = R.ir?.remotes || [], rf = R.rf?.saved || [], sen = R.sensors?.sensors || [], favs = R.favs?.stations || [], ra = R.radio
+  if (!k || k === 'smart') part('smart', !info?.wifi || R.smart?.error && !smart.length ? '' : `<h2>Smart home</h2><div class="list">${smart.map(d => `<div><button class="pick" data-smart="${esc(d.id)}">${icon(LOOKS[d.kind] || 'light')}<span class="grow">${esc(d.name)}<small>${esc(smartLine(d))}</small></span></button>${d.on != null && d.online ? `<input type="checkbox" data-smart-on="${esc(d.id)}" ${d.on ? 'checked' : ''} aria-label="${esc(d.name)}">` : ''}</div>`).join('')}<button data-look>${icon('plus')}<span class="grow">${R.smart?.looking ? 'Looking for devices' : smart.length ? 'Look for more' : 'Find Roku, speakers, lights and plugs'}</span></button></div>`)
+  if (!k || k === 'ir') part('ir', !ir.length ? '' : `<h2>Infrared remotes</h2><div class="list">${ir.map((m, i) => `<button data-ir="${i}">${icon(m.kind === 'ac' ? 'snow' : m.kind === 'tv' ? 'tv' : 'ir')}<span class="grow">${esc(m.name)}<small>${m.kind === 'ac' ? (m.on ? `${m.degrees} °${m.unit}, ${esc(m.mode).toLowerCase()}` : 'Off') : m.kind === 'tv' ? 'TV' : `${m.buttons?.length || 0} button${m.buttons?.length === 1 ? '' : 's'}`}</small></span></button>`).join('')}</div>`)
+  if (!k || k === 'rf') part('rf', !rf.length ? '' : `<h2>Radio remotes</h2><div class="list">${rf.map(c => `<div>${icon(/fire/i.test(c.name) ? 'flame' : 'radio')}<span class="grow">${esc(c.name)}<small>${c.mhz} MHz${c.what ? ', ' + esc(c.what) : ''}</small></span><button class="btn" data-rf="${c.n}">Send</button></div>`).join('')}</div>`)
+  if (!k || k === 'radio' || k === 'favs') {
+    const on = ['connecting', 'buffering', 'playing', 'retrying'].includes(ra?.state)
+    part('music', !info?.wifi || !ra?.state ? '' : `<h2>Music</h2><div class="list"><div>${icon('music')}<span class="grow">${esc(ra.title || ra.station || 'Internet radio')}<small>${esc(ra.error || (on ? (ra.state === 'playing' ? (ra.title ? ra.station : 'Playing') : 'Starting') : ra.kind || 'Off'))}</small></span><button class="round small" data-play="${on ? 'pause' : 'play'}" aria-label="${on ? 'Pause' : 'Play'}">${icon(on ? 'pause' : 'play')}</button></div><div>${icon('sound')}<input type="range" data-set="volume" min="0" max="10" value="${info.settings.volume}" aria-label="Volume"><output>${info.settings.volume}</output></div></div>${favs.length ? `<div class="chips">${favs.map(s => `<button data-station="${esc(s.name)}" class="${on && s.name === ra.station ? 'on' : ''}">${esc(s.name)}</button>`).join('')}</div>` : ''}`)
+  }
+  if (!k || k === 'sensors') part('sensors', !sen.length ? '' : `<h2>Sensors nearby</h2><div class="list">${sen.map(s => { const [a, ...b] = reading(s, R.sensors.units); return `<div>${icon(s.kind === 'door' ? 'door' : s.kind === 'tire' ? 'car' : 'sensor')}<span class="grow">${esc(s.name || s.model)}<small>${esc([...b, passed(s.agoS)].filter(Boolean).join(', '))}</small></span><b>${esc(a || '')}</b></div>` }).join('')}</div>`)
+  const some = ir.length || rf.length
+  part('none', some || !R.rf ? '' : `<h2>Remotes</h2><p>Buttons you teach the T-Embed show up here, ready to tap.</p><div class="list" style="margin-top:12px"><button data-app="ir">${icon('ir')}<span class="grow">Set up a TV, air conditioner or infrared remote<small>In the app Infrared on the device</small></span></button><button data-app="rf">${icon('radio')}<span class="grow">Save a radio remote<small>In the app RF Scanner on the device</small></span></button></div>`)
+}
+function smartLine(d) {
+  if (d.trouble) return d.trouble[0].toUpperCase() + d.trouble.slice(1)
+  if (!d.online) return d.kind + ', does not answer'
+  const v = [d.kind]
+  if (d.now) v[0] = d.now
+  else if (d.playing) v.push('playing')
+  if (d.on === false) v.push('off')
+  else if (d.level != null) v.push(d.level + ' %')
+  if (d.muted) v.push('muted')
+  return v.join(', ')
+}
+const later = (...k) => { clearTimeout(later.t); later.t = setTimeout(() => tab === 'remotes' && loadRemotes(...k), 900) }
+$('#remotes').oninput = $('#setup').oninput = e => slid(e)
+$('#remotes').onchange = async e => {
+  const t = e.target, id = t.dataset.smartOn
+  if (!id) return
+  const r = await tell(`smart ${t.checked ? 'on' : 'off'} "${id}"`)
+  if (r.error) t.checked = !t.checked
+  const d = R.smart.devices.find(d => d.id === id)
+  if (d) d.on = t.checked
+  later('smart')
+}
+$('#remotes').onclick = async e => {
+  const b = e.target.closest('button'), d = b?.dataset
+  if (!d) return
+  buzz(10)
+  if (d.app) return open_(d.app)
+  if ('look' in d) { await tell('smart look'); for (let i = 0; i < 6 && tab === 'remotes'; i++) { await loadRemotes('smart'); await sleep(1500) } return }
+  if (d.smart) return smartSheet(d.smart)
+  if (d.ir) return irSheet(R.ir.remotes[d.ir])
+  if (d.rf) return rfSend(+d.rf, b)
+  if (d.play) { await tell('radio ' + d.play); return later('radio') }
+  if (d.station) { await tell('radio play ' + d.station); return later('radio') }
+}
+async function rfSend(n, b) {
+  const c = R.rf.saved.find(c => c.n === n), was = b.textContent
+  b.disabled = true; b.textContent = 'Sending'
+  const r = await send('rf send ' + n)
+  b.disabled = false; b.textContent = was
+  if (!r.error) return toast(`Sent ${c.name}`)
+  if (!/someone in the room/.test(r.error)) return toast(r.error)
+  const s = openSheet(`<h2>${esc(c.name)}</h2><p>This one lights a fire. Only send it with someone in the room and nothing lying in front of it.</p><div class="row" style="margin-top:14px"><button class="btn grow" data-a="no">Cancel</button><button class="btn main grow" data-a="yes">Someone is there: send</button></div>`)
+  s.querySelector('[data-a=no]').onclick = () => s.close()
+  s.querySelector('[data-a=yes]').onclick = async () => { s.close(); if (!(await tell(`rf send ${n} sure`)).error) toast(`Sent ${c.name}`) }
+}
+// a laid-out remote: rows of [id, label or icon, words for it]. Volume and arrows repeat while they are held
+const PAD = [[['power', 'power', 'Power'], ['input', 'Input'], ['home', 'home', 'Home'], ['back', 'back', 'Back']], [['up', 'up', 'Up']], [['left', 'left', 'Left'], ['ok', 'OK'], ['right', 'right', 'Right']], [['down', 'down', 'Down']], [['vol-', 'quieter', 'Volume down'], ['mute', 'mute', 'Mute'], ['vol+', 'louder', 'Volume up']], [['ch-', 'CH −', 'Channel down'], ['menu', 'Menu'], ['ch+', 'CH +', 'Channel up']], [['rev', 'rev', 'Rewind'], ['play', 'play', 'Play or pause'], ['fwd', 'fwd', 'Forward']]]
+const padHtml = has => `<div class="remote">${PAD.map((row, i) => { const l = row.filter(k => has(k[0])); return l.length ? `<div class="${i > 0 && i < 4 ? 'cross' : ''}">${l.map(([id, face, words]) => `<button data-key="${id}" class="${id}" aria-label="${words || face}">${PATHS[face] ? icon(face) : face}</button>`).join('')}</div>` : '' }).join('')}</div>`
+function pressing(el, press) { // presses on finger down, repeats what may repeat
+  let on = 0
+  const go = async b => {
+    const k = b.dataset.key, me = ++on
+    buzz(10)
+    let ok = await press(k)
+    if (!/^(vol|ch|up|down|left|right)/.test(k)) return
+    for (const t = Date.now(); on === me && Date.now() - t < 350;) await sleep(30)
+    while (on === me && ok) { ok = await press(k); await sleep(70) }
+  }
+  el.onpointerdown = e => { const b = e.target.closest('[data-key]'); if (b && !e.button) { try { b.setPointerCapture(e.pointerId) } catch {} go(b) } }
+  el.onpointerup = el.onpointercancel = () => { on++ }
+  el.oncontextmenu = e => e.preventDefault()
+  el.addEventListener('click', e => { const b = e.target.closest('[data-key]'); if (b && e.detail === 0) { go(b); on++ } }) // the keyboard
+}
+const IDS = { 'Volume up': 'vol+', 'Volume down': 'vol-', 'Channel up': 'ch+', 'Channel down': 'ch-' }
+function irSheet(m) {
+  if (m.kind === 'ac') return acSheet(m)
+  const press = async k => !(await tell(`ir send ${m.name}/${k}`)).error
+  if (m.kind === 'tv') {
+    const l = m.buttons?.map(b => IDS[b] || b.toLowerCase())
+    return pressing(openSheet(`<h2>${esc(m.name)}</h2>${padHtml(k => l ? l.includes(k) : !/rev|fwd/.test(k))}<p class="note" style="text-align:center">Point the T-Embed at the TV.</p>`).querySelector('.remote'), press)
+  }
+  const s = openSheet(`<h2>${esc(m.name)}</h2><div class="keys">${(m.buttons || []).map(b => `<button class="btn" data-key="${esc(b)}">${esc(b)}</button>`).join('')}</div><p class="note">Point the T-Embed at the device.</p>`)
+  pressing(s.querySelector('.keys'), press)
+}
+function acSheet(m) {
+  const pick = (k, l) => `<div class="seg">${l.map(n => `<button data-${k}="${n.toLowerCase()}" class="${String(m[k]).toLowerCase() === n.toLowerCase() ? 'on' : ''}">${n}</button>`).join('')}</div>`
+  const s = openSheet(`<h2>${esc(m.name)}</h2><div class="list" style="margin-bottom:10px"><div><span class="grow">${m.on ? 'On' : 'Off'}</span><input type="checkbox" id="ac-on" ${m.on ? 'checked' : ''} aria-label="On"></div></div><div class="degrees"><button class="round" data-step="-1" aria-label="Cooler">−</button><b>${m.degrees}°</b><button class="round" data-step="1" aria-label="Warmer">+</button></div>${pick('mode', ['Auto', 'Cool', 'Heat', 'Dry', 'Fan'])}<p class="note" style="margin:4px 2px 6px">Fan</p>${pick('fan', ['Auto', 'Low', 'Medium', 'High'])}`)
+  const go = async a => { const r = await tell(`ir ac ${m.name} ${a}`); if (!r.error) Object.assign(m, r); if (sheet.open) acSheet(m); later('ir') }
+  s.querySelector('#ac-on').onchange = e => go(e.target.checked ? 'on' : 'off')
+  s.querySelector('.degrees').onclick = e => { const n = e.target.closest('button')?.dataset.step; if (n) go(m.degrees + +n) }
+  for (const b of s.querySelectorAll('.seg button')) b.onclick = () => go(b.dataset.mode || 'fan:' + b.dataset.fan)
+}
+const ROKU = { power: 'Power', home: 'Home', back: 'Back', up: 'Up', down: 'Down', left: 'Left', right: 'Right', ok: 'Select', 'vol+': 'VolumeUp', 'vol-': 'VolumeDown', mute: 'VolumeMute', rev: 'Rev', play: 'Play', fwd: 'Fwd' }
+const SWATCH = ['#ff3b30', '#ff9500', '#ffd60a', '#34c759', '#32d6e6', '#2f7bff', '#8f4dff', '#ff4fa3']
+let appsTo = null
+async function smartSheet(id) {
+  const d = await tell(`smart show "${id}"`)
+  if (d.error) return
+  const can = k => d.can.includes(k), say = a => tell(a.replace(/^(\S+)/, `smart $1 "${id}"`))
+  let h = `<h2>${esc(d.name)}</h2>`
+  if (d.trouble) h += `<p style="margin-bottom:12px">It ${esc(d.trouble)}.</p>`
+  if (can('key')) h += padHtml(k => ROKU[k]) + `<div class="row" style="margin-top:14px"><button class="btn grow" data-a="apps">Apps and inputs</button><button class="btn grow" data-a="find">Find its remote</button></div><form class="row" style="margin-top:8px"><input type="text" placeholder="Type on the TV" maxlength="70" autocomplete="off"><button class="btn">Send</button></form><div id="chans"></div>`
+  else {
+    h += '<div class="list">'
+    if (can('on/off')) h += `<div><span class="grow">On</span><input type="checkbox" data-w="on" ${d.on ? 'checked' : ''} aria-label="On"></div>`
+    if (can('level')) h += `<div>${icon(can('on/off') ? 'light' : 'sound')}<input type="range" data-w="level" min="${can('on/off') ? 1 : 0}" max="100" value="${d.level ?? 0}" aria-label="Level"><output>${d.level ?? 0} %</output></div>`
+    if (can('white')) h += `<div><span>Warm</span><input type="range" data-w="white" min="2200" max="6500" step="100" value="${d.white || 3000}" aria-label="White"><span>Cold</span></div>`
+    h += '</div>'
+    if (can('color')) h += `<div class="swatches">${SWATCH.map(c => `<button data-c="${c}" style="background:${c}" aria-label="Color ${c}"></button>`).join('')}<label><input type="color" value="${d.color || '#ff9500'}" aria-label="Any color"></label></div>`
+    const l = []
+    if (can('play')) l.push(['prev', 'rev'], [d.playing ? 'pause' : 'play', d.playing ? 'pause' : 'play'], ['next', 'fwd'])
+    if (can('level') && !can('on/off')) l.push([d.muted ? 'unmute' : 'mute', 'mute'])
+    if (can('effect')) l.push(['effect next', 'spark'])
+    if (l.length) h += `<div class="row" style="justify-content:center;margin-top:14px">${l.map(([a, i]) => `<button class="round" data-do="${a}" aria-label="${a}">${icon(i)}</button>`).join('')}</div>`
+  }
+  const s = openSheet(h + `<p class="note">${esc([d.kind, d.model, d.address?.split(':')[0]].filter(Boolean).join(', '))}</p>`)
+  if (can('key')) {
+    pressing(s.querySelector('.remote'), async k => !(await say('key ' + ROKU[k])).error)
+    s.querySelector('[data-a=find]').onclick = () => say('key FindRemote')
+    s.querySelector('[data-a=apps]').onclick = () => { appsTo = l => { const c = $('#chans'); if (c) c.innerHTML = `<div class="chips">${l.map(a => `<button data-id="${esc(a.id)}">${esc(a.name)}</button>`).join('')}</div>` }; say('apps') }
+    s.querySelector('form').onsubmit = async e => { e.preventDefault(); const i = e.target.firstChild; if (i.value && !(await say('type ' + i.value)).error) i.value = '' }
+    s.querySelector('#chans').onclick = e => { const i = e.target.closest('button')?.dataset.id; if (i) say('launch ' + i) }
+  }
+  const slow = {}
+  let busy = false
+  s.querySelectorAll('[data-w]').forEach(i => { i.oninput = async () => {
+    const w = i.dataset.w
+    if (w === 'on') { await say(i.checked ? 'on' : 'off'); return later('smart') }
+    if (w === 'level') i.nextElementSibling.textContent = i.value + ' %'
+    slow[w] = i.value
+    if (busy) return
+    busy = true
+    for (let k; k = Object.keys(slow)[0];) { const v = slow[k]; delete slow[k]; await say(`${k} ${v}`) }
+    busy = false
+    later('smart')
+  } })
+  s.querySelectorAll('[data-c]').forEach(b => { b.onclick = () => say('color ' + b.dataset.c) })
+  const own = s.querySelector('[type=color]')
+  if (own) own.onchange = () => say('color ' + own.value)
+  s.querySelectorAll('[data-do]').forEach(b => { b.onclick = async () => { await say(b.dataset.do); later('smart'); if (!/next|prev/.test(b.dataset.do)) setTimeout(() => sheet.open && smartSheet(id), 700) } })
+}
+setInterval(() => tab === 'remotes' && ready() && loadRemotes('smart', 'radio', 'sensors'), 5000)
+
+// ------------------------------------------------ set up
+let nets = null, state = null
+const bars = r => { const n = r > -55 ? 4 : r > -67 ? 3 : r > -78 ? 2 : 1; return `<span class="bars" title="${r} dBm">${[5, 8, 12, 16].map((h, i) => `<i class="${i < n ? 'on' : ''}" style="height:${h}px"></i>`).join('')}</span>` }
+async function drawSetup() {
+  if (!info) return
+  state = await send('link status')
+  const s = info.settings, el = $('#setup'), phone = !PC && !WEB
+  const slide = (k, n, lo, hi, unit = '') => `<div><label class="grow" for="s-${k}">${n}</label><input type="range" id="s-${k}" data-set="${k}" min="${lo}" max="${hi}" value="${s[k]}"><output>${unit === 'min' ? (s[k] ? s[k] + ' min' : 'never') : s[k]}</output></div>`
+  const flip = (k, n) => `<div><label class="grow" style="flex:1" for="s-${k}">${n}</label><input type="checkbox" id="s-${k}" data-set="${k}" ${s[k] ? 'checked' : ''}></div>`
+  el.innerHTML = `<h2>Wi-Fi</h2><div class="list" id="nets">${netRows()}</div>
+  <h2>Reach it from a phone</h2><div class="seg" id="mode">${[['home', 'Wi-Fi'], ['hotspot', 'Hotspot'], ['bluetooth', 'Bluetooth'], ['off', 'Off']].map(([k, n]) => `<button data-mode="${k}" class="${state.mode === k ? 'on' : ''}">${n}</button>`).join('')}</div>${modeText()}
+  <h2>Device</h2><div class="list">${slide('bright', 'Screen', 1, 16)}${slide('leds', 'Lights', 0, 255)}${slide('volume', 'Volume', 0, 10)}${slide('sleep', 'Sleeps after', 0, 60, 'min')}${flip('clicks', 'Knob sounds')}${flip('flip', 'Turn the screen around')}</div>
+  ${PC ? `<h2>Claude on this computer</h2><div class="list"><div><label class="grow" style="flex:1" for="c-on">Answer questions from the device<small>${esc(helper?.claude?.problem || 'Uses your own Claude sign-in')}</small></label><input type="checkbox" id="c-on" ${helper?.claude?.on ? 'checked' : ''}></div><div><label class="grow" style="flex:1" for="c-model">Model</label><select id="c-model" style="width:auto">${[['haiku', 'Haiku, fastest'], ['sonnet', 'Sonnet'], ['opus', 'Opus, most capable']].map(([k, n]) => `<option value="${k}" ${helper?.claude?.model === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div></div>` : ''}
+  ${phone && !navigator.standalone ? `<h2>Keep it on your home screen</h2><p>Open the browser's share or ⋮ menu and choose Add to Home Screen. It then starts like an app.</p>` : ''}
+  <h2>Firmware</h2><div class="list"><div><span class="grow">T-Kit ${esc(info.version)}<small>${Math.round((info.fsTotal - info.fsUsed) / 1024 / 102.4) / 10} MB free for your apps</small></span>${phone ? '<label class="btn">Update<input type="file" accept=".bin" id="fw" hidden></label>' : ''}</div><button data-do="restart">${icon('knob')}<span class="grow">Restart</span></button><button data-do="sleep">${icon('clock')}<span class="grow">Switch off<small>The side button wakes it</small></span></button></div>`
+}
+function modeText() {
+  const s = state
+  if (s.mode === 'home') return `<div class="list"><div><span class="grow">${s.address ? `<b>${esc(s.url)}</b>` : 'Not on Wi-Fi yet. Join a network above.'}<small>Or scan the code on the device: open Phone there.</small></span></div></div>`
+  if (s.mode === 'hotspot') return `<div class="list"><div><span class="grow">Network <b>${esc(s.hotspot)}</b><small>Password ${esc(s.password)}. It has no internet.</small></span></div></div>`
+  if (s.mode === 'bluetooth') return '<p class="note">Works in Chrome on Android and on computers, not on an iPhone. The code to scan is on the device: open Phone there.</p>'
+  return '<p class="note">Wi-Fi and Bluetooth of the phone link are off.</p>'
+}
+function netRows() {
+  const on = info.wifi, here = info.url
+  let h = `<div>${icon('wifi')}<span class="grow">${on ? esc(on) : 'No network saved'}<small>${on ? (nets?.connected || here ? 'Connected' : 'Not connected right now') : 'The T-Embed only knows 2.4 GHz networks'}</small></span>${on ? '<button class="btn" data-do="forget">Forget</button>' : ''}</div>`
+  if (nets?.networks) h += nets.networks.filter(n => n.ssid && n.ssid !== on).map(n => `<button data-join="${esc(n.ssid)}" data-open="${n.open ? 1 : ''}">${bars(n.rssi)}<span class="grow">${esc(n.ssid)}${n.known ? '<small>This computer knows the password</small>' : n.open ? '<small>No password</small>' : ''}</span></button>`).join('')
+  return h + `<button data-do="scan">${icon('plus')}<span class="grow">${nets?.scanning ? 'Looking for networks' : nets ? 'Look again' : 'Find networks'}</span></button>`
+}
+async function scan() {
+  nets = { scanning: true }
+  $('#nets').innerHTML = netRows()
+  let r = await tell('wifi scan')
+  for (let i = 0; i < 20 && !r.error; i++) { await sleep(600); r = await send('wifi list'); if (r.networks && !r.scanning) break }
+  nets = r.networks ? r : null
+  if (nets) { const m = {}; for (const n of nets.networks) if (n.ssid && !(m[n.ssid]?.rssi > n.rssi)) m[n.ssid] = n; nets.networks = Object.values(m).sort((a, b) => b.rssi - a.rssi) }
+  if (PC && nets) { const k = (await pc('/networks')).networks || []; for (const n of nets.networks) n.known = k.includes(n.ssid) }
+  if ($('#nets')) $('#nets').innerHTML = netRows()
+}
+function join(ssid, open) {
+  const n = nets.networks.find(n => n.ssid === ssid)
+  if (open) return joinNow(`wifi ${ssid}\t`, ssid)
+  const s = openSheet(`<h2>Join ${esc(ssid)}</h2>${n.known ? '<button class="btn main" style="width:100%" id="hand">Use the password this computer has</button><p class="note" style="margin-bottom:10px">Or type it:</p>' : ''}<form><input type="password" id="pw" placeholder="Password" autocomplete="off" aria-label="Password"><div class="row" style="margin-top:10px"><label class="row" style="flex:1"><input type="checkbox" id="seepw">Show it</label><button class="btn ${n.known ? '' : 'main'}">Join</button></div></form>`)
+  s.querySelector('#seepw').onchange = e => { $('#pw').type = e.target.checked ? 'text' : 'password' }
+  s.querySelector('form').onsubmit = e => { e.preventDefault(); joinNow(`wifi ${ssid}\t${$('#pw').value}`, ssid) }
+  if (n.known) s.querySelector('#hand').onclick = () => joinNow(null, ssid)
+}
+let joining = ''
+async function joinNow(line, ssid) {
+  joining = ssid
+  openSheet(`<h2>Joining ${esc(ssid)}</h2><p>This takes up to 20 seconds.</p>`)
+  const r = line ? await send(line) : await pc('/network', { ssid })
+  if (r.error) return joined({ error: r.error })
+  setTimeout(() => joining === ssid && joined({ error: 'No answer. If this phone is on the T-Embed\'s own hotspot, look at its screen: it shows the new address.' }), 40000)
+}
+function joined(e) {
+  if (!joining) return
+  const n = joining
+  joining = ''
+  if (e.error) { openSheet(`<h2>Could not join ${esc(n)}</h2><p>${esc(e.error)}</p>`); return }
+  const move = !PC && !WEB && e.url && !HOST.startsWith(e.ip)
+  openSheet(`<h2>On ${esc(n)}</h2><p>${move ? 'Put this phone on the same Wi-Fi, then open the new address.' : 'The T-Embed is connected.'}</p>${move ? `<p style="margin-top:12px"><a class="btn main" style="display:block;text-decoration:none" href="${esc(e.url)}">${esc(e.url)}</a></p>` : ''}`)
+  nets = null
+  setTimeout(async () => { await refresh(); drawSetup() }, 600)
+}
+function slid(e) {
+  const t = e.target, k = t.dataset.set
+  if (!k || t.type === 'checkbox') return
+  t.nextElementSibling.textContent = k === 'sleep' ? (+t.value ? t.value + ' min' : 'never') : t.value
+  pending[k] = t.value
+  push()
+}
+const pending = {}
+let pushing = false
+async function push() { // sliders: only the newest value goes out
+  if (pushing) return
+  pushing = true
+  for (let k; k = Object.keys(pending)[0];) { const v = pending[k]; delete pending[k]; await tell(`set ${k} ${v}`); info.settings[k] = +v }
+  pushing = false
+}
+$('#setup').onchange = async e => {
+  const t = e.target
+  if (t.id === 'c-on' || t.id === 'c-model') { helper.claude = await pc('/claude', t.id === 'c-on' ? { on: t.checked } : { model: t.value }); return drawSetup() }
+  if (t.id === 'fw') return update(t.files[0])
+  if (t.type === 'checkbox') { info.settings[t.dataset.set] = t.checked; tell(`set ${t.dataset.set} ${+t.checked}`) }
+}
+$('#setup').onclick = async e => {
+  const d = e.target.closest('button')?.dataset
+  if (!d) return
+  if ('join' in d) return join(d.join, d.open)
+  if (d.do === 'scan') return scan()
+  if (d.do === 'forget') { if (sure(e, 'Tap again')) { await tell('wifi forget'); nets = null; await sleep(300); await refresh(); drawSetup() } return }
+  if (d.do === 'restart' && sure(e, 'Tap again to restart')) return tell('restart')
+  if (d.do === 'sleep' && sure(e, 'Tap again to switch it off')) { wanted = false; await tell('sleep'); return gate('<img src="icon.png" alt=""><h1>It is off</h1><p>Press the side button on the T-Embed to wake it, then load this page again.</p>') }
+  if (d.mode && d.mode !== state.mode) {
+    const lose = !PC && !WEB
+    if (lose && !sure(e, 'Sure?')) return toast('This page loses its connection then')
+    await tell('link ' + d.mode)
+    if (lose) { wanted = false; return gate(`<img src="icon.png" alt=""><h1>${d.mode === 'off' ? 'The link is off' : 'Now scan the new code'}</h1><p>${d.mode === 'off' ? 'Open Phone on the T-Embed to switch it on again.' : 'It is on the T-Embed: open Phone.'}</p>`) }
+    await sleep(1500); await refresh(); drawSetup()
+  }
+}
+function sure(e, text) { // the first tap asks, the second within 3 s does it
+  const b = e.target.closest('button'), l = b.querySelector('.grow') || b
+  if (b.dataset.sure) return true
+  const was = l.innerHTML
+  b.dataset.sure = 1; l.textContent = text
+  setTimeout(() => { delete b.dataset.sure; l.innerHTML = was }, 3000)
+  return false
+}
+function update(file) {
+  if (!file) return
+  const s = openSheet(`<h2>Updating</h2><p id="ut">Sending ${esc(file.name)}. Leave the T-Embed on.</p><progress id="up" max="100" value="0" style="width:100%;margin-top:14px;accent-color:var(--c)"></progress>`)
+  const x = new XMLHttpRequest()
+  x.open('POST', `http://${HOST}/update`)
+  x.setRequestHeader('X-Code', code)
+  x.upload.onprogress = e => { $('#up').value = e.loaded / e.total * 100 }
+  x.onload = () => { $('#ut').textContent = x.status === 200 ? 'Done. The T-Embed restarts now.' : x.responseText; if (x.status === 200) setTimeout(() => { s.close(); location.reload() }, 9000) }
+  x.onerror = () => { $('#ut').textContent = 'The upload stopped. Try again.' }
+  x.send(file)
+}
+
+// ------------------------------------------------ go
+{
+  const h = location.hash.slice(1)
+  code = h.match(/\d{6}/)?.[0] || store.get('code') || ''
+  if (WEB) { const l = document.createElement('link'); l.rel = 'manifest'; l.href = 'manifest.webmanifest'; document.head.append(l) }
+  addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(); tab === 'claude' && chatLog() } })
+  go(matchMedia('(min-width:920px)').matches ? 'remotes' : 'screen')
+  if (PC) helperLoop()
+  else if (WEB) choose()
+  else connect(new WebSock())
+  pictures()
+  heartbeat()
+}
+</script>
+</body>
+</html>

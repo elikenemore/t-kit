@@ -1,0 +1,15 @@
+name: Something does not work
+description: Tell me what happened
+labels: [bug]
+body:
+  - type: input
+    attributes: { label: T-Kit version, description: "Settings > About", placeholder: "2.0.0" }
+    validations: { required: true }
+  - type: input
+    attributes: { label: App, placeholder: "RF Scanner" }
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: What you did and what happened, description: "A photo or a saved picture of the screen helps a lot." }
+    validations: { required: true }
+  - type: input
+    attributes: { label: The other device, description: "For remotes, tags, sensors and smart home: brand and model", placeholder: "Roku Express 3930" }

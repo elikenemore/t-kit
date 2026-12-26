@@ -1,0 +1,21 @@
+#pragma once
+#include "core.h"
+// One function per app. Each returns a single static instance.
+App* rfApp();        // app_rf.cpp
+App* nfcApp();       // app_nfc.cpp
+App* irApp();        // app_ir.cpp
+App* wifiApp();      // app_wifi.cpp
+App* bleApp();       // app_ble.cpp
+App* knobApp();      // app_knob.cpp
+App* soundApp();     // app_sound.cpp
+App* lightApp();     // app_light.cpp
+App* clockApp();     // app_clock.cpp
+App* batteryApp();   // app_battery.cpp
+App* gameApp();      // app_game.cpp
+App* settingsApp();  // app_settings.cpp
+App* linkApp();      // app_link.cpp
+App* claudeApp();     // app_claude.cpp
+App* radioApp();     // app_radio.cpp: internet radio
+App* smartApp();      // app_smart.cpp
+App* createApp();     // app_create.cpp
+App* sensorsApp();    // app_sensors.cpp

@@ -1,0 +1,14 @@
+{
+  "name": "esp_audio_codec",
+  "version": "2.7.0",
+  "description": "Espressif prebuilt audio decoders (Espressif Modified MIT licence, see LICENSE)",
+  "frameworks": "arduino",
+  "platforms": "espressif32",
+  "build": {
+    "srcDir": "src",
+    "includeDir": "include",
+    "libArchive": false,
+    "flags": ["-I include", "-I include/decoder", "-I include/decoder/impl", "-I include/simple_dec",
+              "-L lib", "-lesp_audio_simple_dec", "-lesp_audio_codec"]
+  }
+}

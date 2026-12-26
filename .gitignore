@@ -1,0 +1,16 @@
+# LilyGO's software and my own flash backup are not ours to publish
+/backup/
+/vendor/
+.pio/
+build.log
+__pycache__/
+*.pyc
+/shots/private/
+/pc/local/
+compile_commands.json
+.vscode/
+/shots/
+page.gen.h
+
+# Test build
+/bench/

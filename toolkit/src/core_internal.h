@@ -1,0 +1,47 @@
+#pragma once
+// Shared between the core files only (core, cmd, net, remote, ui, home, scripts, main). Apps use core.h.
+#include "core.h"
+extern TFT_eSPI tft;
+extern TFT_eSprite canvas;
+extern std::vector<App*> apps;  // the built-in ones, in home screen order. Scripts are in scripts::all()
+void coreBegin();
+void setBacklight(uint8_t level);
+Input readInput(bool& backHeld);
+void injectInput(const Input& in);
+uint32_t idleMs();
+void powerPoll();
+int chargeLimitMa();
+App* findApp(const String& id);  // built in or script, nullptr if there is none
+App* currentApp();
+float currentFps();
+void pushCanvas(bool all = false);  // sends only the parts of the screen that changed
+
+void usbPoll();
+namespace net {
+void poll();
+void setHotspot(bool on, const String& name = "", const String& pass = "");  // for the phone link
+void hold(bool on);      // the phone link needs the home network to stay joined
+void quick(bool on);     // true: quick answers instead of saving power
+void sleepMode();        // call around starting or stopping Bluetooth
+void listReply();        // networks from the last scan, as a reply
+}  // namespace net
+namespace bt {
+void linkWanted(bool on);  // the phone link wants Bluetooth whenever no app has it
+bool forLink();            // true while the link may use it
+}  // namespace bt
+namespace remote {
+void begin();
+void poll();
+void tryHome(const String& ssid, const String& pass);  // from the phone page: join it, then move the link there
+int updating();  // percent of a firmware update over Wi-Fi, -1 = none
+void bleStart();
+void bleStop();
+}  // namespace remote
+namespace scripts { void begin(); }
+namespace ui { void drawToast(TFT_eSprite& g); }
+namespace home {
+void enter();
+void loop(const Input& in);
+void draw(TFT_eSprite& g);
+void select(App* a);
+}  // namespace home
