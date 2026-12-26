@@ -315,6 +315,8 @@ struct WifiApp : App {
     menu.clear();
     menu.add("My network");
     menu.setIcon(Icon::Wifi);
+    menu.add("Who is on it");
+    menu.setIcon(Icon::Friends);
     menu.add("How far");
     menu.setIcon(Icon::Knob);
     menu.add("Speed test");
@@ -332,9 +334,11 @@ struct WifiApp : App {
     menu.sel = min(s, (int)menu.items.size() - 1);
   }
 
+  bool fromDevices = false;  // Back from the list of devices lands on its row
   void enter() override {
     demo = 0;
-    menu.sel = 0;
+    menu.sel = fromDevices ? 1 : 0;
+    fromDevices = false;
     sure.clear();
     sure.add("No, keep it");
     sure.add("Yes, forget it", "", col::bad);
@@ -921,16 +925,17 @@ struct WifiApp : App {
     }
     switch (page) {
       case MENU: {
-        if ((menu.items.size() > 6) != (settings.ssid.length() || demo)) menuRows();  // the PC can save or forget one meanwhile
+        if ((menu.items.size() > 7) != (settings.ssid.length() || demo)) menuRows();  // the PC can save or forget one meanwhile
         if (!demo && !net::scanning() && millis() - net::foundAt() > (near_.empty() ? 1000u : 8000u)) net::scan();
         int c = menu.handle(in);
         if (c == 0) go(MINE_);
-        if (c == 1) { fromNearest(); go(HOWFAR); }
-        if (c == 2) go(SPEED);
-        if (c == 3) go(LAG);
-        if (c == 4) go(LIST);
-        if (c == 5) { curAt = 0; go(CHANNELS); }
-        if (c == 6) go(FORGET);
+        if (c == 1) { fromDevices = true; return showDevices("wifi"); }
+        if (c == 2) { fromNearest(); go(HOWFAR); }
+        if (c == 3) go(SPEED);
+        if (c == 4) go(LAG);
+        if (c == 5) go(LIST);
+        if (c == 6) { curAt = 0; go(CHANNELS); }
+        if (c == 7) go(FORGET);
         break;
       }
       case MINE_:
@@ -1281,11 +1286,12 @@ struct WifiApp : App {
     switch (page) {
       case MENU:
         menu.setValue(0, me.saved ? ui::fit(g, me.name, 120) : String("none yet"));
-        menu.setValue(1, me.on ? "router " + away(me.dbm) : near_.empty() ? String("...") : String(near_.size()) + " heard");
-        menu.setValue(2, past.size() ? String(past.back().mbps, past.back().mbps < 9.95f ? 1 : 0) + " Mbps" : String());
-        menu.setValue(3, "Wi-Fi or internet?");
-        menu.setValue(4, near_.empty() ? String("...") : String(rows.size()));
-        menu.setValue(5, near_.empty() ? String("...") : String(clearest()) + " is clearest");
+        menu.setValue(1, "Phones, TVs, gadgets");
+        menu.setValue(2, me.on ? "router " + away(me.dbm) : near_.empty() ? String("...") : String(near_.size()) + " heard");
+        menu.setValue(3, past.size() ? String(past.back().mbps, past.back().mbps < 9.95f ? 1 : 0) + " Mbps" : String());
+        menu.setValue(4, "Wi-Fi or internet?");
+        menu.setValue(5, near_.empty() ? String("...") : String(rows.size()));
+        menu.setValue(6, near_.empty() ? String("...") : String(clearest()) + " is clearest");
         ui::header(g, title, color);
         menu.draw(g, color);
         ui::footer(g, "Choose", "Open");
@@ -1312,9 +1318,10 @@ struct WifiApp : App {
   }
 
   // ---------------------------------------------------------------- commands
-  const char* help() override { return "status | networks | far (about how many feet to each one; far show = on the screen; far reset = forget the setup) | channels | find <name> | join <name>[TAB<password>[TAB<user name>]] | speed [host[:port] of your own test server] | lag [seconds] | guest | forget yes | stop. Ask as: settings wifi <verb>"; }
+  const char* help() override { return "status | networks | devices (everything on this Wi-Fi) | far (about how many feet to each one; far show = on the screen; far reset = forget the setup) | channels | find <name> | join <name>[TAB<password>[TAB<user name>]] | speed [host[:port] of your own test server] | lag [seconds] | guest | forget yes | stop. Ask as: settings wifi <verb>"; }
   bool command(const String& verb, const String& args) override {
     if (verb == "demo") return demoPage(args.toInt());
+    if (verb == "devices") return smartApp()->command(verb, args);
     if (demo) { endDemo(); if (isOpen(this)) go(MENU); }  // its page would now show nothing
     JsonDocument d;
     if (verb == "status") {
@@ -1498,7 +1505,7 @@ struct WifiApp : App {
     demo = n;
     behind = n == 24 ? net::LOGIN : net::UNKNOWN;
     near_.clear();  // nothing real in these pictures
-    if (menu.items.size() < 7) menuRows();
+    if (menu.items.size() < 8) menuRows();
     menu.sel = list.sel = sure.sel = 0;
     me.saved = me.on = true;
     me.name = "Home";

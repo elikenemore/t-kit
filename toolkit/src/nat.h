@@ -20,5 +20,9 @@ String nameOf(const uint8_t* mac);   // what it calls itself, "" when it did not
 void page(bool on);                  // our phone page is on: it opens at our home address from the hotspot too
 bool toPage(uint32_t ip, uint16_t port);  // this one called us at our home address. ip in network order, port not
 void guard(bool on);                 // from net: the hotspot is for guests, so fence it off from everything else
+// Tells who shows up on the home Wi-Fi, for lan.cpp. Called in the network task, so it has to be quick. ip in network order.
+// name is null, or what a device calls itself while it asks for an address: then there is no ip yet.
+using Watch = void (*)(uint32_t ip, const uint8_t* mac, const char* name);
+void watch(Watch w);                 // nullptr = no more
 void poll();                         // main loop, from net::poll()
 }  // namespace nat

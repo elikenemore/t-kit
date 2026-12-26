@@ -1,13 +1,14 @@
 // Smart home: finds the Roku, speakers, TVs and lights on the Wi-Fi and makes the knob their remote. The talking happens in smart*.cpp.
 #include "apps.h"
 #include "smart.h"
+#include "lan.h"
 #include <WiFi.h>
 using namespace smart;
 
 namespace {
 constexpr int WHEEL = 117, GX = 82, GY = 88, GR = 58;  // the round thing on the left of the device pages
 constexpr uint16_t ACCENT = rgb(167, 139, 250);
-enum Page : uint8_t { START, LIGHT, PLUG, SPEAK, REMOTE, APPS, EVERY, PICKS, TINT, PAIR, MORE, AROUND, AROUND1, OURS, OURS1, HELP, LIFE };  // LIGHT to PAIR belong to one device
+enum Page : uint8_t { START, LIGHT, PLUG, SPEAK, REMOTE, APPS, EVERY, PICKS, TINT, PAIR, MORE, AROUND, AROUND1, OURS, OURS1, HELP, LIFE, WHICH };  // LIGHT to PAIR belong to one device
 enum Mode : uint8_t { BRIGHT, COLOUR, STRONG, WHITE, EFFECT, REST, MODES };  // REST: on to all settings of a Smart Life device
 enum Role : uint8_t { UPDOWN, SIDEWAYS, VOLUME };
 enum { B_UPDOWN, B_SIDE, B_VOLUME, B_MUTE, B_POWER, B_BACK, B_HOME, B_OPTIONS, B_REPLAY, B_APPS, B_REWIND, B_PLAY, B_FORWARD, B_TYPE, B_FIND, BUTTONS };
@@ -16,6 +17,7 @@ struct Tip { Icon icon; const char *title, *text; };
 const Tip TIPS[] = {
     {Icon::Light, "What works", "Lights: Philips Hue, WLED, WiZ, Govee, LIFX, Kasa, Shelly, Tasmota, Smart Life / Tuya. Also Roku, Sonos, Google speakers and many TVs."},
     {Icon::Wifi, "Same Wi-Fi", "T-Kit only sees devices on its own Wi-Fi. A guest Wi-Fi keeps devices apart on purpose."},
+    {Icon::Question, "On my Wi-Fi", "The full list also has phones and computers. T-Kit can't control those. Hold the knob there to find out which one is which."},
     {Icon::Tv, "Roku", "It refuses? Settings, System, Advanced system settings, Control by mobile apps, Network access: Enabled. The Infrared app works anyway."},
     {Icon::Flame, "Smart Life, Tuya", "Lamps, plugs and fireplaces from that app need their key once. Open T-Kit's page on a phone: Remotes, Add Smart Life lights."},
     {Icon::Light, "Govee lights", "In the Govee Home app open the light, then its settings, and switch on LAN Control. Some models don't have it."},
@@ -30,6 +32,7 @@ constexpr int TIPS_N = sizeof TIPS / sizeof *TIPS;
 struct Ui {  // everything big, only while the app is open
   Device list[MAX_DEVICES], cur;
   Heard heard[MAX_HEARD];
+  lan::Host who[lan::MAX_HOSTS];
   Channel ch[MAX_CHANNELS];
   Point pts[MAX_POINTS];
   ui::Trace watts;
@@ -61,12 +64,23 @@ struct SmartApp : App {
   int pn = 0, row = 0, topRow = 0, tint[3] = {};  // tint: hue, strength, brightness
   uint8_t part = 0;
   bool turning = false, misfit = false;  // turning: the knob changes the number of this row. misfit: its key is wrong
-  Page allFrom = START, lifeFrom = START;
+  Page allFrom = START, lifeFrom = START, aroundFrom = START;
+  // everything on the Wi-Fi
+  int whoN = 0, whoTop = 0, groups[lan::GROUPS] = {};
+  uint32_t around = 0, whoAt = 0, newsAt = 0, whichAt = 0, lost = 0, lostAt = 0;  // around, lost: addresses. lost: went quiet while we looked for it
+  uint8_t lostMac[6] = {};  // it can come back with another address
+  bool wantAround = false, proved = false;
+  lan::News last;
+  const char* backApp = nullptr;
 
   // ------------------------------------------------------------ life
   void enter() override {
-    n = hn = chn = 0;
-    page = START;
+    n = hn = chn = whoN = 0;
+    page = wantAround ? AROUND : START;
+    aroundFrom = START;
+    if (!wantAround) backApp = nullptr;
+    wantAround = false;
+    around = newsAt = 0;
     u = (Ui*)ps_calloc(1, sizeof(Ui));
     if (!u) return;
     for (Device& d : u->list) new (&d) Device();
@@ -86,6 +100,7 @@ struct SmartApp : App {
     net::connect();
     net::quick(true);
     smart::start();
+    lan::start();
   }
   void exit() override {
     demo = 0;
@@ -94,6 +109,7 @@ struct SmartApp : App {
     entry = ui::TextEntry();
     appsFor = "";
     smart::stop();
+    lan::stop();
     if (remote::mode() != remote::HOME && remote::mode() != remote::HOTSPOT) net::quick(false);
     net::off();
     leds::off();
@@ -101,8 +117,9 @@ struct SmartApp : App {
     u = nullptr;
   }
   int fps() override { return 30; }
-  bool keepAwake() override { return page == PAIR || (page == START && looking()) || (page == LIFE && tuyaBusy()); }
+  bool keepAwake() override { return page == PAIR || (page == START && looking()) || (page == LIFE && tuyaBusy()) || (page == WHICH && millis() - whichAt < 600000); }
   void background() override {
+    if (lan::running()) everyone();
     if (!running()) return;
     smart::saveIfDue();
     tuyaLoop();
@@ -147,18 +164,52 @@ struct SmartApp : App {
       }
       free(c);
     }
-    if (!isOpen(this) && millis() - cmdAt > 40000) { smart::stop(); appsFor = ""; }  // it was only woken by a command
+    if (!isOpen(this) && millis() - cmdAt > 40000) { smart::stop(); lan::stop(); appsFor = ""; }  // it was only woken by a command
+  }
+  void everyone() {
+    lan::poll();
+    lan::News w;
+    if (!lan::news(w)) return;
+    static const char* const WHAT[] = {"joined", "quiet", "back"};
+    JsonDocument j;
+    j["event"] = "smart";
+    j["wifi"] = WHAT[w.what];
+    j["name"] = w.name;
+    j["address"] = ipText(w.ip);
+    cmd::event(j);
+    if (!isOpen(this) || demo || !u || entry.active()) return;
+    if (page == WHICH) {
+      if (w.what == lan::News::QUIET && !lost) { lost = w.ip; memcpy(lostMac, w.mac, 6); lostAt = millis(); proved = false; sfx::ok(); }
+      if (w.what == lan::News::BACK && lost && !memcmp(w.mac, lostMac, 6)) { lost = w.ip; proved = true; sfx::ok(); }
+    } else if (page == AROUND || page == AROUND1) {
+      last = w;
+      newsAt = millis();
+      sfx::ok();
+      if (page == AROUND && millis() - turnAt > 4000) around = w.ip;
+    }
+  }
+  void look4() {  // brings the list of everything up to date, with what Smart home knows about them
+    if (millis() - whoAt < 200) return;
+    whoAt = millis();
+    for (int i = 0; i < hn; i++) { const Heard& h = u->heard[i]; lan::learn(h.ip, h.name, h.what, h.icon, min<int>(h.rank, 9)); }
+    for (int i = 0; i < n; i++) { const Device& d = u->list[i]; if (d.online && d.kind != HUE && d.ip) lan::learn(d.ip, d.name, d.kind == TUYA && kindIcon(d) == Icon::Flame ? "Smart Life device" : kindName(d.kind), kindIcon(d), 10); }
+    whoN = lan::snapshot(u->who, lan::MAX_HOSTS);
+    tally();
+  }
+  void tally() {
+    memset(groups, 0, sizeof groups);
+    for (int i = 0; i < whoN; i++) if (!u->who[i].quiet) groups[lan::groupOf(u->who[i].kind)]++;
   }
   void refresh() {
     if (demo || millis() - freshAt < 60) return;
     freshAt = millis();
     char keep[sizeof Device::id] = "";  // the list is sorted: what is found later must not slip under the chosen one
-    bool last = page == START && chosen && n && sel >= n;
+    int behind = page == START && chosen && n && sel >= n ? sel - n : -1;
     if (page == START && chosen && sel < n) copy(keep, u->list[sel].id);
     n = snapshot(u->list, MAX_DEVICES, page == OURS || page == OURS1);
     if (*keep) for (int i = 0; i < n; i++) if (!strcmp(u->list[i].id, keep)) sel = i;
-    sel = last ? n : min(sel, n);
-    if (page == AROUND || page == AROUND1 || page == START) hn = heard(u->heard, MAX_HEARD);
+    sel = behind >= 0 ? n + behind : min(sel, n + 1);
+    if (page == AROUND || page == AROUND1 || page == START || page == MORE || page == WHICH) { hn = heard(u->heard, MAX_HEARD); look4(); }
     if (page == APPS) chn = channels(u->ch, MAX_CHANNELS, &chDone);
     if (page >= LIGHT && page <= PAIR && !get(u->cur.id, u->cur)) go(START);
     if (page == OURS1 && !get(u->cur.id, u->cur)) go(OURS);
@@ -170,7 +221,8 @@ struct SmartApp : App {
     sure = false;
     freshAt = 0;
     if (p < LIGHT || p >= PAIR) focus("");
-    if (p == START) { sel = min(sel, n); for (int i = 0; i < n; i++) if (!strcmp(u->list[i].id, u->cur.id)) sel = i; }
+    lan::closely(p == WHICH);
+    if (p == START) { sel = min(sel, n + 1); for (int i = 0; i < n; i++) if (!strcmp(u->list[i].id, u->cur.id)) sel = i; }
   }
   static bool keyless(const Device& d) { return d.kind == TUYA && (d.trouble == NEEDS_KEY || d.trouble == WRONG_KEY); }
   void open(const Device& d) {
@@ -247,7 +299,7 @@ struct SmartApp : App {
     refresh();
     lights();
     Device& d = u->cur;
-    if (in.back && demo) { demo = 0; online(); go(START); n = 0; return; }
+    if (in.back && demo) { demo = 0; online(); go(START); n = whoN = 0; return; }
     switch (page) {
       case START: start(in); break;
       case LIGHT: {
@@ -347,21 +399,21 @@ struct SmartApp : App {
       if (demo == 2 || (!demo && (!ready || looking() || adding()))) return;
       emptyMenu();
       int k = menu.handle(in);
-      if (k >= 0) { sfx::tick(); if (k == 0 && !demo) look(); if (k == 1) smartLife(START); if (k == 2) typeAddress(); if (k == 3) go(AROUND); if (k == 4) go(HELP); }
+      if (k >= 0) { sfx::tick(); if (k == 0) showAll(START); if (k == 1 && !demo) look(); if (k == 2) smartLife(START); if (k == 3) typeAddress(); if (k == 4) go(HELP); }
       return;
     }
     if (in.turn || in.click || in.hold) chosen = true;
-    if (in.turn) { int was = sel; sel = constrain(sel + in.turn, 0, n); if (was != sel) sfx::tick(); }
-    if (in.click) { sfx::tick(); if (sel >= n) go(MORE); else open(u->list[sel]); }
+    if (in.turn) { int was = sel; sel = constrain(sel + in.turn, 0, n + 1); if (was != sel) sfx::tick(); }
+    if (in.click) { sfx::tick(); if (sel > n) go(MORE); else if (sel == n) showAll(START); else open(u->list[sel]); }
     if (in.hold && sel < n && u->list[sel].kind != BRIDGE && !keyless(u->list[sel])) { sfx::tick(); toggle(u->list[sel]); }
   }
   void emptyMenu() {
-    if (menu.items.size() == 5) return;
+    if (menu.items.size() == 5) { menu.setValue(0, whoN ? String(here()) : String()); return; }
     menu.clear();
+    menu.add("Everything on my Wi-Fi"); menu.setIcon(Icon::Wifi);
     menu.add("Look again"); menu.setIcon(Icon::Home);
     menu.add("Smart Life lights and fireplaces"); menu.setIcon(Icon::Flame);
     menu.add("Type an address"); menu.setIcon(Icon::Keyboard);
-    menu.add("What answers on my Wi-Fi", String(hn)); menu.setIcon(Icon::Wifi);
     menu.add("What works, and what to try"); menu.setIcon(Icon::Chat);
   }
 
@@ -521,23 +573,74 @@ struct SmartApp : App {
     chDone = false;
     focus(u->cur.id, true);
   }
+  int here() const { int k = 0; for (int g : groups) k += g; return k; }
+  void showAll(Page from) { aroundFrom = from; backApp = nullptr; around = 0; whoTop = 0; go(AROUND); }
+  int whoRow() const { for (int i = 0; i < whoN; i++) if (u->who[i].ip == around) return i; return -1; }
+  const Device* control(uint32_t ip) const {  // the device of the start page behind this address
+    for (int i = 0; i < n; i++) if (u->list[i].ip == ip && u->list[i].online && u->list[i].kind != HUE) return &u->list[i];
+    return nullptr;
+  }
+  static bool triable(const lan::Host& h) { return h.kind > lan::COMPUTER && h.kind < lan::NETBOX; }
+  static const char* nameOf(const lan::Host& h) { return *h.own ? h.own : *h.name ? h.name : h.what; }
+  void nameIt(const lan::Host& h) {
+    uint8_t mac[6];
+    memcpy(mac, h.mac, 6);
+    if (h.kind == lan::SELF) return;
+    entry.open("Your name for it", *h.own ? h.own : h.name, 30, [this, mac](const String& s) { if (!demo) lan::rename(mac, s.c_str()); whoAt = 0; });
+  }
+  void crowd(const Input& in) {  // everything on the Wi-Fi: the list, one of them, and finding out which is which
+    int row = whoRow();
+    if (page == WHICH) {
+      if (in.back) { if (lost) around = lost; go(AROUND); return; }
+      if (lost && in.turn) { sfx::tick(); lost = 0; whichAt = millis(); }
+      if (lost && in.click) { sfx::tick(); around = lost; go(AROUND1); }
+      return;
+    }
+    if (in.back) {
+      if (page == AROUND1) go(AROUND);
+      else if (backApp) openApp(backApp);
+      else go(aroundFrom);
+      return;
+    }
+    if (!demo && !net::connected()) { if (in.click && !settings.ssid.length()) openApp("wifi"); return; }
+    if (in.turn && whoN) {
+      int to = constrain(max(row, 0) + in.turn, 0, whoN - 1);
+      if (to != row) sfx::tick();
+      around = u->who[row = to].ip;
+      turnAt = millis();
+    }
+    if (page == AROUND) {
+      if (in.hold) { sfx::tick(); lost = 0; whichAt = millis(); go(WHICH); return; }
+      if (in.click && whoN) { sfx::tick(); around = u->who[max(row, 0)].ip; go(AROUND1); }
+      return;
+    }
+    if (row < 0) return;
+    const lan::Host& h = u->who[row];
+    if (in.hold) { sfx::tick(); nameIt(h); return; }
+    if (!in.click) return;
+    if (const Device* d = control(h.ip)) { sfx::tick(); Device x = *d; open(x); return; }
+    if (!triable(h) || adding()) return;
+    sfx::tick();
+    if (!demo) addAddress(ipText(h.ip).c_str());
+    ui::toast("Asking if it can be controlled", color, 2200);
+  }
   void menus(const Input& in) {
     if (page == LIFE) { life(in); return; }
-    if (in.back) { go(page == AROUND1 ? AROUND : page == OURS1 ? OURS : page == MORE ? START : n ? MORE : START); return; }
+    if (page == AROUND || page == AROUND1 || page == WHICH) { crowd(in); return; }
+    if (in.back) { go(page == OURS1 ? OURS : page == MORE ? START : n ? MORE : START); return; }
     if (page == HELP) { if (in.turn) { tip = constrain(tip + in.turn, 0, TIPS_N - 1); sfx::tick(); } return; }
-    if (page == AROUND1) return;
     fillMenu();
     int k = menu.handle(in);
     if (page == OURS1 && in.turn) sure = false;
     if (k < 0) return;
     sfx::tick();
     if (page == MORE) {
-      if (k == 0) { if (!demo) look(); go(START); }
-      if (k == 1) smartLife(MORE);
-      if (k == 2) typeAddress();
-      if (k > 2) go(k == 3 ? AROUND : k == 4 ? OURS : HELP);
-    } else if (page == AROUND && k < hn) { sure = false; around = u->heard[k].ip; page = AROUND1; }
-    else if (page == OURS && k < n) { u->cur = u->list[k]; go(OURS1); }
+      if (k == 0) showAll(MORE);
+      if (k == 1) { if (!demo) look(); go(START); }
+      if (k == 2) smartLife(MORE);
+      if (k == 3) typeAddress();
+      if (k > 3) go(k == 4 ? OURS : HELP);
+    } else if (page == OURS && k < n) { u->cur = u->list[k]; go(OURS1); }
     else if (page == OURS1) {
       Device& d = u->cur;
       if (k == 0) { Device x = d; open(x); }
@@ -546,23 +649,16 @@ struct SmartApp : App {
       if (k == 3) { if (!sure) sure = true; else { if (!demo) forget(d.id); ui::toast("Forgotten", color); go(OURS); } }
     }
   }
-  uint32_t around = 0;
   void fillMenu() {  // keeps the selection, the values change while it is open
     int keep = menu.sel;
     menu.items.clear();
     if (page == MORE) {
+      menu.add("Everything on my Wi-Fi", whoN ? String(here()) : String()); menu.setIcon(Icon::Wifi);
       menu.add("Look again", looking() && !demo ? "Looking" : ""); menu.setIcon(Icon::Home);
       menu.add("Smart Life lights and fireplaces"); menu.setIcon(Icon::Flame);
       menu.add("Type an address"); menu.setIcon(Icon::Keyboard);
-      menu.add("What answers on my Wi-Fi"); menu.setIcon(Icon::Wifi);
       menu.add("My devices", String(n)); menu.setIcon(Icon::Star);
       menu.add("What works, and what to try"); menu.setIcon(Icon::Chat);
-    } else if (page == AROUND) {
-      for (int i = 0; i < hn; i++) {
-        const Heard& h = u->heard[i];
-        menu.add(*h.name ? h.name : *h.what ? h.what : "No name", *h.name && *h.what ? String(h.what) : ipText(h.ip), h.rank >= 9 ? col::text : col::dim);
-        menu.setIcon(h.icon);
-      }
     } else if (page == OURS) {
       for (int i = 0; i < n; i++) { menu.add(u->list[i].name, u->list[i].fav ? "Favorite" : u->list[i].online ? "" : "Away", u->list[i].online ? col::text : col::dim); menu.setIcon(kindIcon(u->list[i])); }
     } else if (page == OURS1) {
@@ -585,7 +681,7 @@ struct SmartApp : App {
     else if (page == PLUG && d.on) { lit = 8; c = d.colour(); }
     else if (page == SPEAK || (page == REMOTE && role == VOLUME && d.on)) { lit = d.level > 0 && !d.muted ? max(1, (d.level * 8 + 50) / 100) : 0; c = d.colour(); }
     else if (page == REMOTE && millis() - flashAt < 150) { lit = 8; c = shade(ACCENT, 50); }
-    int spot = !demo && page == START && (looking() || adding()) ? 1 + millis() / 90 % 8 : 0;
+    int spot = !demo && ((page == START && (looking() || adding())) || (page == WHICH && !lost)) ? 1 + millis() / 90 % 8 : 0;
     uint32_t now = (uint32_t)c << 16 | lit << 8 | spot;
     if (now == ledWas) return;
     ledWas = now;
@@ -674,6 +770,10 @@ struct SmartApp : App {
     uint16_t base = on ? ui::blend(col::panel, color, 60) : col::panel;
     g.fillRoundRect(x, y, W, H, 8, base);
     if (i == n) {
+      ui::icon(g, Icon::Wifi, x + 20, y + H / 2, 18, color, base);
+      ui::text(g, "On my Wi-Fi", x + 40, y + 4, col::text);
+      ui::text(g, whoN > 1 ? String(here()) + " devices" : String("Everything"), x + 40, y + 20, col::dim);
+    } else if (i > n) {
       bool busy = !demo && (looking() || adding());
       if (busy) ui::spinner(g, x + 20, y + H / 2, 9, color);
       else ui::icon(g, Icon::Plus, x + 20, y + H / 2, 18, color, base);
@@ -728,14 +828,14 @@ struct SmartApp : App {
       ui::footer(g, "Choose", "Open", "Home");
       return;
     }
-    int rows = (n + 2) / 2, row = sel / 2;
+    int rows = (n + 3) / 2, row = sel / 2;
     static int top = 0;
     if (row < top) top = row;
     if (row > top + 2) top = row - 2;
     top = constrain(top, 0, max(0, rows - 3));
     ui::ease(scroll, top, 60);
     listArea(g);
-    for (int i = 0; i <= n; i++) {
+    for (int i = 0; i < n + 2; i++) {
       int y = 27 + lroundf((i / 2 - scroll) * 42);
       if (y > -20 && y < 152) tile(g, i, i % 2 ? 162 : 4, y);
     }
@@ -1137,21 +1237,120 @@ struct SmartApp : App {
     } else ui::paragraph(g, "Go to your Hue bridge, click here, then press its round button.", 164, 40, 150, 5, col::text);
     ui::footer(g, "", left ? "" : "Try again");
   }
+  static uint16_t tone(lan::Group g) { static const uint16_t C[] = {rgb(96, 165, 250), rgb(192, 132, 252), rgb(251, 146, 60), rgb(148, 163, 184), rgb(45, 212, 191)}; return C[g]; }
+  static String span(uint32_t ms) { uint32_t s = ms / 1000; return s < 90 ? String(s) + " s" : s < 5400 ? String((s + 30) / 60) + " min" : String((s + 1800) / 3600) + " h"; }
+  bool offline(TFT_eSprite& g) {
+    if (demo || net::connected()) return false;
+    bool none = !settings.ssid.length();
+    ui::header(g, "On my Wi-Fi", color);
+    ui::message(g, none ? "No home Wi-Fi yet" : "Joining your Wi-Fi", none ? "Click and join it once." : "One moment.", color);
+    ui::footer(g, "", none ? "Join a Wi-Fi" : "");
+    return true;
+  }
+  void drawAround(TFT_eSprite& g) {
+    if (offline(g)) return;
+    const int done = demo ? 100 : lan::progress();
+    ui::header(g, "On my Wi-Fi: " + String(here()), color);
+    if (newsAt && millis() - newsAt < 12000) {  // who came or went
+      bool gone = last.what == lan::News::QUIET;
+      uint16_t c = gone ? col::warn : col::good, bg = ui::blend(col::bg, c, 60);
+      const char* t = gone ? "Went quiet: " : last.what == lan::News::BACK ? "Is back: " : "Just joined: ";
+      g.fillRoundRect(6, 27, 308, 20, 5, bg);
+      ui::text(g, t, 14, 29, c);
+      int w = ui::textW(g, t, 1);
+      ui::text(g, ui::fit(g, last.name, 286 - w), 14 + w, 29, col::text);
+    } else {
+      static const Icon I[] = {Icon::Phone, Icon::Tv, Icon::Home, Icon::Question, Icon::Globe};
+      for (int i = 0; i < lan::GROUPS; i++) {
+        int x = 6 + i * 62;
+        uint16_t c = tone((lan::Group)i), bg = ui::blend(col::bg, c, groups[i] ? 46 : 16);
+        g.fillRoundRect(x, 27, 58, 20, 5, bg);
+        ui::icon(g, I[i], x + 16, 37, 14, groups[i] ? c : col::dim, bg);
+        ui::text(g, String(groups[i]), x + 44, 29, groups[i] ? col::text : col::dim, 1, ui::C);
+      }
+    }
+    if (done < 100) ui::bar(g, 6, 48, 308, 2, done / 100.0f, color);
+    if (whoN < 2) {
+      ui::spinner(g, 160, 84, 13, color);
+      ui::text(g, done < 100 ? "Asking every address" : "Nobody else answers here", 160, 108, col::dim, 1, ui::C);
+    }
+    int row = max(0, whoRow());
+    if (row < whoTop) whoTop = row;
+    if (row > whoTop + 3) whoTop = row - 3;
+    whoTop = constrain(whoTop, 0, max(0, whoN - 4));
+    const int w = whoN > 4 ? SCREEN_W - 18 : SCREEN_W - 12;
+    for (int i = whoTop; i < min(whoN, whoTop + 4) && whoN > 1; i++) {
+      const lan::Host& h = u->who[i];
+      const int y = 51 + (i - whoTop) * 25;
+      const bool on = i == row;
+      const uint16_t c = tone(lan::groupOf(h.kind)), bg = on ? ui::blend(col::panel, color, 70) : col::bg;
+      if (on) { g.fillRoundRect(6, y, w, 23, 5, bg); g.fillRoundRect(6, y, 4, 23, 2, color); }
+      ui::icon(g, lan::icon(h.kind), 25, y + 11, 16, h.quiet ? ui::blend(bg, col::dim, 130) : c, bg);
+      const char* name = nameOf(h);
+      String v = h.quiet ? String("Quiet") : h.fresh ? String("New") : name == h.what ? "." + String(h.ip >> 24) : String(h.what);
+      v = ui::fit(g, v, 128);
+      int vw = ui::text(g, v, w - 2, y + 4, h.quiet ? col::warn : h.fresh ? col::good : on ? col::text : col::dim, 1, ui::R) + 10;
+      ui::text(g, ui::fit(g, name, w - 48 - vw), 40, y + 4, h.quiet ? col::dim : col::text);
+    }
+    if (whoN > 4) {
+      g.fillRoundRect(SCREEN_W - 7, 51, 3, 98, 1, col::panel);
+      int th = max(10, 98 * 4 / whoN);
+      g.fillRoundRect(SCREEN_W - 7, 51 + (98 - th) * whoTop / (whoN - 4), 3, th, 1, color);
+    }
+    ui::footer(g, "Choose", "Details", "Back", "Which is it?");
+  }
   void drawAround1(TFT_eSprite& g) {
-    const Heard* h = nullptr;
-    for (int i = 0; i < hn; i++) if (u->heard[i].ip == around) h = &u->heard[i];
-    ui::header(g, "What answers", color);
-    if (!h) { ui::footer(g, "", ""); return; }
-    g.fillCircle(36, 56, 26, ui::blend(col::panel, color, h->rank >= 9 ? 110 : 40));
-    ui::icon(g, h->icon, 36, 56, 32, h->rank >= 9 ? col::text : color, ui::blend(col::panel, color, h->rank >= 9 ? 110 : 40));
-    ui::text(g, ui::fit(g, *h->name ? h->name : "It gives no name", 236, 2), 74, 32, col::text, 2);
-    ui::text(g, ui::fit(g, *h->what ? h->what : "Something on your network", 236), 74, 52, color);
-    ui::text(g, ipText(h->ip), 74, 70, col::dim);
-    int y = 94;
-    if (*h->maker) { ui::text(g, "Is a", 12, y, col::dim); ui::text(g, ui::fit(g, h->maker, 236), 74, y, col::text); y += 18; }
-    ui::text(g, "Speaks", 12, y, col::dim);
-    ui::paragraph(g, *h->says ? h->says : "Nothing T-Kit knows", 74, y, 240, (148 - y) / 18, col::text);
-    ui::footer(g, "", "");
+    if (offline(g)) return;
+    int row = whoRow();
+    if (row < 0) { ui::header(g, "On my Wi-Fi", color); ui::footer(g, "", ""); return; }
+    const lan::Host& h = u->who[row];
+    const Heard* more = nullptr;
+    for (int i = 0; i < hn; i++) if (u->heard[i].ip == h.ip) more = &u->heard[i];
+    const Device* d = control(h.ip);
+    const uint16_t c = tone(lan::groupOf(h.kind)), bg = ui::blend(col::panel, c, h.quiet ? 10 : 60);
+    ui::header(g, String(row + 1) + " of " + String(whoN), color);
+    if (!h.quiet) { float f = fmodf(millis() / 1800.0f, 1); g.drawSmoothCircle(38, 57, 25 + f * 8, ui::blend(col::bg, c, (1 - f) * 150), col::bg); }
+    g.fillCircle(38, 57, 25, bg);
+    ui::icon(g, lan::icon(h.kind), 38, 57, 30, h.quiet ? col::dim : c, bg);
+    ui::text(g, ui::fit(g, nameOf(h), 236, 2), 78, 30, col::text, 2);
+    ui::text(g, ui::fit(g, nameOf(h) == h.what ? String("It gives no name") : *h.own && *h.name ? String(h.what) + ", " + h.name : String(h.what), 236), 78, 51, c);
+    String s = h.quiet ? "Quiet for " + span(millis() - h.seen) : h.kind == lan::SELF ? String("Here") : "Here for " + span(millis() - h.first);
+    ui::text(g, s, 78, 69, h.quiet ? col::warn : col::good);
+    int y = 91;
+    auto line = [&](const char* what, const String& v) { if (y > 135) return; ui::text(g, what, 12, y, col::dim); ui::text(g, ui::fit(g, v, 234), 78, y, col::text); y += 19; };
+    line("Address", ipText(h.ip));
+    if (more && *more->maker) line("Is a", more->maker);
+    else line("Maker", *h.maker ? String(h.maker) : lan::hidden(h.mac) ? String("Hidden, phones do that") : String("Not known"));
+    if (more && *more->says) line("Speaks", more->says);
+    else if (d || !triable(h)) { char b[20]; snprintf(b, sizeof b, "%02X:%02X:%02X:%02X:%02X:%02X", h.mac[0], h.mac[1], h.mac[2], h.mac[3], h.mac[4], h.mac[5]); line("MAC", b); }
+    else line("Speaks", "Nothing T-Kit knows");
+    ui::footer(g, "Next", d ? "Control it" : triable(h) ? "Try to control" : "", "Back", h.kind == lan::SELF ? "" : "Name it");
+  }
+  void drawWhich(TFT_eSprite& g) {
+    if (offline(g)) return;
+    ui::header(g, "Which one is it?", color);
+    const lan::Host* h = nullptr;
+    for (int i = 0; i < whoN; i++) if (lost && u->who[i].ip == lost) h = &u->who[i];
+    const float t = millis() / 1000.0f;
+    if (!h) {
+      for (int k = 0; k < 3; k++) { float f = fmodf(t * 0.4f + k / 3.0f, 1); g.drawSmoothCircle(52, 84, 26 + f * 20, ui::blend(col::bg, color, (1 - f) * 170), col::bg); }
+      g.fillCircle(52, 84, 26, ui::blend(col::panel, color, 60));
+      ui::icon(g, Icon::Question, 52, 84, 32, color, ui::blend(col::panel, color, 60));
+      ui::text(g, "Switch it off now", 112, 32, col::text, 2);
+      ui::paragraph(g, "Pull the plug of the one you are looking for. A remote is not enough. T-Kit tells you who goes quiet.", 112, 54, 200, 4, col::dim);
+      int s = (millis() - whichAt) / 1000;
+      ui::text(g, demo || lan::progress() >= 100 ? "Watching " + String(max(0, here() - 1)) + ", " + clockText(demo ? 14 : s) : String("Still finding everyone"), 112, 130, color);
+      ui::footer(g, "", "");
+      return;
+    }
+    const uint16_t c = proved ? col::good : col::warn, bg = ui::blend(col::panel, c, 60);
+    g.fillCircle(52, 84, 32, bg);
+    ui::icon(g, lan::icon(h->kind), 52, 84, 38, c, bg);
+    ui::text(g, proved ? "This is it, it's back" : "Went quiet just now", 112, 32, c);
+    ui::text(g, ui::fit(g, nameOf(*h), 200, 2), 112, 50, col::text, 2);
+    ui::text(g, ui::fit(g, nameOf(*h) == h->what ? ipText(h->ip) : String(h->what), 200), 112, 72, col::dim);
+    ui::paragraph(g, proved ? "Open its details to give it a name." : "Plug it in again: when it comes back, you can be sure.", 112, 96, 200, 3, col::text);
+    ui::footer(g, "Not it", "Details");
   }
   void draw(TFT_eSprite& g) override {
     if (!u) { ui::message(g, title, "Not enough memory right now.\nClose this app and try again.", col::bad); return; }
@@ -1168,7 +1367,9 @@ struct SmartApp : App {
       case TINT: drawTint(g); break;
       case LIFE: drawLife(g); break;
       case PAIR: drawPair(g); break;
+      case AROUND: drawAround(g); break;
       case AROUND1: drawAround1(g); break;
+      case WHICH: drawWhich(g); break;
       case HELP: {
         const Tip& t = TIPS[tip];
         ui::header(g, "What works", color);
@@ -1181,11 +1382,10 @@ struct SmartApp : App {
         break;
       }
       default:
-        ui::header(g, page == MORE ? String(title) : page == OURS ? String("My devices") : page == OURS1 ? String(u->cur.name) : "On my Wi-Fi: " + String(hn), color);
+        ui::header(g, page == MORE ? String(title) : page == OURS ? String("My devices") : String(u->cur.name), color);
         fillMenu();
-        if (menu.items.empty()) { ui::spinner(g, 160, 76, 14, color); ui::text(g, "Nothing has announced itself yet", 160, 104, col::dim, 1, ui::C); }
         menu.draw(g, color);
-        ui::footer(g, "Choose", page == AROUND ? "Details" : "Open");
+        ui::footer(g, "Choose", "Open");
     }
   }
 
@@ -1240,6 +1440,27 @@ struct SmartApp : App {
     hear("Office printer", "Printer", "Printing, Scanning, Web page", "Inkjet 500", Icon::Laptop, 4);
     hear("Guest laptop", "Computer", "File sharing, Remote login", "", Icon::Laptop, 3);
     hear("", "Apple device", "Apple", "", Icon::Phone, 2);
+    auto one = [&](int ip, const char* name, const char* maker, uint8_t mac0) -> lan::Host& {
+      lan::Host& h = u->who[whoN++];
+      h = lan::Host();
+      h.ip = 0x0001A8C0 | (uint32_t)ip << 24; copy(h.name, name); copy(h.maker, maker);
+      uint8_t mac[6] = {mac0, 0x1B, 0x2C, 0x3D, 0x4E, (uint8_t)ip};
+      memcpy(h.mac, mac, 6);
+      h.first = millis() - 720000; h.seen = millis();
+      lan::describe(h);
+      return h;
+    };
+    whoN = newsAt = lost = 0;
+    if (k != 2 && k != 20) {
+      one(21, "Anna's iPhone", "", 0x02); one(34, "MacBook Air", "Apple", 0x3C); one(37, "Office PC", "Intel", 0x3C); one(52, "", "", 0x06).fresh = true;
+      one(14, "Kitchen", "Sonos", 0x3C); copy(u->who[whoN - 1].what, "Sonos speaker");
+      one(7, "Living room TV", "Roku", 0x3C); one(61, "Xbox", "Microsoft", 0x3C);
+      one(28, "", "Espressif", 0x3C); one(29, "Fireplace", "Tuya", 0x3C); one(35, "Office printer", "Brother", 0x3C); one(44, "Washer", "Samsung", 0x3C);
+      one(70, "", "Realtek", 0x3C);
+      lan::Host& r = one(1, "Router", "Netgear", 0x3C); r.kind = lan::ROUTER; copy(r.what, "Router");
+      lan::Host& s = one(42, "", "Espressif", 0x3C); s.kind = lan::SELF; copy(s.what, "This T-Kit");
+    }
+    tally();
     static const char* const APPS_[][2] = {{"tvinput.hdmi1", "Game console"}, {"tvinput.dtv", "Antenna TV"}, {"12", "Netflix"}, {"13", "Prime Video"}, {"837", "YouTube"}, {"2285", "Hulu"}, {"291097", "Disney Plus"}, {"151908", "The Roku Channel"}, {"22297", "Spotify Music"}, {"551012", "Apple TV"}};
     for (auto& a : APPS_) { copy(u->ch[chn].id, a[0]); copy(u->ch[chn].name, a[1]); u->ch[chn].input = chn < 2; chn++; }
     page = START;
@@ -1259,8 +1480,8 @@ struct SmartApp : App {
       case 11: at(0); role = VOLUME; break;
       case 12: at(0); page = APPS; appSel = 5; scroll = 0; break;
       case 15: at(7); break;
-      case 16: page = AROUND; break;
-      case 17: page = AROUND1; around = u->heard[1].ip; break;
+      case 16: page = AROUND; around = u->who[1].ip; whoTop = 0; break;
+      case 17: page = AROUND1; around = u->who[7].ip; break;
       case 18: page = MORE; break;
       case 19: page = HELP; tip = 0; break;
       case 21: at(0); button = B_TYPE; pressButton(); break;
@@ -1272,14 +1493,16 @@ struct SmartApp : App {
       case 27: at(8); openAll(LIGHT); row = 1; every(click); break;
       case 28: at(8); openAll(LIGHT); row = 3; every(click); break;
       case 29: open(u->list[8]); break;
+      case 30: page = WHICH; break;
+      case 31: page = WHICH; lost = u->who[7].ip; proved = false; break;
       default: break;
     }
   }
-  static constexpr int DEMOS = 29;
+  static constexpr int DEMOS = 31;
 
   // ------------------------------------------------------------ commands
   const char* help() override {
-    return "list | look | heard | add <ip[:port]> | show <dev> | page <dev> | on|off|toggle <dev> | level <dev> <0-100|+n|-n> | color <dev> <#rrggbb> | white <dev> <kelvin> | effect <dev> <n|next> | "
+    return "list | look | devices (everything on the Wi-Fi, also phones and computers; the first look takes 10 seconds, ask again then) | call <address or mac from devices> <your name for it> | heard | add <ip[:port]> | show <dev> | page <dev> | on|off|toggle <dev> | level <dev> <0-100|+n|-n> | color <dev> <#rrggbb> | white <dev> <kelvin> | effect <dev> <n|next> | "
            "play|pause|next|prev|mute|unmute <dev> | key <dev> <Home|Back|Up|Select|...> | apps <dev> | launch <dev> <app id> | type <dev> <text> | fav <dev> | rename <dev> <name> | forget <dev> | pair <dev> | "
            "tuya status|key|fetch|add|forget (Smart Life devices, see: smart tuya) | set <dev> <setting> <value> (settings are in show). "
            "<dev> = number from list, id, or \"name\"";
@@ -1287,8 +1510,11 @@ struct SmartApp : App {
   bool awake() {  // the network side also runs for commands while the app is closed
     cmdAt = millis();
     if (demo) online();
-    if (running()) return true;
-    if (net::connected() && smart::start()) return true;
+    if (running()) { lan::start(); return true; }  // also while the Wi-Fi is away for a moment: what is known can still be listed
+    if (net::connected() && lan::start()) {
+      if (smart::start()) return true;
+      if (!isOpen(this)) lan::stop();
+    }
     cmd::error(settings.ssid.length() ? "Wi-Fi is off. Open the app first: open smart" : "no Wi-Fi is saved, join one in the Wi-Fi app first");
     return false;
   }
@@ -1341,6 +1567,48 @@ struct SmartApp : App {
     free(l);
     return best >= 0;
   }
+  void devices(const String& verb, const String& args, JsonDocument& j) {
+    lan::Host* l = (lan::Host*)ps_malloc(sizeof(lan::Host) * lan::MAX_HOSTS);
+    Heard* h = (Heard*)ps_malloc(sizeof(Heard) * MAX_HEARD);
+    if (!l || !h) { free(l); free(h); cmd::error("not enough memory"); return; }
+    int m = heard(h, MAX_HEARD);
+    for (int i = 0; i < m; i++) lan::learn(h[i].ip, h[i].name, h[i].what, h[i].icon, min<int>(h[i].rank, 9));
+    m = lan::snapshot(l, lan::MAX_HOSTS);
+    if (verb == "call") {
+      int gap = args.indexOf(' ');
+      const String who = gap < 0 ? args : args.substring(0, gap);
+      IPAddress ip;
+      uint8_t mac[6];
+      int end = 0;
+      bool have = who.length() == 17 && sscanf(who.c_str(), "%2hhx:%2hhx:%2hhx:%2hhx:%2hhx:%2hhx%n", mac, mac + 1, mac + 2, mac + 3, mac + 4, mac + 5, &end) == 6 && end == 17 && !(mac[0] & 1);
+      if (!have && ip.fromString(who)) for (int i = 0; i < m && !have; i++) if (l[i].ip == (uint32_t)ip) { memcpy(mac, l[i].mac, 6); have = true; }
+      if (have) { lan::rename(mac, gap < 0 ? "" : args.substring(gap + 1).c_str()); cmd::reply(j); }
+      else cmd::error("no device with that address, see: smart devices");
+    } else {
+      static const char* const GROUP[] = {"phones and computers", "TV, sound, games", "gadgets", "unknown", "network"};
+      j["looking"] = lan::progress() < 100;
+      j["count"] = lan::count();
+      JsonArray a = j["devices"].to<JsonArray>();
+      for (int i = 0; i < min(m, 120); i++) {
+        JsonObject o = a.add<JsonObject>();
+        char mac[20];
+        snprintf(mac, sizeof mac, "%02X:%02X:%02X:%02X:%02X:%02X", l[i].mac[0], l[i].mac[1], l[i].mac[2], l[i].mac[3], l[i].mac[4], l[i].mac[5]);
+        o["address"] = ipText(l[i].ip);
+        o["name"] = String(nameOf(l[i]));
+        o["what"] = String(l[i].what);
+        o["icon"] = (int)lan::icon(l[i].kind);
+        o["group"] = GROUP[lan::groupOf(l[i].kind)];
+        if (*l[i].maker) o["maker"] = String(l[i].maker);
+        o["mac"] = String(mac);
+        o["here"] = !l[i].quiet;
+        if (l[i].fresh) o["new"] = true;
+      }
+      if (m > 120) j["more"] = m - 120;
+      cmd::reply(j);
+    }
+    free(l);
+    free(h);
+  }
   bool command(const String& verb, const String& args) override {
     if (verb == "demo") {
       int k = constrain((int)args.toInt(), 1, DEMOS);
@@ -1352,7 +1620,7 @@ struct SmartApp : App {
       cmd::reply(j);
       return true;
     }
-    static const char* const ALL[] = {"list", "look", "heard", "add", "show", "page", "on", "off", "toggle", "level", "color", "white", "effect", "play", "pause", "next", "prev", "mute", "unmute", "key", "apps", "launch", "type", "fav", "rename", "forget", "pair", "tuya", "set"};
+    static const char* const ALL[] = {"list", "look", "devices", "call", "heard", "add", "show", "page", "on", "off", "toggle", "level", "color", "white", "effect", "play", "pause", "next", "prev", "mute", "unmute", "key", "apps", "launch", "type", "fav", "rename", "forget", "pair", "tuya", "set"};
     bool known = false;
     for (const char* v : ALL) known |= verb == v;
     if (!known) return false;
@@ -1377,6 +1645,7 @@ struct SmartApp : App {
       cmd::reply(j);
       return true;
     }
+    if (verb == "devices" || verb == "call") { devices(verb, args, j); return true; }
     if (verb == "look") { look(); cmd::ok(); return true; }
     if (verb == "tuya") { tuyaCommand(args); return true; }
     if (verb == "add") { if (addAddress(args.c_str())) cmd::reply(j); else cmd::error("give a home address like 192.168.1.20 or 192.168.1.20:8060"); return true; }
@@ -1497,4 +1766,10 @@ struct SmartApp : App {
   }
 };
 }  // namespace
-App* smartApp() { static SmartApp a; return &a; }
+static SmartApp& theApp() { static SmartApp a; return a; }
+App* smartApp() { return &theApp(); }
+void showDevices(const char* backTo) {
+  theApp().wantAround = true;
+  theApp().backApp = backTo;
+  openApp("smart");
+}

@@ -82,11 +82,11 @@ If the port does not show up, hold the knob down while you plug the cable in. To
 |---|---|
 | **RF Scanner** | Find a remote's frequency, check a key fob, see the spectrum, follow a signal to its source, save and send simple fixed-code remotes such as lamps and fans |
 | **Sensors** | Read weather stations, door contacts, motion and rain sensors and tire pressure sensors around you, name them, set alarms |
-| **Wi-Fi** | How far away each network is, busy channels, signal finder, speed test, lag test that tells Wi-Fi trouble from internet trouble, share your network as a QR code |
+| **Wi-Fi** | How far away each network is, busy channels, signal finder, speed test, lag test that tells Wi-Fi trouble from internet trouble, who is on it, share your network as a QR code |
 | **Bluetooth** | Radar of devices nearby, find one by its signal, spot trackers that travel with you, look inside a device, test a mouse, keyboard or gamepad |
 | **Infrared** | Ready-made TV remotes, air conditioners, learn buttons from an old remote, timers, help with aiming and [reaching further](#infrared-that-reaches-further) |
 | **NFC** | Read stickers and cards, write web links, Wi-Fi details, contacts and text to stickers |
-| **Smart home** | Roku, Hue, Sonos, Google Cast, WLED, WiZ, LIFX, Govee, Kasa, Shelly and Tasmota, found by themselves on your Wi-Fi. Smart Life and Tuya lights, plugs and fireplaces [after a one-time setup](docs/SMART-LIFE.md) |
+| **Smart home** | Roku, Hue, Sonos, Google Cast, WLED, WiZ, LIFX, Govee, Kasa, Shelly and Tasmota, found by themselves on your Wi-Fi. Smart Life and Tuya lights, plugs and fireplaces [after a one-time setup](docs/SMART-LIFE.md). It also [lists everything else on your Wi-Fi](#who-is-on-my-wi-fi) |
 | **Create** | Make the T-Embed a phone remote, slide clicker, Windows wheel, gamepad, MIDI knob, smart button, sensor, beacon or Bluetooth name tag |
 | **Guest Wi-Fi** | Friends join and get internet, a message board and party games, which stays on while you use other apps |
 | **Extender** | Your phone and laptop share the T-Embed's Wi-Fi connection, for places that allow only one device |
@@ -133,6 +133,18 @@ It can also join Wi-Fi that asks for a user name and a password, as many schools
 The T-Embed's infrared light is small and shines in a narrow beam, so it has to point at the TV: the top edge of the T-Embed is the end that sends. **Infrared > Reach further** helps you aim. For more range you can connect an infrared light board (the kind for Arduino, with three pins) to the side socket farther from the knob: signal to 43, plus to 3V3, minus to GND. Then switch on "Extra light on the side socket" there.
 
 A Roku, or any other TV found by **Smart home**, does not need aiming at all. If a Roku refuses, allow it on the TV under Settings > System > Advanced system settings > Control by mobile apps.
+
+## Who is on my Wi-Fi
+
+<img src="docs/shots/who.png" width="420" alt="Everything on the Wi-Fi, with names">
+
+**Smart home > On my Wi-Fi** lists every device on the Wi-Fi the T-Embed is connected to: phones, computers, TVs and smart gadgets, with name, maker and address. The first look takes about ten seconds. After that the list stays live and tells you who joins and who goes quiet. **Wi-Fi > Who is on it** opens the same list, and so does the phone page under Remotes.
+
+Some gadgets don't say what they are. Hold the knob for **Which is it?**, pull the plug of the one you are looking for, and T-Kit tells you which one went quiet. Then give it your own name.
+
+- It shows that a device is there, not what it does or sends.
+- Sleeping phones may be missing for a while. Phones and tablets often hide their maker on purpose.
+- Guest and hotel networks usually keep devices apart. Then only the router shows up.
 
 ## Ask Claude for an app
 
@@ -197,14 +209,14 @@ Sending by radio is regulated. In the US, FCC Part 15 applies. Only send to devi
 
 ## What has been tested
 
-Version 2.3 was tested on one T-Embed CC1101, a Windows PC, an iPhone and a home Wi-Fi network. What nobody has tried yet is listed too. If you try one of those, [tell me how it went](https://github.com/elikenemore/t-kit/issues/new/choose).
+Version 2.4 was tested on one T-Embed CC1101, a Windows PC, an iPhone and a home Wi-Fi network. What nobody has tried yet is listed too. If you try one of those, [tell me how it went](https://github.com/elikenemore/t-kit/issues/new/choose).
 
 | | Worked on the real device | Not tried yet |
 |---|---|---|
 | **All apps** | Every app opens, shows all its pages and closes again without a restart | Long use on battery |
 | **RF Scanner** | Tuning from 300 to 928 MHz, catching short signals from unknown senders at 903 to 915 MHz | Many brands of remotes and car keys, sending a saved remote |
 | **Sensors** | Listening on all bands. The decoders passed tests with made-up signals | A real sensor of any brand |
-| **Wi-Fi** | Joining, speed test, lag test, channel map | |
+| **Wi-Fi** | Joining, speed test, lag test, channel map. The list of devices found the same ones as a search from a PC. "Which is it?" only in a simulation and by making the T-Embed ignore one device | Pulling a real plug |
 | **Bluetooth** | Radar, trackers, looking inside a test device on the PC | Testing a real mouse or keyboard, AirPods battery |
 | **Infrared** | A Roku TV, from close by. The beam is narrow, so aim the T-Embed well. The light was measured at 38 kHz, as TVs want it | Air conditioners, other brands of TVs |
 | **NFC** | Writing link stickers and opening them with an iPhone | Wi-Fi stickers with an Android phone |

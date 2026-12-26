@@ -276,7 +276,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt()};`)
 
 // ------------------------------------------------ icons, in the order of the firmware's list
-const NAMES = 'radio nfc ir wifi ble knob sound light clock battery game gear phone spark code plus home music sensor key star heart dice chart chat tv flame headphones mouse keyboard watch tag laptop car speaker door'.split(' ')
+const NAMES = 'radio nfc ir wifi ble knob sound light clock battery game gear phone spark code plus home music sensor key star heart dice chart chat tv flame headphones mouse keyboard watch tag laptop car speaker door friends pencil mask rope bolt question crown globe ways'.split(' ')
 const PATHS = {
   radio: 'M12 13v8M8.5 21h7M12 11.5v.01M8 15.5a5.6 5.6 0 0 1 0-8M16 7.5a5.6 5.6 0 0 1 0 8M5.2 18.3a9.6 9.6 0 0 1 0-13.6M18.8 4.7a9.6 9.6 0 0 1 0 13.6',
   nfc: 'M4 5h16v14H4zM8 15V9.5l5 5V9M16 8.5v7', ir: 'M5 9v6a2 2 0 0 0 2 2h4V7H7a2 2 0 0 0-2 2zM11 9.5a2.5 2.5 0 0 1 0 5M16 8a5.7 5.7 0 0 1 0 8M19 5.5a9.6 9.6 0 0 1 0 13',
@@ -293,6 +293,10 @@ const PATHS = {
   headphones: 'M4 17v-4a8 8 0 0 1 16 0v4M4 14.5h3v5.5H5.5A1.5 1.5 0 0 1 4 18.5zM20 14.5h-3v5.5h1.5a1.5 1.5 0 0 0 1.5-1.5z', mouse: 'M12 3a5.5 5.5 0 0 1 5.5 5.5v7a5.5 5.5 0 0 1-11 0v-7A5.5 5.5 0 0 1 12 3zM12 7v3.5',
   keyboard: 'M3 7h18v10H3zM7 10.5v.01M10.5 10.5v.01M14 10.5v.01M17.5 10.5v.01M8 14h8', watch: 'M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM9 7.5L9.7 3h4.6l.7 4.5M9 16.5l.7 4.5h4.6l.7-4.5', tag: 'M4 4h8l8.5 8.5-8 8L4 12zM8 8v.01',
   laptop: 'M5 5h14v10H5zM2.5 19h19', car: 'M4 16v-3.5L6 7h12l2 5.5V16zM4 12.5h16M6.5 16v2.5M17.5 16v2.5', speaker: 'M6 3h12v18H6zM12 17.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM12 6.5v.01', door: 'M6 21V3h12v18M4 21h16M14.5 12v.01',
+  friends: 'M9 11.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20a6.5 6.5 0 0 1 13 0M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.5a6.5 6.5 0 0 1 3.5 5.5', pencil: 'M4 20l1-4.5L16 4.5l3.5 3.5L8.5 19zM13.5 7l3.5 3.5',
+  mask: 'M2.5 9.5c3-2.5 6-2 9.5-.5 3.5-1.5 6.5-2 9.5.5 0 5-2 8-5 8-2.2 0-3-2-4.5-2s-2.3 2-4.5 2c-3 0-5-3-5-8zM6.5 12h3M14.5 12h3', rope: 'M4 5c5 0 3 7 8 7s3 7 8 7M4 9c3 0 3 3 4 5M16 10c1 2 1 5 4 5',
+  bolt: 'M13 3L5 13.5h6L10.5 21 19 10.5h-6z', question: 'M8.5 9a3.5 3.5 0 1 1 5.6 2.8c-1.4 1-2.1 1.7-2.1 3.4M12 19v.01', crown: 'M4 18h16l1-10-5 4-4-7-4 7-5-4z',
+  globe: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c3 3 3.8 6 3.8 9s-.8 6-3.8 9c-3-3-3.8-6-3.8-9S9 6 12 3z', ways: 'M12 21v-8M12 13L5 6M12 13l7-7M5 10V6h4M15 6h4v4',
   back: 'M15 5l-7 7 7 7', send: 'M12 19V5M6 11l6-6 6 6', more: 'M12 6v.01M12 12v.01M12 18v.01', camera: 'M4 8h3.5L9 5.5h6L16.5 8H20v11H4zM12 16.5a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z',
   plug: 'M9 3v5M15 3v5M6.5 8h11v3a5.5 5.5 0 0 1-11 0zM12 16.5V21', snow: 'M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9M9.5 4.5L12 7l2.5-2.5M9.5 19.5L12 17l2.5 2.5', power: 'M12 3.5v8M7 6.8a7.5 7.5 0 1 0 10 0', play: 'M8 5l11 7-11 7z', pause: 'M8.5 5v14M15.5 5v14', rev: 'M12 6v12l-8-6zM20 6v12l-8-6z', fwd: 'M12 6v12l8-6zM4 6v12l8-6z',
   up: 'M5 15l7-7 7 7', down: 'M5 9l7 7 7-7', left: 'M15 5l-7 7 7 7', right: 'M9 5l7 7-7 7', mute: 'M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16 9.5l5 5M21 9.5l-5 5', quieter: 'M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16 12h5', louder: 'M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16 12h5M18.5 9.5v5',
@@ -1295,7 +1299,7 @@ function reading(s, u) { // the one value that matters most, and the rest in wor
 const passed = s => s == null ? '' : s < 5 ? 'now' : s < 60 ? s + ' s ago' : s < 3600 ? Math.round(s / 60) + ' min ago' : Math.round(s / 3600) + ' h ago'
 function drawRemotes(k) {
   const smart = R.smart?.devices || [], ir = R.ir?.remotes || [], rf = R.rf?.saved || [], sen = R.sensors?.sensors || [], favs = R.favs?.stations || [], ra = R.radio
-  if (!k || k === 'smart') part('smart', !info?.wifi || R.smart?.error && !smart.length ? '' : `<h2>Smart home</h2><div class="list">${smart.map(d => `<div><button class="pick" data-smart="${esc(d.id)}">${icon(LOOKS[d.kind] || 'light')}<span class="grow">${esc(d.name)}<small>${esc(smartLine(d))}</small></span></button>${d.on != null && d.online ? `<input type="checkbox" data-smart-on="${esc(d.id)}" ${d.on ? 'checked' : ''} aria-label="${esc(d.name)}">` : ''}</div>`).join('')}<button data-look>${icon('plus')}<span class="grow">${R.smart?.looking ? 'Looking for devices' : smart.length ? 'Look for more' : 'Find Roku, speakers, lights and plugs'}</span></button>${/tuya/.test(apps.find(a => a.id === 'smart')?.commands) ? `<button data-tuya>${icon('light')}<span class="grow">Add Smart Life lights<small>Wi-Fi lights, plugs and fireplaces of many brands</small></span></button>` : ''}</div>`)
+  if (!k || k === 'smart') part('smart', !info?.wifi || R.smart?.error && !smart.length ? '' : `<h2>Smart home</h2><div class="list">${smart.map(d => `<div><button class="pick" data-smart="${esc(d.id)}">${icon(LOOKS[d.kind] || 'light')}<span class="grow">${esc(d.name)}<small>${esc(smartLine(d))}</small></span></button>${d.on != null && d.online ? `<input type="checkbox" data-smart-on="${esc(d.id)}" ${d.on ? 'checked' : ''} aria-label="${esc(d.name)}">` : ''}</div>`).join('')}<button data-look>${icon('plus')}<span class="grow">${R.smart?.looking ? 'Looking for devices' : smart.length ? 'Look for more' : 'Find Roku, speakers, lights and plugs'}</span></button>${/tuya/.test(apps.find(a => a.id === 'smart')?.commands) ? `<button data-tuya>${icon('light')}<span class="grow">Add Smart Life lights<small>Wi-Fi lights, plugs and fireplaces of many brands</small></span></button>` : ''}${/call <address/.test(apps.find(a => a.id === 'smart')?.commands) ? `<button data-who>${icon('wifi')}<span class="grow">Everything on this Wi-Fi<small>Phones, computers, TVs and gadgets, also those it can't control</small></span></button>` : ''}</div>`)
   if (!k || k === 'ir') part('ir', !ir.length ? '' : `<h2>Infrared remotes</h2><div class="list">${ir.map((m, i) => `<button data-ir="${i}">${icon(m.kind === 'ac' ? 'snow' : m.kind === 'tv' ? 'tv' : 'ir')}<span class="grow">${esc(m.name)}<small>${m.kind === 'ac' ? (m.on ? `${m.degrees} °${m.unit}, ${esc(m.mode).toLowerCase()}` : 'Off') : m.kind === 'tv' ? 'TV' : `${m.buttons?.length || 0} button${m.buttons?.length === 1 ? '' : 's'}`}</small></span></button>`).join('')}</div>`)
   if (!k || k === 'rf') part('rf', !rf.length ? '' : `<h2>Radio remotes</h2><div class="list">${rf.map(c => `<div>${icon(/fire/i.test(c.name) ? 'flame' : 'radio')}<span class="grow">${esc(c.name)}<small>${c.mhz} MHz${c.what ? ', ' + esc(c.what) : ''}</small></span><button class="btn" data-rf="${c.n}">Send</button></div>`).join('')}</div>`)
   if (!k || k === 'radio' || k === 'favs') {
@@ -1335,6 +1339,7 @@ $('#remotes').onclick = async e => {
   buzz(10)
   if (d.game) return guestDo(e)
   if ('tuya' in d) return tuyaSheet()
+  if ('who' in d) return whoSheet()
   if (d.app) return open_(d.app)
   if ('look' in d) { await tell('smart look'); for (let i = 0; i < 6 && tab === 'remotes'; i++) { await loadRemotes('smart'); await sleep(1500) } return }
   if (d.smart) return smartSheet(d.smart)
@@ -1455,6 +1460,34 @@ function settingRow(p, i) { // one thing a Smart Life device can be set to
   if (p.kind === 'choice') return `<div>${name}<select id="${id}" data-s="${i}" style="width:auto;max-width:55%">${(p.values || []).map(x => `<option value="${esc(x)}" ${x === v ? 'selected' : ''}>${esc(String(x).replace(/_/g, ' '))}</option>`).join('')}</select></div>`
   if (p.kind === 'color') return `<div>${name}<input type="color" id="${id}" data-s="${i}" value="${/^#[0-9a-f]{6}$/i.test(v) ? v : '#ff9500'}" style="width:52px;height:34px;border:0;background:none;padding:0"></div>`
   return `<div><span class="grow">${esc(p.name)}<small>${esc(v ?? '')}</small></span></div>`
+}
+async function whoSheet() { // everything on the Wi-Fi, kept up to date while it is open
+  const s = openSheet('<h2>On this Wi-Fi</h2><p id="lan-now">Asking every address</p><div id="lan"></div><p class="note">Not sure which one something is? Pull its plug and watch this list: within half a minute it says who went quiet. Phones that sleep may be missing.</p>'), el = $('#lan')
+  let all = [], was = ''
+  el.onclick = e => { const b = e.target.closest('button'), d = b && all.find(d => d.mac === b.dataset.mac); if (d) whoOne(d) }
+  while (el.isConnected && sheet.open) {
+    const r = await send('smart devices', 12)
+    if (!el.isConnected) return
+    if (r.error) $('#lan-now').textContent = r.error
+    else {
+      all = r.devices
+      const on = all.filter(d => d.here).length, groups = [...new Set(all.map(d => d.group))]
+      $('#lan-now').textContent = r.looking ? `${on} so far, still asking` : `${on} device${on === 1 ? '' : 's'} here now`
+      const h = groups.map(g => `<h2 style="margin:18px 0 8px">${esc(g[0].toUpperCase() + g.slice(1))}</h2><div class="list">${all.filter(d => d.group === g).map(d => `<button data-mac="${esc(d.mac)}" ${d.here ? '' : 'style="opacity:.55"'}>${icon(d.icon)}<span class="grow">${esc(d.name)}<small>${esc([d.what === d.name ? '' : d.what, d.maker, d.address].filter(Boolean).join(', '))}</small></span>${!d.here ? '<b class="oops" style="margin:0">Quiet</b>' : d.new ? '<b>New</b>' : ''}</button>`).join('')}</div>`).join('')
+      if (h !== was) el.innerHTML = was = h
+    }
+    await sleep(r.looking ? 1500 : 3000)
+  }
+}
+function whoOne(d) {
+  const line = (n, v) => v ? `<div><span class="grow">${n}</span><span>${esc(v)}</span></div>` : '', odd = parseInt(d.mac, 16) & 2
+  const s = openSheet(`<h2>${esc(d.name)}</h2><div class="list">${line('Looks like', d.what)}${line('Maker', d.maker || (odd ? 'Hidden, phones do that' : 'Not known'))}${line('Address', d.address)}${line('MAC', d.mac)}${line('Now', d.here ? 'Here' : 'Quiet')}</div>
+  <form class="row" style="margin-top:12px"><input type="text" placeholder="Your name for it" maxlength="30" autocomplete="off" aria-label="Your name for it"><button class="btn main">Save</button></form>
+  <div class="row" style="margin-top:12px">${/TV|gadget|unknown/.test(d.group) ? '<button class="btn grow" data-try>Try to control it</button>' : ''}<button class="btn grow" data-all>Back to all</button></div>`)
+  s.querySelector('form').onsubmit = async e => { e.preventDefault(); if (!(await tell(`smart call ${d.mac} ${s.querySelector('input').value.trim()}`)).error) whoSheet() }
+  s.querySelector('[data-all]').onclick = () => whoSheet()
+  const t = s.querySelector('[data-try]')
+  if (t) t.onclick = async () => { if (!(await tell('smart add ' + d.address)).error) { toast('Asking it. If it can be controlled, it shows up under Smart home'); s.close(); later('smart') } }
 }
 function tuyaSheet() {
   const s = openSheet(`<h2>Add Smart Life lights</h2><p>For lights, plugs and fireplaces that you use in the app Smart Life or Tuya Smart. It takes about ten minutes, once, and is easiest on a computer.</p>

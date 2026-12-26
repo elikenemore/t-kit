@@ -11,6 +11,7 @@ compile_commands.json
 .vscode/
 /shots/
 page.gen.h
+makers.gen.h
 
 # Test build
 /bench/

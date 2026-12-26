@@ -1,4 +1,4 @@
-# Runs before every build: finds the framework's own libraries, and packs the pages of the web folder into the firmware.
+# Runs before every build: finds the framework's own libraries, and packs the pages of the web folder and the list of makers into the firmware.
 import gzip
 import os
 
@@ -30,8 +30,16 @@ text += array("GUEST_GZ", packed("guest.html"))
 if os.path.exists(os.path.join(web, "claude.js")):
     text += "#define HAS_CLAUDE_JS 1\n" + array("CLAUDE_GZ", packed("claude.js"))
 text += array("ICON_PNG", read("icon.png")) + array("MANIFEST", read("manifest.webmanifest"))
-out = os.path.join(project, "src", "page.gen.h")
-old = open(out).read() if os.path.exists(out) else ""
-if text != old:
-    with open(out, "w", newline="\n") as f:
-        f.write(text)
+
+
+def write(name, text):
+    out = os.path.join(project, "src", name)
+    old = open(out).read() if os.path.exists(out) else ""
+    if text != old:
+        with open(out, "w", newline="\n") as f:
+            f.write(text)
+
+
+write("page.gen.h", text)
+with open(os.path.join(project, "..", "tools", "makers.bin"), "rb") as f:
+    write("makers.gen.h", "// Made by paths.py from tools/makers.bin: who makes the Wi-Fi part with which address. Do not edit.\n#pragma once\n#include <stdint.h>\n" + array("MAKERS_BIN", f.read()))

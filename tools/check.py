@@ -7,7 +7,7 @@
   uv run tools/check.py                    every app: open it, all its demo pages, leave it again
   uv run tools/check.py rf wifi            only these apps
   uv run tools/check.py --keys 80          afterwards 80 random knob and button presses in each app where
-                                           a random press cannot send or switch anything
+                                           a random press cannot send, switch or delete anything
   uv run tools/check.py --seed 7 --keys 80 the same presses again
   uv run tools/check.py -p PORT --out DIR  another port, another folder for the pictures (default: shots/check)
 
@@ -20,8 +20,10 @@ from tk import TKit
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
-# A random press in these could send a code, switch a real device, change settings or power off.
-HANDS_OFF = {"rf", "ir", "smart", "create", "guests", "extend", "prank", "settings", "battery", "claude", "link"}
+# A random press in these could send a code, switch a real device, change settings or power off,
+# or lose something the owner saved: the Wi-Fi password, paired computers, stickers, alarms, stations.
+HANDS_OFF = {"rf", "ir", "smart", "create", "guests", "extend", "prank", "settings", "battery", "claude", "link",
+             "wifi", "knob", "nfc", "clock", "radio"}
 SPOKEN = {"wifi": "settings wifi"}  # "wifi" by itself is a command of the device, not of the app
 CALM = {"battery": 8, "clock": 8}   # these ask for fewer pictures per second on purpose
 SLOW = 14                           # below this a screen feels sluggish

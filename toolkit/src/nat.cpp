@@ -1,6 +1,7 @@
 // Internet for guests. Every packet of the two networks passes here first, in the network library's own task, so nothing
 // needs a lock. What a guest may not have never gets to the rest of the device.
 #include <Arduino.h>
+#include <atomic>
 #include <esp_heap_caps.h>
 #include <esp_netif.h>
 #include <esp_netif_net_stack.h>
@@ -17,6 +18,7 @@ namespace nat {
 static volatile bool wants = false, guarding = false, all = false, pages = false;
 static struct netif *ap = nullptr, *sta = nullptr;
 static Table* table = nullptr;
+static std::atomic<Watch> watcher{nullptr};
 static volatile uint32_t guests[16];  // allowed, in network order
 static volatile uint64_t sentUp = 0, sentDown = 0;
 static Visits visits;
@@ -172,8 +174,23 @@ static err_t fromGuest(struct pbuf* p, struct netif* n) {
   if (all ? !isHost(k.to) || k.to == home || !((k.to ^ me) & net) || k.to == (home | wide) : !isPublic(k.to) || !((k.to ^ home) & ~wide)) return drop(p);
   return toInternet(p, k, k.to, false);
 }
+static void notice(Watch tell, const uint8_t* e, int n) {
+  if (n < SIZEOF_ETH_HDR + 28) return;
+  const uint8_t* b = e + SIZEOF_ETH_HDR;
+  if (rd16(e + 12) == ETHTYPE_ARP) {
+    uint32_t ip;
+    memcpy(&ip, b + 14, 4);
+    if (ip && rd16(b) == 1 && rd16(b + 2) == ETHTYPE_IP && b[4] == 6 && b[5] == 4) tell(ip, b + 8, nullptr);
+    return;
+  }
+  Packet k;
+  char name[26];
+  if (rd16(e + 12) != ETHTYPE_IP || !parse(b, n - SIZEOF_ETH_HDR, k) || k.proto != UDP || k.toPort != 67) return;
+  if (hostName(b + k.head + 8, k.len - k.head - 8, name, sizeof name)) tell(0, b + k.head + 8 + 28, name);
+}
 static err_t fromHome(struct pbuf* p, struct netif* n) {
   const uint8_t* e = (const uint8_t*)p->payload;
+  if (Watch w = watcher) notice(w, e, p->len);
   if (!guarding || p->len < SIZEOF_ETH_HDR + 20 || rd16(e + 12) != ETHTYPE_IP) return ethernet_input(p, n);
   uint32_t to = rd32(e + SIZEOF_ETH_HDR + 16), me = addr(n);
   if (to != me) return ap && to == addr(ap) ? drop(p) : ethernet_input(p, n);  // the guest side is not for people at home
@@ -204,7 +221,7 @@ static void attach(struct netif*& n, const char* key) {
     esp_netif_t* h = esp_netif_get_handle_from_ifkey(key);
     if (h) n = (struct netif*)esp_netif_get_netif_impl(h);
   }
-  netif_input_fn to = guarding ? tap : tcpip_input;
+  netif_input_fn to = guarding || (n == sta && watcher.load()) ? tap : tcpip_input;
   if (n && n->input && n->input != to) n->input = to;  // starting Wi-Fi puts the original back
   if (!n || n != ap || !n->output) return;
   if (guarding && n->output != leaving) { send = n->output; n->output = leaving; }
@@ -213,6 +230,10 @@ static void attach(struct netif*& n, const char* key) {
 void poll() {
   attach(ap, "WIFI_AP_DEF");
   attach(sta, "WIFI_STA_DEF");
+}
+void watch(Watch w) {
+  watcher = w;
+  poll();
 }
 void guard(bool on) {
   if (on && !table) {
