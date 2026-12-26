@@ -9,13 +9,11 @@ namespace extender {
 static Setup cfg;
 static bool loaded = false, isOn = false, wasOn = false;
 static uint8_t comebacks = 0;  // restarts in a row that ended early. Something may be wrong with it then
-static uint32_t openedAt = 0, tickAt = 0, tickN = 0, askAt = 0;
+static uint32_t openedAt = 0, tickAt = 0, tickN = 0;
 static std::vector<Device> list;
 static uint32_t sumDown = 0, sumUp = 0;
 static uint64_t sumAll = 0;
-static enum { UNKNOWN, OPEN, WALL, NOTHING } outside = UNKNOWN;
-static bool asking = false, wasUp = false;
-static const char* const ME = "extender";  // owner of its fetches
+static net::Outside behind = net::UNKNOWN;
 
 static void save() {
   Preferences p;
@@ -51,9 +49,9 @@ uint32_t ticks() { return tickN; }
 String joinCode() { load(); return net::joinCode(cfg.name, cfg.pass); }
 Net net() {
   if (!settings.ssid.length()) return NONE;
-  if (!net::connected()) return net::failing() ? STUCK : JOINING;
+  if (!net::connected()) return net::refused() ? REFUSED : net::failing() ? STUCK : JOINING;
   if (!nat::up()) return nat::clash() ? CLASH : JOINING;
-  return outside == OPEN ? GOOD : outside == WALL ? LOGIN : outside == NOTHING ? DEAD : CHECKING;
+  return behind == net::OPEN ? GOOD : behind == net::LOGIN ? LOGIN : behind == net::NOTHING ? DEAD : CHECKING;
 }
 
 static void forgetUse() { list.clear(); sumDown = sumUp = 0; sumAll = 0; }
@@ -73,9 +71,8 @@ bool open(String* why) {
   }
   isOn = true;
   openedAt = millis();
-  tickAt = askAt = 0;
-  outside = UNKNOWN;
-  wasUp = false;
+  tickAt = 0;
+  behind = net::UNKNOWN;
   save();
   return true;
 }
@@ -86,8 +83,6 @@ void close() {
   nat::want(false);
   nat::clear();
   net::guestsOff();
-  net::cancel(ME);
-  asking = false;
   comebacks = 0;
   forgetUse();
   save();
@@ -146,23 +141,10 @@ static void people(float seconds) {
     if (fresh) tell("joined", *d);
   }
 }
-// Hotels and the like answer everything with their own page until somebody logs in. A phone that joins shows that page by itself.
+// A phone that joins shows the login page of a hotel by itself. While somebody is on it to fill it in, the good news should come soon.
 static void lookOutside() {
-  const bool now = net::connected() && nat::up();
-  if (now != wasUp) { wasUp = now; outside = UNKNOWN; askAt = millis(); }
-  if (!now || asking) return;
-  const uint32_t wait = outside == OPEN ? 300000 : outside == UNKNOWN ? 1500 : 10000;
-  if (millis() - askAt < wait) return;
-  askAt = millis();
-  net::Request r;
-  r.url = "http://connectivitycheck.gstatic.com/generate_204";
-  r.maxBytes = 200;
-  r.timeoutMs = 6000;
-  asking = net::fetch(r, [](int status, const String&) {
-    asking = false;
-    askAt = millis();
-    outside = status == 204 ? OPEN : status > 0 ? WALL : NOTHING;
-  }, ME);
+  if (!net::connected() || !nat::up()) { behind = net::UNKNOWN; return; }
+  behind = net::outside(behind == net::OPEN ? 300000 : behind == net::LOGIN && list.empty() ? 30000 : 10000);
 }
 static void comeBack() {  // it was on when the power went
   static bool done = false;

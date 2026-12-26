@@ -12,7 +12,7 @@
 using fs::File;  // TFT_eSPI hides the global one
 
 #define FW_NAME "T-Kit"
-#define FW_VERSION "2.2.0"
+#define FW_VERSION "2.3.0"
 
 // ---------------------------------------------------------------- input
 struct Input {
@@ -207,6 +207,13 @@ void takeover(bool on);    // true: the sound task stays quiet and you may i2s_w
 float gain();              // 0..1 from the volume setting, use it to scale your own samples
 }  // namespace sfx
 
+// ---------------------------------------------------------------- microphone
+// There is one: 16 kHz, 16 bit, mono. Read it with i2s_read(I2S_NUM_0, ...).
+namespace mic {
+bool start(int buffers, int samples);  // false = it does not start
+void stop();
+}  // namespace mic
+
 // ---------------------------------------------------------------- saved data (LittleFS)
 namespace store {
 bool load(const char* path, JsonDocument& doc);       // false if missing or broken
@@ -221,7 +228,7 @@ struct Settings {
   uint8_t sleepMin = 5;     // 0 = never
   bool flip = false;        // rotate the screen 180 degrees
   bool clicks = true;       // knob tick sound
-  String ssid, pass;        // home Wi-Fi
+  String ssid, pass, user;  // home Wi-Fi. user: only for one that asks for a user name too (WPA2 enterprise)
   String tz = "MST7MDT,M3.2.0,M11.1.0";  // POSIX time zone
 };
 extern Settings settings;
@@ -232,14 +239,21 @@ void saveSettings();   // store and apply (brightness, LEDs, rotation, time zone
 namespace net {
 void on();             // Wi-Fi awake but not joining anything (for scanning)
 bool connect();        // starts joining the saved network and returns at once. false if none is saved
-void join(const String& ssid, const String& pass);  // save this network. It is joined now or when next needed
+// Save this network. It is joined now or when next needed. user: for one that wants a user name and a password.
+void join(const String& ssid, const String& pass, const String& user = "");
 void forget();         // the saved one
 // The last eight that worked. Going back to one of them needs no password: join fills in an empty one.
 std::vector<String> known();
 String passOf(const String& ssid);  // "" = not one of them, or an open one
+String userOf(const String& ssid);
 void forgetAll();
 bool connected();
 bool failing();        // it tried more than twice and could not join
+bool refused();        // it did not take the user name and password. The next try is ten minutes later: many places lock an account after a few wrong ones
+// What is behind the joined Wi-Fi. LOGIN: a web page has to be filled in first, like in a hotel. It asks again when the last answer
+// is older than this, so call it as long as somebody wants to know.
+enum Outside : uint8_t { UNKNOWN, OPEN, LOGIN, NOTHING };
+Outside outside(uint32_t every = 30000);
 void off();            // done with Wi-Fi: call it in exit() if you used it. The phone link stays up
 bool scan(uint8_t channel = 0);  // look for networks, 0 = all channels. false = busy
 bool scanning();
@@ -248,8 +262,9 @@ const std::vector<Network>& found();  // from the last scan, strongest first
 uint32_t foundAt();    // millis() when it finished, 0 = never
 uint8_t foundOn();     // the channel it looked at, 0 = all
 // Where this device is on Wi-Fi of its own. Not the usual 192.168.4.1: some home routers (eero) are on that one, and then the
-// home network and its own can't be on together. The pages in web/ and guest.h have this address too.
-constexpr const char* HOTSPOT_IP = "192.168.44.1";
+// home network and its own can't be on together. The pages in web/ and guest.h have this address too. The extender moves to
+// another one when the Wi-Fi behind it is on this one (nat_core.h has the list).
+extern char HOTSPOT_IP[16];
 // The guest network, at HOTSPOT_IP, for up to 8 phones. pass "" = open, else 8 to 63 characters. It stays up whatever apps do with
 // the rest here, next to the phone link (only its hotspot has to wait). Every name asked for leads to it, except for
 // guests who get the internet (nat.h). While nat::want is on, the home Wi-Fi stays joined too. Call it again to change it.
@@ -263,11 +278,12 @@ String joinCode(const String& ssid, const String& pass);  // the text of the QR 
 bool timeValid();      // the clock was set by the internet or the PC
 void syncTime();       // start NTP, needs connected()
 // Fetches in a background task, then calls done in the main loop. status 0 = no answer. body is cut at maxBytes.
-// headers: "Name: value" lines. https is checked against the usual certificate authorities.
-struct Request { String url, method = "GET", body, type, headers; size_t maxBytes = 64 * 1024; uint16_t timeoutMs = 8000; };
+// headers: "Name: value" lines. https is checked against the usual certificate authorities. follow = false: a redirect is the answer.
+struct Request { String url, method = "GET", body, type, headers; size_t maxBytes = 64 * 1024; uint16_t timeoutMs = 8000; bool follow = true; };
 using Answer = std::function<void(int status, const String& body)>;
-bool fetch(const Request& r, Answer done, const void* owner);  // false = already 3 running
+bool fetch(const Request& r, Answer done, const void* owner);  // false = already 3 running or waiting
 void cancel(const void* owner);                                // call in exit(): its answers are dropped
+// A secure connection takes 40 to 50 KB of the inner memory, so there is only one at a time: https fetches come one after the other.
 }  // namespace net
 
 // ---------------------------------------------------------------- Bluetooth

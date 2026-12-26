@@ -104,14 +104,14 @@ static bool shortOfMemory() {
 // address for the far side too, for name lookups.
 static err_t pass(struct pbuf* p, const Packet& k, struct netif* to, uint32_t next, bool source, uint32_t a, uint16_t port, uint32_t other) {
   const uint8_t* b = (const uint8_t*)p->payload + SIZEOF_ETH_HDR;
-  if (b[8] <= 1 || shortOfMemory()) return drop(p);
+  if (shortOfMemory()) return drop(p);
   struct pbuf* q = pbuf_alloc(PBUF_LINK, k.len, PBUF_RAM);
   if (!q) return drop(p);
   uint8_t* c = (uint8_t*)q->payload;
   memcpy(c, b, k.len);
+  if (!age(c, source)) { pbuf_free(q); return drop(p); }
   readdress(c, k, source, a, port);
   if (other) readdress(c, k, !source, other, 53);
-  age(c);
   clampSegment(c, k);
   ip4_addr_t dest = {lwip_htonl(next)};
   to->output(to, q, &dest);
@@ -124,6 +124,11 @@ static uint32_t nameServer() {
     if (IP_IS_V4(d) && ip_2_ip4(d)->addr) return lwip_ntohl(ip_2_ip4(d)->addr);
   }
   return lwip_ntohl(netif_ip4_gw(sta)->addr);
+}
+uint32_t elsewhere() {
+  if (!all || !alive(ap) || !alive(sta)) return 0;
+  const uint32_t to = elsewhere(addr(ap), addr(sta), mask(sta), lwip_ntohl(netif_ip4_gw(sta)->addr), nameServer());
+  return to ? lwip_htonl(to) : 0;
 }
 static err_t toInternet(struct pbuf* p, const Packet& k, uint32_t to, bool dns) {
   Link* l = table->out(k, to, dns, millis());

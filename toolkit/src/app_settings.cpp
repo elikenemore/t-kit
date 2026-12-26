@@ -149,6 +149,7 @@ struct SettingsApp : App {
     s.tz = settings.tz;
     s.ssid = settings.ssid;
     s.pass = settings.pass;
+    s.user = settings.user;
     settings = s;
     saveSettings();
     if (wifiToo) net::forgetAll();

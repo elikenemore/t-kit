@@ -63,13 +63,16 @@ int main() {
     uint16_t p = rng();
     bool source = rnd(2);
     readdress(b.data(), k, source, a, p);
-    age(b.data());
+    uint8_t ttl = rnd(4) ? b[8] : rng();
+    fix(&b[10], b[8] << 8 | b[9], ttl << 8 | b[9]);
+    b[8] = ttl;
+    bool up = rnd(2), on = age(b.data(), up);
     clampSegment(b.data(), k);
     CHECK(sound(b.data()));
     CHECK(parse(b.data(), b.size(), h));
     CHECK((source ? h.from : h.to) == a && (source ? h.to == k.to : h.from == k.from));
     CHECK((source || proto == ICMP ? h.fromPort : h.toPort) == p);
-    CHECK(b[8] == 63);
+    CHECK(on == (!up || ttl > 1) && b[8] == (!on ? ttl : up && ttl > 32 ? 64 : ttl > 1 ? ttl - 1 : 1));
     if (syn) { const uint8_t* t = &b[k.head]; int at = t[20] == 1 ? 21 : 20; CHECK(t[at] == 2 && rd16(t + at + 2) <= MAX_SEGMENT); }
   }
   for (int n = 0; n < 200000; n++) {  // junk never reads past its end (the sanitizer watches) nor passes as whole
@@ -126,6 +129,33 @@ int main() {
     CHECK(!t.back(Packet{40, 20, TCP, ACK, 0x01020304, HOME, 80, was}, 20001));
   }
   CHECK(FIRST_PORT + PORTS < 49152);
+
+  {  // from a phone behind us, a PC and a traceroute: the first two look like this device, the last one still ends where it should
+    auto b = make(TCP, ME + 2, 0x08080808, 1, 443, 0, SYN);
+    for (int from : {64, 128, 255, 63, 33}) { fix(&b[10], b[8] << 8 | b[9], from << 8 | b[9]); b[8] = from; CHECK(age(b.data(), true) && b[8] == 64 && sound(b.data())); }
+    for (int from = 32; from > 1; from--) { fix(&b[10], b[8] << 8 | b[9], from << 8 | b[9]); b[8] = from; CHECK(age(b.data(), true) && b[8] == from - 1 && sound(b.data())); }
+    CHECK(!age(b.data(), true) && b[8] == 1);
+    CHECK(age(b.data(), false) && b[8] == 1 && sound(b.data()));  // sent with 1 to end here: it goes on
+  }
+  {  // where our own network goes when the other one is on the same addresses
+    const uint32_t A = PLACES[0], B = PLACES[1], C = PLACES[2], M24 = 0xFFFFFF00, M16 = 0xFFFF0000, M8 = 0xFF000000, DNS = 0x08080808;
+    CHECK(A == ME);
+    CHECK(elsewhere(A, HOME, M24, 0xC0A80C01, 0xC0A80C01) == 0);             // the usual case: stay
+    CHECK(elsewhere(A, 0xC0A82C63, M24, 0xC0A82C01, 0xC0A82C01) == B);       // the same 24
+    CHECK(elsewhere(B, 0xC0A82C63, M24, 0xC0A82C01, 0xC0A82C01) == 0);       // moved once, and then it stays
+    CHECK(elsewhere(A, 0xC0A80505, M16, 0xC0A80001, DNS) == B);              // a wide one that has ours in it
+    CHECK(elsewhere(B, 0x0A050607, M8, 0x0A000001, DNS) == A);               // back, when the next Wi-Fi is on the new ones
+    CHECK(elsewhere(A, 0xC0A80505, M16, 0xC0A80001, B + 5) == C);            // and its name server is where we would go
+    CHECK(elsewhere(A, 0x0A050607, M8, 0x0A000001, A + 9) == C);             // only the name server is in the way
+    CHECK(elsewhere(A, 0x0A050607, M8, A, DNS) == C);                        // or the router
+    CHECK(elsewhere(A, 0xC0A82C63, 0xFFFFFFF0, 0xC0A82C61, DNS) == B);       // a small part of ours
+    CHECK(elsewhere(A, 0x05060708, 0, 0x05060701, DNS) == 0);                // everything is taken: nowhere to go
+    for (int n = 0; n < 20000; n++) {
+      uint32_t home = rnd(2) ? rng() : PLACES[rnd(3)] ^ rnd(1024), m = ~0u << (2 + rnd(23)), gate = (home & m) | 1, now = PLACES[rnd(3)];
+      uint32_t to = elsewhere(now, home, m, gate, rnd(2) ? gate : rng());
+      if (to) CHECK(to != now && ((to ^ home) & m & M24) && ((to ^ gate) >> 8));
+    }
+  }
 
   Visits v;
   CHECK(!v.find(0, 0));

@@ -1,4 +1,5 @@
 // T-Kit: the app switcher and the main loop.
+#include <LittleFS.h>
 #include <esp_task_wdt.h>
 #include <esp_ota_ops.h>
 #include "apps.h"
@@ -35,7 +36,7 @@ void setup() {
   coreBegin();
   shelve(SIGNALS, {rfApp(), sensorsApp(), wifiApp(), bleApp(), irApp(), nfcApp()});
   shelve(CONNECT, {guestApp(), extenderApp(), claudeApp(), linkApp(), smartApp(), createApp(), knobApp()});
-  shelve(TOOLS, {soundApp(), flyoverApp(), clockApp(), batteryApp(), settingsApp()});
+  shelve(TOOLS, {soundApp(), clockApp(), batteryApp(), settingsApp()});
   shelve(PLAY, {radioApp(), lightApp(), gameApp(), prankApp()});
   scripts::begin();
   canvas.fillSprite(col::bg);
@@ -46,6 +47,7 @@ void setup() {
   sfx::tone(660, 70, 0.5f);
   sfx::tone(990, 110, 0.5f);
   remote::begin();
+  for (const char* f : {"/flyover.json", "/place.json"}) if (LittleFS.exists(f)) LittleFS.remove(f);  // 2.2 had an app that kept a rough place there
   home::enter();
   Serial.print("!{\"event\":\"boot\"}\n");  // a PC waiting for an answer from before the restart can stop waiting
 }

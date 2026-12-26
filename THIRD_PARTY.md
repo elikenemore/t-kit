@@ -24,15 +24,17 @@ The full texts of the longer licenses are in [LICENSES](LICENSES).
 
 ## Data from the internet
 
-Nothing of this is part of the firmware. The T-Embed asks for it when you use the app.
+Nothing of this is part of the firmware. The T-Embed asks for it when you use the app. Two run without one open: the time is fetched whenever Wi-Fi connects, and the Google check repeats while the Extender is on.
 
 | Service | Used for | Terms |
 |---|---|---|
-| [adsb.fi](https://adsb.fi) | Flights, in Flyover | Personal, non-commercial use only, with a link to adsb.fi |
-| [adsb.lol](https://adsb.lol) | Flights, when adsb.fi does not answer | ODbL 1.0 |
-| [Open-Meteo](https://open-meteo.com) | Weather, towns, height of the land | CC BY 4.0, the free service is for non-commercial use |
-| [ipwho.is](https://ipwho.is) | A rough start area, only if you choose it | See their site |
+| [Open-Meteo](https://open-meteo.com) | Weather and towns | CC BY 4.0, the free service is for non-commercial use |
+| [ipwho.is](https://ipwho.is) | A rough place for radio stations near you, only if you choose it | See their site |
 | [radio-browser.info](https://www.radio-browser.info) | Radio stations | See their site |
+| connectivitycheck.gstatic.com (Google) | An empty page that tells whether a Wi-Fi has internet or a login page first, as Android phones do it | |
+| pool.ntp.org and time.google.com | The time | |
+| speed.cloudflare.com and 1.1.1.1 (Cloudflare) | The speed and lag tests in Wi-Fi | |
+| Tuya's cloud | The keys of Smart Life lights, only when you fetch them: [docs/SMART-LIFE.md](docs/SMART-LIFE.md) | |
 
 ## Swapping a library
 

@@ -6,6 +6,7 @@
 #include <esp_http_client.h>
 #include <esp_sntp.h>
 #include <esp_wifi.h>
+#include <esp_wpa2.h>
 #include "core_internal.h"
 #include "nat.h"
 
@@ -20,12 +21,13 @@ static DNSServer names;
 static uint32_t beganAt = 0, scanAt = 0, awakeUntil = 0, foundMs = 0;
 static uint8_t scanCh = 0, foundCh = 0, tries = 0;
 static std::vector<Network> nets;
+char HOTSPOT_IP[16] = "192.168.44.1";
 
 void sleepMode() { WiFi.setSleep((wantQuick || guestNet) && !bt::on() ? WIFI_PS_NONE : WIFI_PS_MIN_MODEM); }  // Bluetooth crashes without modem sleep
 void quick(bool on) { wantQuick = on; if (WiFi.getMode() != WIFI_OFF) sleepMode(); }
 
 // ---------------------------------------------------------------- networks that worked
-struct Known { String ssid, pass; };
+struct Known { String ssid, pass, user; uint8_t way; };  // way: see begin()
 constexpr size_t KNOWN = 8;
 static std::vector<Known>& past() {  // the newest first
   static std::vector<Known> v;
@@ -36,14 +38,19 @@ static std::vector<Known>& past() {  // the newest first
   JsonDocument d;
   if (!p.begin("tkit", true)) return v;
   if (!deserializeJson(d, p.getString("wifis", "[]")))
-    for (JsonVariant o : d.as<JsonArray>()) if (v.size() < KNOWN) v.push_back({o["s"] | "", o["p"] | ""});
+    for (JsonVariant o : d.as<JsonArray>()) if (v.size() < KNOWN) v.push_back({o["s"] | "", o["p"] | "", o["u"] | "", (uint8_t)(o["w"] | 0)});
   p.end();
   return v;
 }
 static void savePast() {
   JsonDocument d;
   JsonArray a = d.to<JsonArray>();
-  for (auto& k : past()) { JsonObject o = a.add<JsonObject>(); o["s"] = k.ssid; o["p"] = k.pass; }
+  for (auto& k : past()) {
+    JsonObject o = a.add<JsonObject>();
+    o["s"] = k.ssid;
+    o["p"] = k.pass;
+    if (k.user.length()) { o["u"] = k.user; o["w"] = k.way; }
+  }
   String s;
   serializeJson(d, s);
   Preferences p;
@@ -53,17 +60,21 @@ static void drop(const String& ssid) {
   auto& v = past();
   v.erase(std::remove_if(v.begin(), v.end(), [&](const Known& k) { return k.ssid == ssid; }), v.end());
 }
+static uint8_t way = 0;
 static void remember() {
   if (!settings.ssid.length() || WiFi.SSID() != settings.ssid) return;
   auto& v = past();
-  if (v.size() && v[0].ssid == settings.ssid && v[0].pass == settings.pass) return;
+  const uint8_t w = settings.user.length() ? way : 0;
+  if (v.size() && v[0].ssid == settings.ssid && v[0].pass == settings.pass && v[0].user == settings.user && v[0].way == w) return;
   drop(settings.ssid);
   if (v.size() >= KNOWN) v.pop_back();
-  v.insert(v.begin(), {settings.ssid, settings.pass});
+  v.insert(v.begin(), {settings.ssid, settings.pass, settings.user, w});
   savePast();
 }
 std::vector<String> known() { std::vector<String> n; for (auto& k : past()) n.push_back(k.ssid); return n; }
-String passOf(const String& ssid) { for (auto& k : past()) if (k.ssid == ssid) return k.pass; return ""; }
+static const Known* of(const String& ssid) { for (auto& k : past()) if (k.ssid == ssid) return &k; return nullptr; }
+String passOf(const String& ssid) { auto k = of(ssid); return k ? k->pass : String(); }
+String userOf(const String& ssid) { auto k = of(ssid); return k ? k->user : String(); }
 
 static bool stay() { return held || (guestNet && nat::wanted()); }  // the home Wi-Fi is needed whatever apps do
 static void apply() {
@@ -76,11 +87,60 @@ static void apply() {
   if (want != WIFI_OFF) sleepMode();
 }
 static bool wantJoin() { return (stay() || appJoin) && settings.ssid.length(); }
+
+// A Wi-Fi with a user name and a password (WPA2 enterprise). The other side picks PEAP or TTLS. Inside TTLS the password goes over in
+// one of two ways: 0 MSCHAPv2, 1 as plain text. PEAP knows only the first one and stays with it. Its certificate is not checked.
+static volatile uint8_t noes = 0, odd = 0;           // noes: bit 0 it refused way 0, bit 1 way 1. odd: failed otherwise while logging in
+static volatile bool asUser = false, told = false;   // told: this try got its no
+static volatile uint32_t restFrom = 0, restMs = 0;   // no tries for a while, so that a wrong password does not lock the account
+static bool resting() { return restMs && millis() - restFrom < restMs; }
+static void fresh() { noes = odd = 0; restMs = 0; tries = 0; }
+static void watch() {
+  static bool on = false;
+  if (on) return;
+  on = true;
+  WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t i) {  // in another task
+    const uint8_t r = i.wifi_sta_disconnected.reason;
+    if (!asUser) return;
+    if (r == WIFI_REASON_802_1X_AUTH_FAILED) { noes = noes | 1 << way; told = true; }
+    else if (r != WIFI_REASON_NO_AP_FOUND && r != WIFI_REASON_ASSOC_LEAVE && r != WIFI_REASON_BEACON_TIMEOUT) odd = odd + 1;
+    else return;
+    if (noes == 3) { restFrom = millis(); restMs = 600000; }
+    else if (odd >= 6) { odd = 0; restFrom = millis(); restMs = 120000; }
+  }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+}
+static void login(bool want) {
+  static bool set = false;
+  if (!want && !set) return;
+  esp_wifi_sta_wpa2_ent_disable();  // first in any case: Wi-Fi was off in between and the driver has forgotten it, the library has not
+  esp_wifi_sta_wpa2_ent_clear_identity();
+  esp_wifi_sta_wpa2_ent_clear_username();
+  esp_wifi_sta_wpa2_ent_clear_password();
+  set = want;
+  if (!want) return;
+  watch();
+  auto* u = (const unsigned char*)settings.user.c_str();
+  esp_wifi_sta_wpa2_ent_set_identity(u, settings.user.length());
+  esp_wifi_sta_wpa2_ent_set_username(u, settings.user.length());
+  esp_wifi_sta_wpa2_ent_set_password((const unsigned char*)settings.pass.c_str(), settings.pass.length());
+  esp_wifi_sta_wpa2_ent_set_ttls_phase2_method(way ? ESP_EAP_TTLS_PHASE2_PAP : ESP_EAP_TTLS_PHASE2_MSCHAPV2);
+  esp_wifi_sta_wpa2_ent_enable();
+}
 static void begin() {
   beganAt = millis();
   if (tries < 255) tries++;
-  WiFi.setAutoReconnect(!guestNet || tries <= 2);  // the library tries again at once and without end, which would leave no air for guests
-  WiFi.begin(settings.ssid.c_str(), settings.pass.c_str());
+  const Known* k = of(settings.ssid);
+  if (k && !settings.user.length() && k->pass == settings.pass) settings.user = k->user;  // resetting the settings loses it
+  const bool who = settings.user.length();
+  if (!who) noes = 0;
+  else if (!noes) way = k && k->user == settings.user ? k->way : 0;
+  else if (noes >> way & 1) way ^= 1;
+  asUser = who;
+  told = false;
+  login(who);
+  // The library tries again at once and without end, which would leave no air for guests and lock an account.
+  WiFi.setAutoReconnect(!who && (!guestNet || tries <= 2));
+  WiFi.begin(settings.ssid.c_str(), who ? nullptr : settings.pass.c_str());
 }
 
 void on() {
@@ -93,7 +153,7 @@ bool connect() {
   if (!settings.ssid.length()) return false;
   appOn = appJoin = true;
   apply();
-  if (!connected() && !busyScan && (!beganAt || millis() - beganAt > 12000)) begin();
+  if (!connected() && !busyScan && !resting() && (!beganAt || millis() - beganAt > 12000)) begin();
   return true;
 }
 static bool openNow(const String& ssid) {  // it may have had a password once
@@ -101,18 +161,26 @@ static bool openNow(const String& ssid) {  // it may have had a password once
   for (auto& e : nets) if (e.ssid == ssid) { if (!e.open) return false; seen = true; }
   return seen;
 }
-void join(const String& ssid, const String& pass) {
+static bool loginNow(const String& ssid) { for (auto& e : nets) if (e.ssid == ssid && e.auth == WIFI_AUTH_WPA2_ENTERPRISE) return true; return false; }
+static String nextUser;
+void loginAs(const String& user) { nextUser = user; }
+void join(const String& ssid, const String& pass, const String& user) {
+  const String who = user.length() ? user : nextUser;
+  nextUser = "";
+  const bool same = !pass.length() && !openNow(ssid);
   settings.ssid = ssid;
-  settings.pass = pass.length() || openNow(ssid) ? pass : passOf(ssid);
+  settings.pass = same ? passOf(ssid) : pass;
+  settings.user = who.length() ? who : same || loginNow(ssid) ? userOf(ssid) : String();
   saveSettings();
   if (WiFi.getMode() & WIFI_STA) WiFi.disconnect();
   beganAt = 0;
-  tries = 0;
+  fresh();
 }
 void forget() { drop(settings.ssid); savePast(); join("", ""); }
 void forgetAll() { past().clear(); savePast(); join("", ""); }
 bool connected() { return (WiFi.getMode() & WIFI_STA) && WiFi.status() == WL_CONNECTED; }
-bool failing() { return tries > 2 && !connected(); }
+bool failing() { return (tries > 2 || refused()) && !connected(); }
+bool refused() { return settings.user.length() && noes == 3; }
 void off() {
   appOn = appJoin = false;
   if (!stay() && (WiFi.getMode() & WIFI_STA)) { WiFi.disconnect(); beganAt = 0; }
@@ -130,6 +198,7 @@ void hold(bool on) {
 }
 String joinCode(const String& ssid, const String& pass) {
   auto safe = [](const String& s) { String o; for (char c : s) { if (strchr("\\;,:\"", c)) o += '\\'; o += c; } return o; };
+  if (settings.user.length() && ssid == settings.ssid && pass == settings.pass) return "WIFI:T:WPA2-EAP;S:" + safe(ssid) + ";;";  // somebody's own login is not for sharing
   return "WIFI:T:" + String(pass.length() ? "WPA" : "nopass") + ";S:" + safe(ssid) + (pass.length() ? ";P:" + safe(pass) : String()) + ";;";
 }
 static IPAddress hotspotIp() { IPAddress a; a.fromString(HOTSPOT_IP); return a; }
@@ -143,6 +212,17 @@ static void hotspotAddress() {  // once: setting it restarts the address hand-ou
   esp_netif_dhcps_stop(ap);
   esp_netif_dhcps_option(ap, ESP_NETIF_OP_SET, ESP_NETIF_IP_ADDRESS_LEASE_TIME, &minutes, sizeof minutes);
   esp_netif_dhcps_start(ap);
+}
+// The Wi-Fi behind the extender hands out our addresses too: ours have to change, and everybody on it asks for a new one.
+static void makeRoom() {
+  static uint32_t at = 0;
+  if (!guestNet || !connected() || millis() - at < 1000) return;
+  at = millis();
+  const uint32_t to = nat::elsewhere();
+  if (!to) return;
+  strlcpy(HOTSPOT_IP, IPAddress(to).toString().c_str(), sizeof HOTSPOT_IP);
+  hotspotAddress();
+  esp_wifi_deauth_sta(0);
 }
 void setHotspot(bool on, const String& name, const String& pass) {
   if (!on && !hotWanted) return;
@@ -177,6 +257,7 @@ bool guests(const String& name, const String& pass) {
 void guestsOff() {
   if (!guestNet) return;
   guestNet = false;
+  strcpy(HOTSPOT_IP, "192.168.44.1");
   names.stop();
   settle();
   sleepMode();
@@ -267,6 +348,8 @@ void listReply() {
     o["rssi"] = e.rssi;
     o["ch"] = e.ch;
     o["open"] = e.open;
+    if (e.auth == WIFI_AUTH_WPA2_ENTERPRISE) o["login"] = true;  // wants a user name too
+    if (e.auth == WIFI_AUTH_WPA3_ENT_192) o["cannot"] = true;
     for (auto& k : past()) if (k.ssid == e.ssid) o["known"] = true;  // joins without its password
   }
   JsonArray k = d["known"].to<JsonArray>();
@@ -279,6 +362,8 @@ struct Job {
   Request r;
   Answer done;
   const void* owner;
+  uint32_t at;
+  bool begun = false;
   volatile bool finished = false;
   int status = 0;
   String body;
@@ -314,6 +399,7 @@ static int fetchOnce(Job* j) {
     if (esp_http_client_fetch_headers(h) < 0) break;
     status = esp_http_client_get_status_code(h);
     if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+      if (!j->r.follow) break;
       if (esp_http_client_set_redirection(h) != ESP_OK) break;
       esp_http_client_close(h);
       continue;
@@ -344,19 +430,57 @@ static void fetchTask(void* a) {
   j->finished = true;
   vTaskDelete(nullptr);
 }
+static void startJobs() {
+  auto secure = [](Job* j) { return j->r.follow || !j->r.url.startsWith("http://"); };  // plain ones can be sent on to a secure page
+  bool running = false;
+  for (Job* j : jobs) if (j->begun && !j->finished && secure(j)) running = true;
+  for (Job* j : jobs) {
+    if (j->begun || j->finished) continue;
+    if (!j->done) { j->finished = true; continue; }  // nobody waits for it any more
+    const bool line = secure(j), late = millis() - j->at > 5000;
+    if (line && running) continue;
+    // What an app has just given back is free in a moment
+    if (!late && heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < (line ? 60000 : 20000)) continue;
+    if (xTaskCreatePinnedToCore(fetchTask, "fetch", 7168, j, 2, nullptr, 0) == pdPASS) j->begun = true, running |= line;
+    else if (late) j->finished = true;
+  }
+}
 bool fetch(const Request& r, Answer done, const void* owner) {
   if (jobs.size() >= 3) return false;
   Job* j = new Job;
   j->r = r;
   j->done = done;
   j->owner = owner;
+  j->at = millis();
   jobs.push_back(j);
-  if (xTaskCreatePinnedToCore(fetchTask, "fetch", 7168, j, 2, nullptr, 0) == pdPASS) return true;
-  jobs.pop_back();
-  delete j;
-  return false;
+  startJobs();
+  return true;
 }
 void cancel(const void* owner) { for (Job* j : jobs) if (j->owner == owner) j->done = nullptr; }
+
+// ---------------------------------------------------------------- is the internet really there
+// Hotels and the like answer everything with a page of their own until somebody logs in. Phones find out the same way: they ask an
+// address that is there for this and always gives an empty answer.
+static Outside behind = UNKNOWN;
+static bool asking = false;
+static uint32_t askAt = 0;
+static void askAnew() { cancel(&askAt); asking = false; behind = UNKNOWN; askAt = millis(); }
+Outside outside(uint32_t every) {
+  if (!connected()) return UNKNOWN;
+  if (asking || millis() - askAt < (behind == UNKNOWN ? 1500 : every)) return behind;
+  Request r;
+  r.url = "http://connectivitycheck.gstatic.com/generate_204";
+  r.maxBytes = 200;
+  r.timeoutMs = 6000;
+  r.follow = false;
+  askAt = millis();
+  asking = fetch(r, [](int status, const String& body) {
+    asking = false;
+    askAt = millis();
+    behind = status == 204 || (status == 200 && !body.length()) ? OPEN : (status >= 200 && status < 400) || status == 511 ? LOGIN : NOTHING;
+  }, &askAt);
+  return behind;
+}
 
 void poll() {
   nat::poll();
@@ -366,7 +490,8 @@ void poll() {
   bool now = connected();
   if (now != wasConnected) {
     wasConnected = now;
-    tries = 0;
+    fresh();
+    askAnew();
     if (now) { syncTime(); remember(); }
     JsonDocument d;
     d["event"] = "wifi";
@@ -374,12 +499,15 @@ void poll() {
     if (now) d["ip"] = WiFi.localIP().toString();
     cmd::event(d);
   }
-  if (!now && wantJoin() && !busyScan && (!beganAt || millis() - beganAt > (guestNet && tries > 2 ? 40000 : 15000))) {  // looking for it disturbs guests
+  makeRoom();
+  const uint32_t wait = told ? 1500 : guestNet && tries > 2 ? 40000 : 15000;  // looking for it disturbs guests. After a no the other way comes at once
+  if (!now && wantJoin() && !busyScan && !resting() && (!beganAt || millis() - beganAt > wait)) {
     apply();
     if (beganAt) WiFi.disconnect();
     begin();
   }
   if (awakeUntil && !busyScan && (int32_t)(awakeUntil - millis()) <= 0) { awakeUntil = 0; apply(); }
+  startJobs();
   for (size_t i = 0; i < jobs.size(); i++) {
     Job* j = jobs[i];
     if (!j->finished) continue;

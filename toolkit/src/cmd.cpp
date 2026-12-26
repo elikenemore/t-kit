@@ -172,7 +172,7 @@ static const char* const HELP[] = {
     "info", "apps", "open <app>", "home", "key turn <n>", "key click", "key hold", "key back", "type <text>",
     "shot (whole screen)", "shotd (changes only)", "say <text> (message on the screen)", "light <#rrggbb|off>", "beep <hz> <ms>",
     "time <unix seconds> [posix tz]", "set <bright|leds|volume|sleep|flip|clicks|tz> <value>",
-    "wifi scan", "wifi list", "wifi <ssid><TAB><password>", "wifi forget", "link status", "link <off|home|hotspot|bluetooth>", "link new (new access code)",
+    "wifi scan", "wifi list", "wifi <ssid><TAB><password>[<TAB><user name>]", "wifi forget", "link status", "link <off|home|hotspot|bluetooth>", "link new (new access code)",
     "files", "file read <path> [offset]", "file write <path> <offset> <base64>", "file remove <path>",
     "ask <text> (Claude, through the T-Kit helper on a computer)",
     "script list", "script save <id> <path of an uploaded file>", "script remove <id>",
@@ -300,8 +300,13 @@ static void handle(String line) {
     if (args == "forget") { net::forget(); return ok(); }
     if (args == "scan") return net::scan() ? ok() : error("Wi-Fi is busy, try again in a moment");
     if (args == "list") return net::listReply();
-    if (t > 0) { ok(); remote::tryHome(args.substring(0, t), args.substring(t + 1)); return; }
-    return error("wifi scan, list, forget, or <ssid><TAB><password>");
+    if (t > 0) {
+      const int u = args.indexOf('\t', t + 1);  // for a network that asks for a user name too
+      net::loginAs(u < 0 ? String() : args.substring(u + 1));
+      ok();
+      return remote::tryHome(args.substring(0, t), u < 0 ? args.substring(t + 1) : args.substring(t + 1, u));
+    }
+    return error("wifi scan, list, forget, or <ssid><TAB><password>[<TAB><user name>]");
   }
   if (verb == "link") {
     if (args == "status") {

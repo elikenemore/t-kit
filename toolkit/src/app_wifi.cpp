@@ -6,6 +6,7 @@
 #include <lwip/sockets.h>
 #include <lwip/tcpip.h>
 #include "apps.h"
+#include "extender.h"
 #include "far.h"
 
 namespace {
@@ -18,7 +19,8 @@ const char* authName(uint8_t a) {
     case WIFI_AUTH_WPA_WPA2_PSK: return "WPA/WPA2";
     case WIFI_AUTH_WPA3_PSK: return "WPA3";
     case WIFI_AUTH_WPA2_WPA3_PSK: return "WPA2/WPA3";
-    case WIFI_AUTH_WPA2_ENTERPRISE: return "Company login";
+    case WIFI_AUTH_WPA2_ENTERPRISE: return "With user name";
+    case WIFI_AUTH_WPA3_ENT_192: return "Certificate";
     default: return "Other";
   }
 }
@@ -236,7 +238,7 @@ volatile int Loader::turn = 0, Loader::answered = 0;
 
 struct WifiApp : App {
   WifiApp() : App("wifi", "Wi-Fi", "Strength, speed, networks", Icon::Wifi, rgb(56, 189, 248)) {}
-  enum Page : uint8_t { MENU, MINE_, SPEED, LAG, LIST, FINDER, CHANNELS, JOIN, SHARE, FORGET, HOWFAR, TUNE } page = MENU, want = MENU;
+  enum Page : uint8_t { MENU, MINE_, SPEED, LAG, LIST, FINDER, CHANNELS, JOIN, SHARE, FORGET, HOWFAR, TUNE, LOGIN } page = MENU, want = MENU;
   static constexpr float TOP_SPEED = 16;    // the end of the gauge, Mbps
   static constexpr const char* FILE_ = "/wifi.json";
 
@@ -247,6 +249,7 @@ struct WifiApp : App {
   // ---------------------------------------------------------------- the network it is on
   struct Mine { bool saved = false, on = false; String name, ip, gate; float dbm = NAN; int ch = 0; uint8_t auth = 0; } me;
   uint32_t lookAt = 0, waitFrom = 0;
+  net::Outside behind = net::UNKNOWN;
   float needle = 0;
   static volatile uint8_t reason;           // why the last try ended, from the Wi-Fi task
   static volatile uint8_t wrong, missing;   // how often it was the password, and how often nobody was there
@@ -272,7 +275,7 @@ struct WifiApp : App {
     watching = WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t i) {
       uint8_t r = i.wifi_sta_disconnected.reason;
       reason = r;
-      if (r == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT || r == WIFI_REASON_HANDSHAKE_TIMEOUT || r == WIFI_REASON_AUTH_FAIL || r == WIFI_REASON_MIC_FAILURE) wrong = wrong + 1;
+      if (r == WIFI_REASON_802_1X_AUTH_FAILED || r == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT || r == WIFI_REASON_HANDSHAKE_TIMEOUT || r == WIFI_REASON_AUTH_FAIL || r == WIFI_REASON_MIC_FAILURE) wrong = wrong + 1;
       if (r == WIFI_REASON_NO_AP_FOUND) missing = missing + 1;
     }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
   }
@@ -357,8 +360,8 @@ struct WifiApp : App {
     endLag();
     giveUp();
     entry = ui::TextEntry();
-    askName = askPass = false;
-    typed = "";
+    askName = askUser = askPass = false;
+    typed = typedUser = "";
     if (watching) WiFi.removeEvent(watching);
     watching = 0;
     std::vector<Near>().swap(near_);
@@ -543,7 +546,7 @@ struct WifiApp : App {
       if (v.size() > 1) { sfx::tick(); find(v[((i + (in.turn > 0 ? 1 : -1)) % (int)v.size() + v.size()) % v.size()]); return; }
     }
     if (in.hold) { quiet = !quiet; ui::toast(quiet ? "Quiet" : "It beeps faster when you get closer", color); }
-    if (in.click) { if (demo || target.ssid.length()) ask(target); else askName = true; return; }
+    if (in.click) { if (demo || target.ssid.length()) ask(target); else { askName = true; nameAuth = target.auth; } return; }
     if (!demo) {
       if (net::foundAt() != readAt) {
         readAt = net::foundAt();
@@ -567,9 +570,9 @@ struct WifiApp : App {
   }
 
   // ---------------------------------------------------------------- joining. A network is kept only once it has worked
-  bool trying = false, byCommand = false, askName = false, askPass = false;
-  String tryName, tryPass, oldName, oldPass, typed;
-  uint8_t tryAuth = 0;
+  bool trying = false, byCommand = false, askName = false, askUser = false, askPass = false;
+  String tryName, tryPass, tryUser, oldName, oldPass, oldUser, typed, typedUser;
+  uint8_t tryAuth = 0, nameAuth = 0;  // nameAuth: of a hidden one, whose name is asked for
   uint32_t tryAt = 0;
   const char* failed = "";
 
@@ -577,13 +580,17 @@ struct WifiApp : App {
     if (demo) { endDemo(); go(MENU); return; }
     tryAuth = n.auth;
     tryName = n.ssid;
-    if (n.auth == WIFI_AUTH_WPA2_ENTERPRISE) { ui::toast("This one needs a company login. T-Kit cannot do that", col::warn, 2600); return; }
+    if (n.auth == WIFI_AUTH_WPA3_ENT_192) { ui::toast("It wants a certificate. T-Kit can't do that", col::warn, 2600); return; }
     typed = n.ssid == settings.ssid ? settings.pass : net::passOf(n.ssid);
+    typedUser = n.ssid == settings.ssid ? settings.user : net::userOf(n.ssid);
     if (n.ssid == settings.ssid && net::connected()) { ui::toast("You are on it already", color); go(MINE_); }
     else if (n.open) startJoin(n.ssid, "");
-    else if (net::passOf(n.ssid).length()) startJoin(n.ssid, typed);  // was here before
+    else if (login() && net::userOf(n.ssid).length()) startJoin(n.ssid, net::passOf(n.ssid), net::userOf(n.ssid));  // was here before
+    else if (login()) go(LOGIN);
+    else if (net::passOf(n.ssid).length()) startJoin(n.ssid, typed);
     else askPass = true;
   }
+  bool login() const { return tryAuth == WIFI_AUTH_WPA2_ENTERPRISE; }  // wants a user name and a password
   void questions() {  // opened from here, never from inside an answer
     if (entry.active()) return;
     if (askName) {
@@ -591,28 +598,40 @@ struct WifiApp : App {
       entry.open("Network name", "", 32, [this](const String& s) {
         if (!s.length()) return;
         tryName = s;
-        tryAuth = WIFI_AUTH_WPA2_PSK;
-        typed = "";
+        tryAuth = nameAuth;
+        typed = typedUser = "";
+        if (tryAuth == WIFI_AUTH_WPA3_ENT_192) ui::toast("It wants a certificate. T-Kit can't do that", col::warn, 2600);
+        else if (login()) go(LOGIN);
+        else askPass = true;
+      });
+    } else if (askUser) {
+      askUser = false;
+      entry.open("User name for " + ui::ascii(tryName), typedUser, 64, [this](String s) {
+        s.trim();
+        if (!s.length()) return;
+        typedUser = s;
         askPass = true;
       });
     } else if (askPass) {
       askPass = false;
-      entry.open("Password for " + ui::ascii(tryName), typed, 63, [this](const String& s) {
+      entry.open("Password for " + ui::ascii(tryName), typed, login() ? 64 : 63, [this](const String& s) {
         typed = s;
+        if (login()) { if (s.length()) startJoin(tryName, s, typedUser); else ui::toast("This one needs a password", col::warn); return; }
         if (tryAuth != WIFI_AUTH_WEP && s.length() && s.length() < 8) { ui::toast("A Wi-Fi password has 8 characters or more", col::warn, 2600); askPass = true; return; }
         startJoin(tryName, s);
       });
     }
   }
-  void startJoin(const String& ssid, const String& pass, bool cmd = false) {
-    if (!trying) { oldName = settings.ssid; oldPass = settings.pass; }
+  void startJoin(const String& ssid, const String& pass, const String& user = "", bool cmd = false) {
+    if (!trying) { oldName = settings.ssid; oldPass = settings.pass; oldUser = settings.user; }
     trying = true;
     byCommand = cmd;
     tryName = ssid;
     tryPass = pass;
+    tryUser = user;
     failed = "";
     go(JOIN);
-    net::join(ssid, pass);
+    net::join(ssid, pass, user);
     restartWatch();
     net::connect();
     tryAt = millis();
@@ -621,22 +640,23 @@ struct WifiApp : App {
   void giveUp() {  // back to the network that worked before
     if (!trying) return;
     trying = false;
-    if (settings.ssid != oldName || settings.pass != oldPass) {
-      net::join(oldName, oldPass);
+    if (settings.ssid != oldName || settings.pass != oldPass || settings.user != oldUser) {
+      net::join(oldName, oldPass, oldUser);
       if (oldName.length()) ui::toast("Still set to " + ui::ascii(oldName), color);
     }
-    tryPass = oldPass = typed = "";
+    tryPass = oldPass = typed = typedUser = "";
   }
   void joinLoop(const Input& in) {
     if (demo) { if (in.any()) { endDemo(); go(MENU); } return; }
     if (*failed) {
-      if (in.click) { if (tryPass.length() || tryAuth != WIFI_AUTH_OPEN) { typed = tryPass; askPass = true; } else startJoin(tryName, tryPass); }
+      if (in.click && login()) { typed = tryPass; typedUser = tryUser; askUser = true; }
+      else if (in.click) { if (tryPass.length() || tryAuth != WIFI_AUTH_OPEN) { typed = tryPass; askPass = true; } else startJoin(tryName, tryPass); }
       return;
     }
     uint32_t t = millis() - tryAt;
     if (t > 600 && net::connected() && WiFi.SSID() == tryName) {
       trying = false;
-      tryPass = oldPass = typed = "";
+      tryPass = oldPass = typed = typedUser = "";
       sfx::ok();
       ui::toast("You are on " + ui::ascii(tryName));
       if (byCommand) joined("");
@@ -644,7 +664,11 @@ struct WifiApp : App {
       go(MINE_);
       return;
     }
-    if (wrong >= 2) failed = "The password looks wrong";
+    if (login()) {  // it is tried in two ways, see net.cpp
+      if (net::refused()) failed = "It refused the user name or password";
+      else if (missing >= 2) failed = "It is not in reach any more";
+      else if (t > 40000) failed = wrong ? "It refused the user name or password" : "It did not finish the login. Closer may help";
+    } else if (wrong >= 2) failed = "The password looks wrong";
     else if (missing >= 2) failed = "It is not in reach any more";
     else if (t > 22000) failed = wrong ? "The password looks wrong" : "It does not answer. Closer may help";
     if (!*failed) return;
@@ -911,6 +935,8 @@ struct WifiApp : App {
       }
       case MINE_:
         if (me.on && !demo) ring(quality(me.dbm), tint(quality(me.dbm)));
+        if (!demo) behind = me.on ? net::outside(behind == net::OPEN ? 300000 : 30000) : net::UNKNOWN;
+        if (in.click && me.on && behind == net::LOGIN) return openApp("extend");
         if (in.click) { if (me.on) { go(SPEED); lookAt = 0; look(); testBy = false; server = ""; startSpeed(); } else go(LIST); }
         if (in.hold && me.saved) go(SHARE);
         break;
@@ -919,7 +945,7 @@ struct WifiApp : App {
       case LIST: {
         int c = list.handle(in);
         if (c >= 0 && c < (int)rows.size()) { from = LIST; find(rows[c].best); return; }
-        if (c >= 0 && c == (int)rows.size()) askName = true;
+        if (c >= 0 && c == (int)rows.size()) { askName = true; nameAuth = WIFI_AUTH_WPA2_PSK; }
         if (!demo && !net::scanning() && millis() - net::foundAt() > 3500) net::scan();
         break;
       }
@@ -929,6 +955,7 @@ struct WifiApp : App {
       case CHANNELS: channelsLoop(in); break;
       case JOIN: joinLoop(in); break;
       case SHARE: if (in.click) go(MINE_); break;
+      case LOGIN: if (in.click) askUser = true; break;
       case FORGET: {
         int c = sure.handle(in);
         if (c == 0) go(MENU);
@@ -943,6 +970,7 @@ struct WifiApp : App {
     if (page == MENU) { if (was) go(MENU); else goHome(); }
     else if (page == FINDER) go(from);
     else if (page == TUNE) go(HOWFAR);
+    else if (page == LOGIN) go(FINDER);
     else if (page == JOIN) { giveUp(); go(LIST); }
     else if (page == SHARE) go(MINE_);
     else go(MENU);
@@ -962,7 +990,8 @@ struct WifiApp : App {
     uint32_t t = millis() - waitFrom;
     ui::spinner(g, SCREEN_W / 2, 56, 14, color);
     ui::text(g, "Joining " + ui::fit(g, me.name, 200, 2), SCREEN_W / 2, 84, col::text, 2, ui::C);
-    ui::text(g, wrong ? "The password looks wrong. Click to pick it again." : missing || t > 14000 ? "Is it in reach? Still trying..." : "One moment...", SCREEN_W / 2, 108, wrong ? col::warn : col::dim, 1, ui::C);
+    const bool user = settings.user.length(), no = user ? net::refused() : wrong;
+    ui::text(g, no ? user ? "It refused the login. Click to type it again." : "The password looks wrong. Click to pick it again." : missing || t > 14000 ? "Is it in reach? Still trying..." : "One moment...", SCREEN_W / 2, 108, no ? col::warn : col::dim, 1, ui::C);
     ui::footer(g, "Page", "Other network");
     dots(g);
     return true;
@@ -978,11 +1007,15 @@ struct WifiApp : App {
     ui::text(g, word(q), x, 52, tint(q));
     ui::text(g, away(me.dbm), SCREEN_W - 10, 52, col::text, 1, ui::R);
     auto row = [&](int y, const char* k, const String& v) { ui::text(g, k, x, y, col::dim); ui::text(g, v, SCREEN_W - 10, y, col::text, 1, ui::R); };
-    row(76, "Address", me.ip);
-    row(94, "Router", me.gate);
-    row(112, "Channel", String(me.ch) + ", " + String(lroundf(me.dbm)) + " dBm");
+    const bool wall = behind == net::LOGIN;
+    if (wall) ui::paragraph(g, extender::on() ? "It wants a login page. Join " + ui::fit(g, extender::setup().name, 120) + " with your phone and log in there." : "It wants a login page. Turn on the Extender and log in there with your phone, once for all.", x, 73, w, 4, col::warn);
+    else {
+      row(76, "Address", me.ip);
+      row(94, "Router", me.gate);
+      row(112, "Channel", String(me.ch) + ", " + String(lroundf(me.dbm)) + " dBm");
+    }
     dots(g);
-    ui::footer(g, "Page", "Speed test", "Back", "Share");
+    ui::footer(g, "Page", wall ? "Extender" : "Speed test", "Back", "Share");
   }
   void speedDraw(TFT_eSprite& g) {
     ui::header(g, "Speed test", color);
@@ -1128,7 +1161,8 @@ struct WifiApp : App {
   void joinDraw(TFT_eSprite& g) {
     ui::header(g, "Joining", color);
     if (*failed) {
-      ui::message(g, "Not on " + ui::fit(g, ui::ascii(tryName), 200, 2), String(failed) + (oldName.length() && oldName != tryName ? ".\nThe side button goes back to " + ui::fit(g, ui::ascii(oldName), 90) + "." : "."), col::warn);
+      const String more = login() ? ".\nIf it allows one device, take the other one off.\nNetworks that want a certificate don't work" : "";
+      ui::message(g, "Not on " + ui::fit(g, ui::ascii(tryName), 200, 2), failed + more + (oldName.length() && oldName != tryName ? ".\nThe side button goes back to " + ui::fit(g, ui::ascii(oldName), 90) + "." : "."), col::warn);
       ui::footer(g, "", tryPass.length() || tryAuth != WIFI_AUTH_OPEN ? "Type it again" : "Try again");
       return;
     }
@@ -1140,11 +1174,20 @@ struct WifiApp : App {
     }
     g.fillSmoothCircle(SCREEN_W / 2, 66, 5, color, col::bg);
     ui::text(g, ui::fit(g, ui::ascii(tryName), 290, 2), SCREEN_W / 2, 106, col::text, 2, ui::C);
-    ui::text(g, wrong ? "It said no. One more try..." : "This can take ten seconds", SCREEN_W / 2, 128, col::dim, 1, ui::C);
+    ui::text(g, wrong ? "It said no. One more try..." : login() ? "This can take twenty seconds" : "This can take ten seconds", SCREEN_W / 2, 128, col::dim, 1, ui::C);
     ui::footer(g, "", "");
+  }
+  void loginDraw(TFT_eSprite& g) {
+    ui::header(g, ui::ascii(tryName), color);
+    ui::message(g, "User name and password", "It asks for your user name, then your password.\nT-Kit can't tell a real network from a fake one\nwith the same name. Go on only if you trust it.", color);
+    ui::footer(g, "", "Go on");
   }
   void shareDraw(TFT_eSprite& g) {
     ui::header(g, "Share my network", color);
+    if (demo ? demo == 25 : settings.user.length() > 0) {
+      ui::message(g, "This login is yours alone", "So there is no code for others. Open the app\nExtender and turn it on: your other devices\njoin that one, and need no login.", color);
+      return ui::footer(g, "", "Close");
+    }
     String name = demo ? me.name : settings.ssid, pass = demo ? String("sunny-side-up") : settings.pass;
     bool ok = ui::qr(g, net::joinCode(name, pass), 12, 28, 120);
     if (!ok) { g.fillRoundRect(12, 28, 120, 120, 6, col::panel); ui::text(g, "Name too long", 72, 80, col::dim, 1, ui::C); }
@@ -1257,6 +1300,7 @@ struct WifiApp : App {
       case CHANNELS: channelsDraw(g); break;
       case JOIN: joinDraw(g); break;
       case SHARE: shareDraw(g); break;
+      case LOGIN: loginDraw(g); break;
       case FORGET:
         ui::header(g, "Forget my network", col::bad);
         ui::text(g, ui::fit(g, me.name, 290, 2), SCREEN_W / 2, 34, col::text, 2, ui::C);
@@ -1268,7 +1312,7 @@ struct WifiApp : App {
   }
 
   // ---------------------------------------------------------------- commands
-  const char* help() override { return "status | networks | far (about how many feet to each one; far show = on the screen; far reset = forget the setup) | channels | find <name> | join <name>[TAB<password>] | speed [host[:port] of your own test server] | lag [seconds] | guest | forget yes | stop. Ask as: settings wifi <verb>"; }
+  const char* help() override { return "status | networks | far (about how many feet to each one; far show = on the screen; far reset = forget the setup) | channels | find <name> | join <name>[TAB<password>[TAB<user name>]] | speed [host[:port] of your own test server] | lag [seconds] | guest | forget yes | stop. Ask as: settings wifi <verb>"; }
   bool command(const String& verb, const String& args) override {
     if (verb == "demo") return demoPage(args.toInt());
     if (demo) { endDemo(); if (isOpen(this)) go(MENU); }  // its page would now show nothing
@@ -1287,7 +1331,10 @@ struct WifiApp : App {
         d["channel"] = me.ch;
         d["address"] = me.ip;
         d["router"] = me.gate;
+        const auto o = net::outside();
+        if (o != net::UNKNOWN) d["internet"] = o == net::OPEN ? "on" : o == net::LOGIN ? "it wants a login page: turn on the extender, join that with a phone and log in there, once for all devices" : "none";
       }
+      if (settings.user.length()) d["user"] = settings.user;
       if (!isOpen(this)) loadPast();
       if (past.size()) { d["lastSpeedMbps"] = serialized(String(past.back().mbps, 1)); d["lastSpeedAt"] = past.back().t; }
       if (!isOpen(this)) std::vector<Past>().swap(past);
@@ -1362,15 +1409,19 @@ struct WifiApp : App {
       cmd::reply(d);
     } else if (verb == "join") {
       int t = args.indexOf('\t');
-      String name = t < 0 ? args : args.substring(0, t), pass = t < 0 ? String() : args.substring(t + 1);
-      if (!name.length() || name.length() > 32 || pass.length() > 63 || (pass.length() && pass.length() < 8)) { cmd::error("join <name><TAB><password>. A password has 8 to 63 characters, leave it out for an open network"); return true; }
+      String name = t < 0 ? args : args.substring(0, t), pass = t < 0 ? String() : args.substring(t + 1), user;
+      if ((t = pass.indexOf('\t')) >= 0) { user = pass.substring(t + 1); pass.remove(t); }
+      if (!name.length() || name.length() > 32 || pass.length() > 64 || user.length() > 64 || (!user.length() && pass.length() && (pass.length() > 63 || pass.length() < 8))) { cmd::error("join <name><TAB><password>. A password has 8 to 63 characters, leave it out for an open network. With a user name too: join <name><TAB><password><TAB><user name>"); return true; }
       if (!isOpen(this)) { cmd::error("open wifi first"); return true; }
       const Row* r = named(name);
-      if (!pass.length() && !(r && r->best.open)) pass = net::passOf(r ? r->ssid : name);
+      if (!pass.length() && !(r && r->best.open)) { pass = net::passOf(r ? r->ssid : name); if (!user.length()) user = net::userOf(r ? r->ssid : name); }
+      if (r && r->best.auth == WIFI_AUTH_WPA3_ENT_192) { cmd::error("that one wants a certificate, T-Kit can't join it"); return true; }
+      if (r && r->best.auth == WIFI_AUTH_WPA2_ENTERPRISE && (!user.length() || !pass.length())) { cmd::error("that one asks for a user name too: join <name><TAB><password><TAB><user name>"); return true; }
       if (r && !r->best.open && !pass.length()) { cmd::error("that one has a password: join <name><TAB><password>"); return true; }
-      tryAuth = r ? r->best.auth : pass.length() ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+      tryAuth = r ? r->best.auth : user.length() ? WIFI_AUTH_WPA2_ENTERPRISE : pass.length() ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+      if (!login()) user = "";
       cmd::ok();
-      startJoin(r ? r->ssid : name, pass, true);
+      startJoin(r ? r->ssid : name, pass, user, true);
     } else if (verb == "speed" || verb == "lag") {
       if (!settings.ssid.length()) { cmd::error("no network is saved. Join one first"); return true; }
       if (verb == "speed" && loader.alive) { cmd::error("a test is running, its result comes as an event"); return true; }
@@ -1387,6 +1438,7 @@ struct WifiApp : App {
       cmd::ok();
     } else if (verb == "guest") {
       if (!settings.ssid.length()) { cmd::error("no network is saved. Join one first"); return true; }
+      if (settings.user.length()) { cmd::error("this network has a personal login, there is no code for others. The extender passes it on: extend on"); return true; }
       show(SHARE);
       d["ok"] = true;
       d["note"] = "the screen shows a code that lets a phone join. It holds the password";
@@ -1433,7 +1485,7 @@ struct WifiApp : App {
     leds::off();
   }
   bool demoPage(int n) {
-    static const Page P[] = {MENU, LIST, FINDER, CHANNELS, CHANNELS, MINE_, MINE_, MINE_, SPEED, SPEED, SPEED, SPEED, LAG, LAG, LAG, JOIN, JOIN, SHARE, FORGET, HOWFAR, TUNE};
+    static const Page P[] = {MENU, LIST, FINDER, CHANNELS, CHANNELS, MINE_, MINE_, MINE_, SPEED, SPEED, SPEED, SPEED, LAG, LAG, LAG, JOIN, JOIN, SHARE, FORGET, HOWFAR, TUNE, LOGIN, JOIN, MINE_, SHARE};
     const int N = sizeof P / sizeof *P;
     if (n < 1 || n > N) { cmd::error("demo 1 to " + String(N)); return true; }
     if (!isOpen(this)) { cmd::error("open wifi first"); return true; }
@@ -1442,8 +1494,9 @@ struct WifiApp : App {
     if (page == LAG) endLag();
     giveUp();  // endDemo() forgets which network to go back to
     entry = ui::TextEntry();
-    askName = askPass = false;
+    askName = askUser = askPass = false;
     demo = n;
+    behind = n == 24 ? net::LOGIN : net::UNKNOWN;
     near_.clear();  // nothing real in these pictures
     if (menu.items.size() < 7) menuRows();
     menu.sel = list.sel = sure.sel = 0;
@@ -1481,6 +1534,8 @@ struct WifiApp : App {
     if (n == 15) { wave(router, 110, 2, 5, 0, 0); wave(inet, 110, 130, 90, 7, 380); inet.push(NAN); inet.push(NAN); }
     if (n >= 16 && n <= 17) { tryName = "Guest"; tryAuth = 3; tryAt = millis(); oldName = "Home"; }
     if (n == 17) failed = "The password looks wrong";
+    if (n == 22 || n == 23) { tryName = "Campus"; tryAuth = WIFI_AUTH_WPA2_ENTERPRISE; oldName = "Home"; }
+    if (n == 23) failed = "It refused the user name or password";
     if (n == 20) near_[10].missed = 2;
     if (n == 21) { router1 = near_[0].n; router1.rssi = -34; heardN = 5; }
     page = P[n - 1];

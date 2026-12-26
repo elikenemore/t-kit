@@ -252,7 +252,6 @@ body:has(#claude.on) #toast{bottom:calc(var(--bar) + 84px + env(safe-area-inset-
           <div id="dial" role="slider" aria-label="Knob" aria-valuenow="0" tabindex="0"><div class="cap" id="cap"></div></div>
           <div class="side"><button class="round" id="home" aria-label="Home"></button><span>Home</span></div>
         </div>
-        <button class="btn main" id="fly" hidden>Show Flyover here</button>
         <p class="hint" id="hint">Turn the knob with your finger. Tap it to select, hold it for the second choice.</p>
         <form class="row extras" id="typer"><input type="text" id="typed" placeholder="Type for the device" autocomplete="off" maxlength="200"><button class="btn">Send</button><button class="btn" type="button" id="snap" aria-label="Save a picture of the screen"></button></form>
         <div class="list extras" id="caught" hidden></div>
@@ -304,7 +303,7 @@ const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d
 
 // ------------------------------------------------ connections. Each has: name, open(), write(line), close(), and calls got(kind, text|head, bytes) and gone(why)
 const dec = new TextDecoder(), enc = new TextEncoder()
-const HOST = Q.get('host') || location.host, IP = HOST.split(':')[0]
+const HOST = Q.get('host') || location.host, IP = HOST.split(':')[0], SPOT = ['192.168.44.1', '10.213.44.1', '172.29.44.1'].includes(IP) // its own Wi-Fi: it moves if the network it is on uses the same numbers
 class WebSock {
   name = 'Wi-Fi'
   async open() {
@@ -513,7 +512,6 @@ function showInfo() {
   const a = apps.find(a => a.id === info.app)
   document.documentElement.style.setProperty('--c', a ? a.color : '#e8825a')
   for (const t of document.querySelectorAll('.app')) t.classList.toggle('live', t.dataset.id === info.app)
-  $('#fly').hidden = info.app !== 'flyover'
 }
 const cv = $('#cv').getContext('2d'), img = cv.createImageData(320, 170), px = new Uint32Array(img.data.buffer), N = 320 * 170
 const RGB = new Uint32Array(65536)
@@ -531,7 +529,7 @@ function paint(r) { // triples: count and color, or 0 and how many pixels stay
   return true
 }
 function show() { cv.putImageData(img, 0, 0); $('#wait').hidden = true }
-const watching = () => !document.hidden && !flyHost && (tab === 'screen' || matchMedia('(min-width:920px)').matches)
+const watching = () => !document.hidden && (tab === 'screen' || matchMedia('(min-width:920px)').matches)
 async function pictures() {
   let fresh = true, no = -1
   for (;;) {
@@ -708,20 +706,7 @@ $('#apps').onclick = async e => {
   if ('new' in b.dataset) return newSheet()
   open_(b.dataset.id)
 }
-async function open_(id) { const r = await tell('open ' + id); if (!r.error) { go('screen'); setTimeout(refresh, 250); if (id === 'flyover') flyover() } }
-let flyHost = null, flyHear = null // Flyover has the whole page while it is open
-async function flyover() {
-  if (flyHost) return
-  flyHost = document.createElement('div')
-  flyHost.style.cssText = 'position:fixed;inset:0;z-index:4;background:var(--bg)'
-  $('#gate').before(flyHost)
-  const closed = () => { window.TKitFlyover?.close(); flyHost?.remove(); flyHost = flyHear = null }
-  try {
-    window.TKitFlyover || await new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'flyover.js'; s.onload = ok; s.onerror = no; document.head.append(s) })
-    TKitFlyover.open(flyHost, { send, data: send, toast, closed, on: f => { flyHear = f; return () => { flyHear = null } } })
-  } catch { closed(); toast('A part of this page did not load. Try again') }
-}
-$('#fly').onclick = flyover
+async function open_(id) { const r = await tell('open ' + id); if (!r.error) { go('screen'); setTimeout(refresh, 250) } }
 function newSheet() {
   const s = openSheet(`<h2>New app</h2><div class="list"><button data-a="ask">${icon('spark')}<span class="grow">Ask Claude for it<small>${chat.connected ? 'Say what it should do. It is on the device a few minutes later.' : 'Say what it should do. The Claude app on your phone writes it.'}</small></span></button><button data-a="own">${icon('code')}<span class="grow">Write it yourself<small>In Lua, starting from a small example.</small></span></button></div>`)
   s.querySelector('[data-a=ask]').onclick = () => { if (!chat.connected) return waySheet(way.id ? {} : null); s.close(); go('claude'); $('#q').value = 'Make an app that '; $('#q').focus() }
@@ -914,7 +899,7 @@ let mine = false, talk = null, job = null, done = 0, heard = [], heardNo = 0, co
 try { costs = JSON.parse(store.get('costs')) || [] } catch {}
 const modelId = () => store.get('claude-model') || MODEL, modelName = () => modelId().replace(/^claude-(\w)(\w*).*/, (_, a, b) => a.toUpperCase() + b)
 const money = d => d >= 1 ? `$${d.toFixed(2)}` : d >= .1 ? `${Math.round(d * 100)} cents` : d >= .001 ? `${(d * 100).toFixed(1)} cents` : 'Less than 0.1 cents'
-const offlineSpot = () => IP === '192.168.44.1' && !(guests?.on && guests.share && guests.internet) && ext?.internet !== 'internet on' // on its own Wi-Fi, without internet
+const offlineSpot = () => SPOT && !(guests?.on && guests.share && guests.internet) && ext?.internet !== 'internet on' // on its own Wi-Fi, without internet
 const TEST = /^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(store.get('test-api')) ? store.get('test-api') : undefined // for tests, only ever this computer
 let lib = null
 const claudeLib = () => lib ??= new Promise((ok, no) => {
@@ -1176,7 +1161,7 @@ async function guestDo(e) { // the taps and switches of that card. true = it was
   const t = e.target.closest('[data-game],[data-g]')
   if (!t || e.type === 'click' && t.dataset.g) return false
   const { g, game } = t.dataset
-  if (g === 'on' && !t.checked && IP === '192.168.44.1') toast('This phone was on that Wi-Fi')
+  if (g === 'on' && !t.checked && SPOT) toast('This phone was on that Wi-Fi')
   const r = await tell('guests ' + (g === 'on' ? t.checked ? 'on' : 'off' : g === 'share' ? `share ${t.checked ? 'on' : 'off'}` : game === 'press' ? 'press' : `open ${game}`))
   if (g && r.error) t.checked = !t.checked
   await sleep(300)
@@ -1198,7 +1183,7 @@ function extendCard() {
   if (!ext) return ''
   const x = ext, l = x.devices || []
   return `<h2>Extender</h2><div class="list"><div>${icon('laptop')}<label class="grow" style="flex:1" for="x-on">${x.on ? 'On' : 'Off'}<small>${x.on ? `${esc(x.internet[0].toUpperCase() + x.internet.slice(1))}${x.from ? ', from ' + esc(x.from) : ''}` : 'Passes the Wi-Fi above on to your phone, laptop and more. That Wi-Fi sees one device'}</small></label><input type="checkbox" id="x-on" ${x.on ? 'checked' : ''}></div>
-  ${x.on ? `<div><span class="grow"><b>${esc(x.name)}</b><small>Password ${esc(x.password)}</small></span><button class="btn" data-ext>Change</button></div>${l.map(d => `<div>${bars(d.rssi)}<span class="grow">${esc(d.name)}<small>${Math.round(d.total / 1e5) / 10} MB used</small></span><small>${mbit(d.down + d.up)} Mbit/s</small></div>`).join('')}` : ''}</div>`
+  ${x.on ? `${x.note ? `<div><span class="grow">${esc(x.note)}</span></div>` : ''}<div><span class="grow"><b>${esc(x.name)}</b><small>Password ${esc(x.password)}</small></span><button class="btn" data-ext>Change</button></div>${l.map(d => `<div>${bars(d.rssi)}<span class="grow">${esc(d.name)}<small>${Math.round(d.total / 1e5) / 10} MB used</small></span><small>${mbit(d.down + d.up)} Mbit/s</small></div>`).join('')}` : ''}</div>`
 }
 function extendSheet() {
   const s = openSheet(`<h2>Its own Wi-Fi</h2><p>What your devices join. After a change they have to join again.</p><form><label for="x-name">Name</label><input type="text" id="x-name" maxlength="31" value="${esc(ext.name)}" autocomplete="off"><label for="x-pass">Password</label><input type="text" id="x-pass" maxlength="63" value="${esc(ext.password)}" autocomplete="off" autocapitalize="off" spellcheck="false"><p class="oops" hidden></p><button class="btn main wide" style="margin-top:14px">Save</button></form>`)
@@ -1213,7 +1198,7 @@ function extendSheet() {
 }
 setInterval(() => tab === 'setup' && ext?.on && ready() && loadExtender(), 4000)
 async function spotNet() { // this phone is on the T-Embed's own Wi-Fi: does that have internet by now?
-  if (IP !== '192.168.44.1' || !offlineSpot()) return
+  if (!offlineSpot()) return
   await loadGuests()
   await loadExtender()
   if (!offlineSpot() && tab === 'claude') { await relayNow(); drawChat() }
@@ -1238,7 +1223,6 @@ const SAY = { // event → [icon, title, details], or nothing if it is not worth
 }
 const line = e => { try { return e.event in SAY ? SAY[e.event](e) : ['star', String(e.title || e.text || e.what || e.event), apps.find(a => a.id === e.event)?.title] } catch { return null } }
 function happened(e, old) {
-  if (e.event === 'flyover') { if (!old) flyHear?.(e); return }
   heard = [...heard, { ...e, n: ++heardNo }].slice(-200)
   if (e.event === 'claude') {
     if (e.what === 'answer') { badge('claude'); loadApps() }
@@ -1530,7 +1514,7 @@ function modeText() {
 function netRows() {
   const on = info.wifi, here = info.url
   let h = `<div>${icon('wifi')}<span class="grow">${on ? esc(on) : 'No network saved'}<small>${on ? (nets?.connected || here ? 'Connected' : 'Not connected right now') : 'The T-Embed only knows 2.4 GHz networks'}</small></span>${on ? '<button class="btn" data-do="forget">Forget</button>' : ''}</div>`
-  if (nets?.networks) h += nets.networks.filter(n => n.ssid && n.ssid !== on).map(n => `<button data-join="${esc(n.ssid)}" data-open="${n.open ? 1 : ''}">${bars(n.rssi)}<span class="grow">${esc(n.ssid)}${n.kept ? '<small>Saved</small>' : n.known ? '<small>This computer knows the password</small>' : n.open ? '<small>No password</small>' : ''}</span></button>`).join('')
+  if (nets?.networks) h += nets.networks.filter(n => n.ssid && n.ssid !== on).map(n => `<button data-join="${esc(n.ssid)}" data-open="${n.open ? 1 : ''}">${bars(n.rssi)}<span class="grow">${esc(n.ssid)}${n.kept ? '<small>Saved</small>' : n.known ? '<small>This computer knows the password</small>' : n.open ? '<small>No password</small>' : n.login ? '<small>Asks for a user name and a password</small>' : n.cannot ? '<small>Wants a certificate</small>' : ''}</span></button>`).join('')
   return h + `<button data-do="scan">${icon('plus')}<span class="grow">${nets?.scanning ? 'Looking for networks' : nets ? 'Look again' : 'Find networks'}</span></button>`
 }
 async function scan() {
@@ -1540,28 +1524,29 @@ async function scan() {
   for (let i = 0; i < 20 && !r.error; i++) { await sleep(600); r = await send('wifi list'); if (r.networks && !r.scanning) break }
   nets = r.networks ? r : null
   if (nets) { for (const n of nets.networks) { n.kept = n.known; n.known = false } const m = {}; for (const n of nets.networks) if (n.ssid && !(m[n.ssid]?.rssi > n.rssi)) m[n.ssid] = n; nets.networks = Object.values(m).sort((a, b) => b.rssi - a.rssi) }
-  if (PC && nets) { const k = (await pc('/networks')).networks || []; for (const n of nets.networks) n.known = k.includes(n.ssid) }
+  if (PC && nets) { const k = (await pc('/networks')).networks || []; for (const n of nets.networks) n.known = !n.login && k.includes(n.ssid) }
   if ($('#nets')) $('#nets').innerHTML = netRows()
 }
 function join(ssid, open) {
   const n = nets.networks.find(n => n.ssid === ssid)
   if (open || n.kept) return joinNow(`wifi ${ssid}\t`, ssid) // the T-Embed fills in the password it has
-  const s = openSheet(`<h2>Join ${esc(ssid)}</h2>${n.known ? '<button class="btn main" style="width:100%" id="hand">Use the password this computer has</button><p class="note" style="margin-bottom:10px">Or type it:</p>' : ''}<form><input type="password" id="pw" placeholder="Password" autocomplete="off" aria-label="Password"><div class="row" style="margin-top:10px"><label class="row" style="flex:1"><input type="checkbox" id="seepw">Show it</label><button class="btn ${n.known ? '' : 'main'}">Join</button></div></form>`)
+  if (n.cannot) return openSheet(`<h2>${esc(ssid)}</h2><p>This network only lets in devices that have its certificate. The T-Embed can't join it.</p>`)
+  const s = openSheet(`<h2>Join ${esc(ssid)}</h2>${n.known ? '<button class="btn main" style="width:100%" id="hand">Use the password this computer has</button><p class="note" style="margin-bottom:10px">Or type it:</p>' : ''}<form>${n.login ? '<p style="margin-bottom:10px">It asks for your own user name and password. The T-Embed can\'t tell a real network from a fake one with the same name, so go on only if you trust this place.</p><input type="text" id="n-user" required maxlength="64" placeholder="User name" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="User name" style="margin-bottom:10px">' : ''}<input type="password" id="pw" placeholder="Password" autocomplete="off" aria-label="Password"><div class="row" style="margin-top:10px"><label class="row" style="flex:1"><input type="checkbox" id="seepw">Show it</label><button class="btn ${n.known ? '' : 'main'}">Join</button></div></form>`)
   s.querySelector('#seepw').onchange = e => { $('#pw').type = e.target.checked ? 'text' : 'password' }
-  s.querySelector('form').onsubmit = e => { e.preventDefault(); joinNow(`wifi ${ssid}\t${$('#pw').value}`, ssid) }
+  s.querySelector('form').onsubmit = e => { e.preventDefault(); joinNow(`wifi ${ssid}\t${$('#pw').value}${n.login ? '\t' + $('#n-user').value.trim() : ''}`, ssid) }
   if (n.known) s.querySelector('#hand').onclick = () => joinNow(null, ssid)
 }
 let joining = '', joinTimer
 async function joinNow(line, ssid) {
   clearTimeout(joinTimer)
   joining = ssid
-  openSheet(`<h2>Joining ${esc(ssid)}</h2><p>This takes up to 20 seconds.</p>`)
+  openSheet(`<h2>Joining ${esc(ssid)}</h2><p>This takes up to 40 seconds.</p>`)
   const r = line ? await send(line) : await pc('/network', { ssid })
   if (r.error) return joined({ error: r.error })
   joinTimer = setTimeout(async () => { // only the hotspot reports 'joined', so ask before calling it a failure
     const r = await send('wifi list')
     if (joining === ssid) joined(r.connected && r.saved === ssid ? { ip: r.ip } : { error: 'No answer. If this phone is on the T-Embed\'s own hotspot, look at its screen: it shows the new address.' })
-  }, 40000)
+  }, 50000) // the T-Embed itself gives up after 40 s and says why
 }
 function joined(e) {
   if (!joining) return
@@ -1597,7 +1582,7 @@ $('#setup').onchange = async e => {
   if (await guestDo(e)) return loadExtender() // only one of the two can be on
   const t = e.target
   if (t.id === 'x-on') {
-    if (!t.checked && IP === '192.168.44.1') toast('This phone was on that Wi-Fi')
+    if (!t.checked && SPOT) toast('This phone was on that Wi-Fi')
     t.blur()
     const r = await tell('extend ' + (t.checked ? 'on' : 'off'))
     if (r.error) t.checked = !t.checked

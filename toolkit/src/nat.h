@@ -8,6 +8,7 @@ void want(bool on);                  // share while there is something to share
 bool wanted();
 bool up();                           // guests who are allowed get through right now
 bool clash();                        // both Wi-Fis hand out the same addresses, so nothing can be told apart
+uint32_t elsewhere();                // everyone() and a clash: the address our own Wi-Fi has to move to, 0 = none. In network order
 void allow(uint32_t ip, bool yes);   // nobody gets through until then. ip in network order
 bool allowed(uint32_t ip);
 void clear();                        // forget everyone who was allowed, and what they used

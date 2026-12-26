@@ -173,10 +173,6 @@ esp_err_t webGet(httpd_req_t* r) {
 #ifdef HAS_CLAUDE_JS
   if (!strncmp(r->uri, "/claude.js", 10)) return sendBlob(r, "text/javascript; charset=utf-8", CLAUDE_GZ, sizeof CLAUDE_GZ, true);
 #endif
-#ifdef HAS_FLYOVER_JS
-  if (!strncmp(r->uri, "/flyover.js", 11)) return sendBlob(r, "text/javascript; charset=utf-8", FLYOVER_GZ, sizeof FLYOVER_GZ, true);
-  if (!strncmp(r->uri, "/flyover-core.js", 16)) return sendBlob(r, "text/javascript; charset=utf-8", FLYOVER_CORE_GZ, sizeof FLYOVER_CORE_GZ, true);
-#endif
   httpd_resp_set_status(r, "404 Not Found");
   return httpd_resp_send(r, "Not here", 8);
 }
@@ -490,10 +486,10 @@ static void pollTry() {
     d["url"] = "http://" + WiFi.localIP().toString() + "/#" + code_;
     cmd::event(d);
     ui::toast("On " + ui::ascii(settings.ssid), col::good, 3000);
-  } else if (!movedAt && millis() - tryAt > 25000) {
+  } else if (!movedAt && millis() - tryAt > 40000) {
     tryAt = 0;
     net::hold(false);
-    d["error"] = "Could not join. Is the password right?";
+    d["error"] = settings.user.length() ? "Could not join. Are the user name and the password right?" : "Could not join. Is the password right?";
     cmd::event(d);
     ui::toast("Could not join that network", col::bad, 3000);
   } else if (movedAt && millis() - movedAt > 25000) {  // time enough for the phone to read the new address

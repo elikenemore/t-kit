@@ -25,6 +25,16 @@ inline bool isPublic(uint32_t a) {
   return isHost(a) && !(x == 10 || (x == 100 && (y & 0xC0) == 64) || (x == 172 && (y & 0xF0) == 16) || (x == 192 && y == 168));
 }
 
+// Where our own network can be: the first number of three, each with 254 addresses. The one behind the extender may be on the same.
+constexpr uint32_t PLACES[] = {0xC0A82C01, 0x0AD52C01, 0xAC1D2C01};  // 192.168.44.1, 10.213.44.1, 172.29.44.1
+// The place to move to, 0 = stay. home, mask: our address over there. gate, names: its router and its name server.
+inline uint32_t elsewhere(uint32_t now, uint32_t home, uint32_t mask, uint32_t gate, uint32_t names) {
+  auto free = [&](uint32_t p) { return ((p ^ home) & mask & 0xFFFFFF00) && (p ^ gate) >> 8 && (p ^ names) >> 8; };
+  if (free(now)) return 0;
+  for (uint32_t p : PLACES) if (free(p)) return p;
+  return 0;
+}
+
 struct Packet {
   int len, head;            // all of it, and its IP header
   uint8_t proto, kind;      // kind: ICMP type or TCP flags
@@ -81,10 +91,15 @@ inline void readdress(uint8_t* b, const Packet& p, bool source, uint32_t addr, u
   wr32(a, addr);
   wr16(q, port);
 }
-inline void age(uint8_t* b) {
-  uint16_t was = rd16(b + 8);
-  b[8]--;
-  fix(b + 10, was, rd16(b + 8));
+// How far a packet may still go. false = no further. Some networks that allow one device look at this number: each step takes one off,
+// so a second device behind the first gives itself away, and phones and PCs start from different ones. Up, all leave with the one this
+// device uses, only the small ones of traceroute still count down. Down, some send everything with 1 so that it ends here.
+inline bool age(uint8_t* b, bool up) {
+  const uint8_t was = b[8], is = up && was > 32 ? 64 : was > 1 ? was - 1 : up ? 0 : 1;
+  if (!is) return false;
+  b[8] = is;
+  fix(b + 10, was << 8 | b[9], is << 8 | b[9]);
+  return true;
 }
 // Packets have to fit both networks: neither side can be told later that one was too big.
 inline void clampSegment(uint8_t* b, const Packet& p) {

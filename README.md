@@ -10,11 +10,11 @@
 [![release](https://img.shields.io/github/v/release/elikenemore/t-kit)](https://github.com/elikenemore/t-kit/releases/latest)
 [![license](https://img.shields.io/github/license/elikenemore/t-kit)](LICENSE)
 
-[**Install from your browser**](https://elikenemore.github.io/t-kit/) · [Apps](#apps) · [Phone](#use-it-from-your-phone) · [Guests](#a-wi-fi-for-your-guests) · [Extender](#one-wi-fi-login-for-all-your-devices) · [Flyover](#find-yourself-by-the-sound-of-planes) · [Claude](#ask-claude-for-an-app) · [Write an app](docs/SCRIPTING.md) · [Build](#build-it-yourself)
+[**Install from your browser**](https://elikenemore.github.io/t-kit/) · [Apps](#apps) · [Phone](#use-it-from-your-phone) · [Guests](#a-wi-fi-for-your-guests) · [Extender](#one-wi-fi-login-for-all-your-devices) · [Claude](#ask-claude-for-an-app) · [Write an app](docs/SCRIPTING.md) · [Build](#build-it-yourself)
 
 </div>
 
-T-Kit replaces the software on the T-Embed CC1101 with 22 apps that explain what they find in plain words. It tells you what kind of remote you just pressed, which Wi-Fi channel is crowded, what is on a tag and whether a tracker is following you. You can drive all of it from a phone, open a guest Wi-Fi with party games, and ask Claude to write a new app that is on the device a minute later.
+T-Kit replaces the software on the T-Embed CC1101 with 21 apps that explain what they find in plain words. It tells you what kind of remote you just pressed, which Wi-Fi channel is crowded, what is on a tag and whether a tracker is following you. You can drive all of it from a phone, open a guest Wi-Fi with party games, and ask Claude to write a new app that is on the device a minute later.
 
 <table>
 <tr>
@@ -43,9 +43,9 @@ T-Kit replaces the software on the T-Embed CC1101 with 22 apps that explain what
 <td><img src="docs/shots/prank.png" alt="A joke Bluetooth device"><br><b>Pranks</b><br>A Haunted Toaster in everyone's Bluetooth list, and hidden noises</td>
 </tr>
 <tr>
-<td><img src="docs/shots/flyover.png" alt="The sound of a passing plane as falling lines"><br><b>Flyover</b><br>Hears a plane pass and draws how its pitch falls</td>
-<td><img src="docs/shots/flyover-map.png" alt="A map with the place that was found"><br><b>Where am I?</b><br>Two or three planes later it knows where you are, without GPS</td>
 <td><img src="docs/shots/extend.png" alt="The Extender with a phone and a laptop on it"><br><b>Extender</b><br>Phone and laptop share one Wi-Fi login</td>
+<td><img src="docs/shots/clock.png" alt="The focus timer"><br><b>Clock</b><br>Alarms, timers, a focus timer and the weather</td>
+<td><img src="docs/shots/game.png" alt="A game on the T-Embed"><br><b>Games</b><br>Small games for the knob, with high scores</td>
 </tr>
 </table>
 
@@ -94,7 +94,6 @@ If the port does not show up, hold the knob down while you plug the cable in. To
 | **Claude** | Ask for an app or a change |
 | **Phone** | Connect a phone by Wi-Fi or Bluetooth |
 | **Sound** | Level, spectrum, tuner, recorder, metronome, tones |
-| **Flyover** | Draws the sound of passing planes, names them and works out [where you are](#find-yourself-by-the-sound-of-planes) from it |
 | **Clock** | Alarms, timers, stopwatch, focus timer, weather |
 | **Radio** | Internet radio by genre, country or place |
 | **Lights** | Lamp, flashlight, mood light, dances to sound |
@@ -123,27 +122,11 @@ There is a message board, buzzers for quiz nights, votes, and games everyone pla
 
 <img src="docs/shots/extend.png" width="420" alt="The Extender with a phone and a laptop on it">
 
-Some Wi-Fi lets in only one device. Open **Extender**, let the T-Embed join that Wi-Fi, and connect your phone and laptop to the T-Embed instead. The outer network sees one device. There is no page to fill in and no game, just internet, and it runs in the background while you use other apps. If the Wi-Fi has a login page, it opens on the first phone that joins, and then everyone is online.
+Some Wi-Fi lets in only one device. Open **Extender**, let the T-Embed join that Wi-Fi, and connect your phone and laptop to the T-Embed instead. The outer network sees one device. There is no page to fill in and no game, just internet, and it runs in the background while you use other apps. If the Wi-Fi has a login page, the T-Embed says so. Join the Extender with your phone and log in there, once for all your devices. If no page opens, open neverssl.com on the phone.
 
-All devices together get about 7 Mbit/s, on 2.4 GHz. That is fine for browsing, chats and music. It does not work with a company or school Wi-Fi that asks for a user name before you are connected, and some places do not allow sharing, so check their rules.
+All devices together get about 7 Mbit/s, on 2.4 GHz. That is fine for browsing, chats and music. Up to 8 devices can share it. If the network counts devices, disconnect your phone and laptop from it first, so the T-Embed gets the place.
 
-## Find yourself by the sound of planes
-
-<img src="docs/shots/flyover-phone.png" align="right" width="250" alt="Flyover on a phone: the sound as mountains in 3D, and the place on a map">
-
-A plane sounds higher while it comes and lower once it has passed. How fast its pitch falls tells how fast it flew and how close it came. A public list says where every plane was at that second. The place where both agree is where you are, so the T-Embed finds itself with nothing but its microphone and the internet, no GPS.
-
-1. Open **Flyover** and choose **Options > Start area**: a town near you, or a rough guess from your internet address.
-2. Put the T-Embed outside in a quiet spot and leave it there.
-3. Wait for planes. The first one often leaves two possible places, the next one or two decide.
-
-**Play a demo** shows all of it in about a minute, with invented planes around a hidden place. On the phone page, **Show Flyover here** adds the sound in 3D and lets the phone do the calculating, which is faster.
-
-Small propeller planes work best, up to about 3 miles away. Airliners are usually too high and have no clear tone. In simulated evenings, two planes were enough about half to three quarters of the time, and three planes three quarters of the time or more. The place was then mostly right to about 100 yards. **Nobody has tried it with real planes yet**, so please [tell me](https://github.com/elikenemore/t-kit/issues/new/choose) what you get.
-
-The sound never leaves the T-Embed and its phone page. The rough start area goes to a flight list ([adsb.fi](https://adsb.fi), or [adsb.lol](https://adsb.lol)) and to [open-meteo.com](https://open-meteo.com) for the temperature and the height of the land. The guess from your internet address comes from [ipwho.is](https://ipwho.is), and only if you choose it. Without a start area, nothing is sent.
-
-<br clear="right">
+It can also join Wi-Fi that asks for a user name and a password, as many schools and companies have. Pick the network in **Wi-Fi**, type both once, and the T-Embed remembers them. It can't check whether such a network is the real one, so only do this where you trust the place. Networks that want a certificate do not work. Some places do not allow sharing, so check their rules.
 
 ## Infrared that reaches further
 
@@ -214,7 +197,7 @@ Sending by radio is regulated. In the US, FCC Part 15 applies. Only send to devi
 
 ## What has been tested
 
-Version 2.2 was tested on one T-Embed CC1101, a Windows PC, an iPhone and a home Wi-Fi network. What nobody has tried yet is listed too. If you try one of those, [tell me how it went](https://github.com/elikenemore/t-kit/issues/new/choose).
+Version 2.3 was tested on one T-Embed CC1101, a Windows PC, an iPhone and a home Wi-Fi network. What nobody has tried yet is listed too. If you try one of those, [tell me how it went](https://github.com/elikenemore/t-kit/issues/new/choose).
 
 | | Worked on the real device | Not tried yet |
 |---|---|---|
@@ -226,11 +209,10 @@ Version 2.2 was tested on one T-Embed CC1101, a Windows PC, an iPhone and a home
 | **Infrared** | A Roku TV, from close by. The beam is narrow, so aim the T-Embed well. The light was measured at 38 kHz, as TVs want it | Air conditioners, other brands of TVs |
 | **NFC** | Writing link stickers and opening them with an iPhone | Wi-Fi stickers with an Android phone |
 | **Smart home** | Finding real Roku TVs. Controlling lights, plugs and TVs only with simulated devices on the PC | Controlling real products |
-| **Flyover** | Listening for over a minute at full speed, live planes around a city on the map, and the demo, on the device alone and with the phone page in a browser on a PC. It found its hidden place both times | A real plane |
 | **Radio** | MP3 and AAC stations, song titles, search, reconnecting | Hours of listening |
 | **Create** | A PC found the phone remote, clicker, wheel and MIDI knob, and played notes with MIDI | Pairing with phones, Home Assistant |
 | **Guest Wi-Fi** | A phone joined, gave a name, wished for a game and played a whole quiz. A PC used the internet through it at about 7 Mbit/s, also while other apps were opened. It could not reach the home network | Several guests at the same time, a whole evening on battery |
-| **Extender** | A laptop used the internet through it, also after a restart and with a new name and password | Phone and laptop together, hotel networks with a login page |
+| **Extender** | A laptop used the internet through it, also after a restart and with a new name and password | Phone and laptop together, hotel networks with a login page, networks with a user name and password |
 | **Pranks** | A PC saw the joke device, also while another app was open | Pairing the joke device with a phone, the ghost remote on a real TV |
 | **Phone page** | Over Wi-Fi in a browser. Over Bluetooth the connection itself, with a test program on the PC | The page over Bluetooth, on the T-Embed's own network, on an iPhone |
 | **Claude** | A focus timer, from the question to the running app in one minute | Speaking the request into the T-Embed |
@@ -282,6 +264,6 @@ Reports from other homes are the most useful thing: a remote that is not recogni
 
 ## Credits and license
 
-T-Kit's own code is under the [MIT license](LICENSE). It stands on [arduino-esp32](https://github.com/espressif/arduino-esp32), [RadioLib](https://github.com/jgromes/RadioLib), [IRremoteESP8266](https://github.com/crankyoldgit/IRremoteESP8266), [NimBLE-Arduino](https://github.com/h2zero/NimBLE-Arduino), [TFT_eSPI](https://github.com/Bodmer/TFT_eSPI), [Lua](https://www.lua.org) and others, listed with their licenses in [THIRD_PARTY.md](THIRD_PARTY.md). Station lists come from [radio-browser.info](https://www.radio-browser.info), flights from [adsb.fi](https://adsb.fi) and [adsb.lol](https://adsb.lol), weather and heights from [Open-Meteo](https://open-meteo.com). Flyover's idea comes from [a video by colsto](https://youtu.be/UytYrhYLOKI). The packet descriptions of the [rtl_433](https://github.com/merbanan/rtl_433) project made the sensor decoder possible.
+T-Kit's own code is under the [MIT license](LICENSE). It stands on [arduino-esp32](https://github.com/espressif/arduino-esp32), [RadioLib](https://github.com/jgromes/RadioLib), [IRremoteESP8266](https://github.com/crankyoldgit/IRremoteESP8266), [NimBLE-Arduino](https://github.com/h2zero/NimBLE-Arduino), [TFT_eSPI](https://github.com/Bodmer/TFT_eSPI), [Lua](https://www.lua.org) and others, listed with their licenses in [THIRD_PARTY.md](THIRD_PARTY.md). Station lists come from [radio-browser.info](https://www.radio-browser.info), the weather from [Open-Meteo](https://open-meteo.com). The packet descriptions of the [rtl_433](https://github.com/merbanan/rtl_433) project made the sensor decoder possible.
 
 T-Kit is a hobby project. It is not made or endorsed by LilyGO, Anthropic, Roku or any other company named here.

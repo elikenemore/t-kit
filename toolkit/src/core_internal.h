@@ -24,6 +24,7 @@ void hold(bool on);      // the phone link needs the home network to stay joined
 void quick(bool on);     // true: quick answers instead of saving power
 void sleepMode();        // call around starting or stopping Bluetooth
 void listReply();        // networks from the last scan, as a reply
+void loginAs(const String& user);  // the next join() without a user name takes this one
 }  // namespace net
 namespace bt {
 void linkWanted(bool on);  // the phone link wants Bluetooth whenever no app has it

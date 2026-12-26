@@ -42,6 +42,7 @@ struct ExtenderApp : App {
   ui::Trace flow;
   int sel = 0, hubSel = 0, demo = 0;
   uint32_t seenTick = 0, since = 0;
+  extender::Net before = extender::NONE;
   float peak = 1;
 
   // ------------------------------------------------------------ what is shown: the real thing, or made up for a picture
@@ -58,7 +59,7 @@ struct ExtenderApp : App {
 
   void background() override { extender::poll(); }
   bool busy() override { return extender::on(); }
-  bool keepAwake() override { return page == JOIN && list().empty() && millis() - since < 300000; }
+  bool keepAwake() override { return page == JOIN && (list().empty() || outside() == extender::LOGIN) && millis() - since < 300000; }
   void enter() override { page = HUB; sel = hubSel = 0; side.clear(); entry = ui::TextEntry(); restart(); fill(); }
   void exit() override { demo = 0; net::off(); }
   void restart() { flow.clear(); peak = 1; seenTick = extender::ticks(); }
@@ -76,7 +77,8 @@ struct ExtenderApp : App {
       add(PASS, "Password", "", Icon::Key, AMBER);
       add(NEWPASS, "New password", "", Icon::Dice, AMBER);
     } else {
-      add(CONNECT, "Connect a device", "", Icon::Plus, VIOLET);
+      const bool login = outside() == extender::LOGIN;
+      add(CONNECT, login ? "Log in with a phone" : "Connect a device", "", login ? Icon::Phone : Icon::Plus, VIOLET);
       add(WHO, "Devices", String(list().size()), Icon::Laptop, col::good);
       add(FAST, "Speed", rate(down() + upload()), Icon::Chart, SKY);
       add(SOURCE, "From", from, Icon::Wifi, SKY);
@@ -113,6 +115,11 @@ struct ExtenderApp : App {
     if (!demo && extender::ticks() != seenTick) {
       seenTick = extender::ticks();
       flow.push(extender::down() * 8 / 1e6f);
+    }
+    if (!demo && before != outside()) {
+      before = outside();
+      if (before == extender::LOGIN && page != JOIN) ui::toast("This Wi-Fi wants a login page", col::warn, 3000);
+      if (before == extender::REFUSED) ui::toast("It refused the user name or password", col::warn, 3000);
     }
     if (entry.handle(in)) return;
     if (demo && in.back) { demo = 0; restart(); return go(HUB); }
@@ -193,7 +200,7 @@ struct ExtenderApp : App {
     sfx::tick();
     if (demo) return;
     if (sel == (int)sources.size()) return openApp("wifi");
-    if (sources[sel] == settings.ssid && net::failing()) { ui::toast("It can't join. Check the password", col::warn, 2600); return openApp("wifi"); }
+    if (sources[sel] == settings.ssid && net::failing()) { ui::toast(net::refused() ? "It refused the user name or password" : "It can't join. Check the password", col::warn, 2600); return openApp("wifi"); }
     if (sources[sel] == settings.ssid) { ui::toast(net::connected() ? "It is on this one already" : extender::on() ? "It is trying this one" : "It will use this one", VIOLET); return go(HUB); }
     net::join(sources[sel], "");
     if (!extender::on()) net::connect();
@@ -203,7 +210,7 @@ struct ExtenderApp : App {
 
   // ------------------------------------------------------------ drawing
   static const char* word(extender::Net n) {
-    static const char* const W[] = {"no Wi-Fi picked", "joining", "checking", "log in needed", "no internet", "internet on", "same addresses as ours", "can't join it"};
+    static const char* const W[] = {"no Wi-Fi picked", "joining", "checking", "log in on a phone", "no internet", "internet on", "changing addresses", "can't join it", "login refused"};
     return W[n];
   }
   static uint16_t tint(extender::Net n) { return n == extender::GOOD ? col::good : n == extender::JOINING || n == extender::CHECKING ? col::dim : col::warn; }
@@ -261,7 +268,7 @@ struct ExtenderApp : App {
     } else {
       String t;
       switch (r) {
-        case SOURCE: t = !source().length() ? "Pick the Wi-Fi with the internet" : on ? String("The internet comes from here. Click to use another one") : "The internet comes from here. It sees one device"; break;
+        case SOURCE: t = !source().length() ? "Pick the Wi-Fi with the internet" : on && outside() == extender::LOGIN ? "It wants a login page. Fill it in on a phone here" : on && outside() == extender::REFUSED ? "It refused the user name or password" : on ? String("The internet comes from here. Click to use another one") : "The internet comes from here. It sees one device"; break;
         case NAME: t = "What your phone sees: " + s.name; break;
         case PASS: t = s.pass + "\nClick to type\nanother one"; break;
         case NEWPASS: t = "A fresh one. Everyone joins again"; break;
@@ -291,15 +298,24 @@ struct ExtenderApp : App {
     const auto s = cfg();
     ui::header(g, "Connect a device", VIOLET);
     ui::qr(g, url(), 8, 28, 120);
+    const auto st = outside();
+    const int n = list().size();
+    if (st == extender::LOGIN) {
+      ui::paragraph(g, n ? "Log in on the phone that is on it. No page there? Open neverssl.com" : "This Wi-Fi wants a login page. Join with your phone and log in there, once for all your devices.", 142, 26, 172, 4, col::warn);
+      ui::text(g, ui::fit(g, s.name, 172), 142, 98);
+      ui::text(g, ui::fit(g, s.pass, 172), 142, 115, VIOLET);
+      return people(g, n);
+    }
     ui::text(g, "Scan, or join by hand", 142, 28, col::dim);
     ui::text(g, "WI-FI NAME", 142, 50, col::dim, 0);
     ui::text(g, ui::fit(g, s.name, 172, 2), 142, 60, col::text, 2);
     ui::text(g, "PASSWORD", 142, 83, col::dim, 0);
     ui::text(g, ui::fit(g, s.pass, 172, ui::textW(g, s.pass, 2) <= 172 ? 2 : 1), 142, 93, VIOLET, ui::textW(g, s.pass, 2) <= 172 ? 2 : 1);
-    const auto st = outside();
     ui::icon(g, art::GLOBE, 149, 124, 14, tint(st), col::bg);
-    ui::text(g, st == extender::LOGIN ? String("Log in on the phone") : st == extender::GOOD ? String("Internet on") : String(word(st)), 162, 116, st == extender::GOOD ? col::text : tint(st));
-    const int n = list().size();
+    ui::text(g, st == extender::GOOD ? "Internet on" : word(st), 162, 116, st == extender::GOOD ? col::text : tint(st));
+    people(g, n);
+  }
+  void people(G& g, int n) {
     if (n) { ui::icon(g, Icon::Laptop, 149, 142, 14, col::good, col::bg); ui::text(g, String(n) + (n == 1 ? " device on it" : " devices on it"), 162, 134, col::text); }
     else { ui::spinner(g, 149, 142, 5, VIOLET); ui::text(g, "waiting for a device", 162, 134, col::dim); }
     ui::footer(g, "", "Done", "Back");
@@ -376,7 +392,7 @@ struct ExtenderApp : App {
   }
 
   // ------------------------------------------------------------ commands
-  const char* help() override { return "status | on | off | name <text> | password <8 or more characters> | new (makes a password) | open <join|devices|speed|from> | preview <1-14>"; }
+  const char* help() override { return "status | on | off | name <text> | password <8 or more characters> | new (makes a password) | open <join|devices|speed|from> | preview <1-15>. A Wi-Fi that wants a login page: log in on any device that is on the extender, once for all"; }
   void state() {
     JsonDocument d;
     const auto s = extender::setup();
@@ -385,6 +401,8 @@ struct ExtenderApp : App {
     d["password"] = s.pass;
     d["from"] = settings.ssid;
     d["internet"] = extender::on() ? word(extender::net()) : "off";
+    if (extender::on() && extender::net() == extender::LOGIN) d["note"] = "This Wi-Fi wants a login page. Join " + s.name + " with your phone and log in there, once for all your devices. If no page opens by itself, open neverssl.com";
+    if (extender::on() && extender::net() == extender::REFUSED) d["note"] = "It refused the user name or password. The next try is in ten minutes, or at once after joining it again";
     d["down"] = extender::down();
     d["up"] = extender::up();
     d["total"] = extender::total();
@@ -442,7 +460,7 @@ struct ExtenderApp : App {
     }
     if (verb == "preview") {
       const int n = args.toInt();
-      if (n < 1 || n > 14) { cmd::error("preview takes 1 to 14"); return true; }
+      if (n < 1 || n > 15) { cmd::error("preview takes 1 to 15"); return true; }
       if (!isOpen(this)) { cmd::error("open extend first"); return true; }
       pretend(n);
       cmd::ok();
@@ -450,7 +468,7 @@ struct ExtenderApp : App {
     }
     return false;
   }
-  // 1-3 off (turn on, no Wi-Fi, name), 4-9 on (code, devices, speed, from, turn off), 10 join, 11 devices, 12 speed, 13 from, 14 turn off?
+  // 1-3 off (turn on, no Wi-Fi, name), 4-9 on (code, devices, speed, from, turn off), 10 join, 11 devices, 12 speed, 13 from, 14 turn off?, 15 join and log in
   void pretend(int n) {
     demo = n;
     page = HUB;
@@ -458,10 +476,10 @@ struct ExtenderApp : App {
     entry = ui::TextEntry();
     fake = Fake();
     fake.on = n > 3 && n != 13;
-    fake.net = n == 2 ? extender::NONE : n == 5 ? extender::LOGIN : extender::GOOD;
+    fake.net = n == 2 ? extender::NONE : n == 5 || n == 15 ? extender::LOGIN : extender::GOOD;
     static const struct { const char* name; int rssi; uint32_t down, up; uint64_t total; } WHO_[] = {
         {"Mias-iPhone", -46, 96000, 9000, 48200000}, {"LAPTOP-7Q2", -58, 512000, 41000, 1240000000}, {"iPad", -66, 300, 100, 7300000}, {"Nintendo Switch", -74, 0, 0, 640000}};
-    if (fake.on && n != 4) for (auto& w : WHO_) {
+    if (fake.on && n != 4 && n != 15) for (auto& w : WHO_) {
       if (fake.list.size() >= (n == 5 ? 1u : n == 6 ? 2u : 4u)) break;
       Device d = {};
       d.name = w.name; d.rssi = w.rssi; d.down = w.down; d.up = w.up; d.total = w.total;
@@ -474,7 +492,7 @@ struct ExtenderApp : App {
     fill();
     static const uint8_t ROW[] = {0, 0, 2, 0, 0, 1, 1, 2, 3};
     if (n <= 9) { sel = hubSel = min<int>(ROW[n - 1], rows.size() - 1); side.scroll = NAN; return; }
-    static const Page TO[] = {JOIN, DEVICES, SPEED, FROM, STOPASK};
+    static const Page TO[] = {JOIN, DEVICES, SPEED, FROM, STOPASK, JOIN};
     go(TO[n - 10]);
   }
 };

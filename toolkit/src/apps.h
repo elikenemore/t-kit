@@ -8,7 +8,6 @@ App* wifiApp();      // app_wifi.cpp
 App* bleApp();       // app_ble.cpp
 App* knobApp();      // app_knob.cpp
 App* soundApp();     // app_sound.cpp
-App* flyoverApp();   // app_flyover.cpp
 App* lightApp();     // app_light.cpp
 App* clockApp();     // app_clock.cpp
 App* batteryApp();   // app_battery.cpp

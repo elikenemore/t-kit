@@ -627,7 +627,8 @@ struct NfcApp : App {
   }
   void compose(int i) {
     if (i == 0) {
-      if (settings.ssid.length()) preview({WIFI, settings.ssid, settings.pass});
+      if (settings.user.length()) ui::toast("That is your personal login. Share it with the Extender", col::warn, 3500);
+      else if (settings.ssid.length()) preview({WIFI, settings.ssid, settings.pass});
       else ui::toast("Join a network in the Wi-Fi app first", col::warn, 2500);
     }
     if (i >= 1 && i <= 4) ask = i == 1 ? ASK_LINK : i == 2 ? ASK_TEXT : i == 3 ? ASK_PHONE : ASK_NAME;
@@ -1089,7 +1090,8 @@ struct NfcApp : App {
         int a = rest.indexOf(';'), b = a < 0 ? -1 : rest.indexOf(';', a + 1);
         String name = a < 0 ? rest : rest.substring(0, a), tel = a < 0 ? "" : b < 0 ? rest.substring(a + 1) : rest.substring(a + 1, b), mail = b < 0 ? "" : rest.substring(b + 1);
         ready({PERSON, name, contactCard(name, tel, mail)});
-      } else if (what == "wifi" && settings.ssid.length()) ready({WIFI, settings.ssid, settings.pass});
+      } else if (what == "wifi" && settings.user.length()) { cmd::error("that Wi-Fi has a personal login, which does not belong on a sticker: share it with the Extender"); return true; }
+      else if (what == "wifi" && settings.ssid.length()) ready({WIFI, settings.ssid, settings.pass});
       else if (what == "wifi") { cmd::error("no home Wi-Fi is saved, join one first"); return true; }
       else if (what == "clear") ready({OTHER, "Nothing"}, true);
       else { cmd::error("write link <url>, text <words>, phone <number>, contact <name>;<phone>;<mail>, wifi or clear"); return true; }

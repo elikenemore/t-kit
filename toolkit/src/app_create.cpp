@@ -853,6 +853,10 @@ struct CreateApp : App {
       ui::message(g, cardOf ? "No second network yet" : "No home Wi-Fi saved yet", cardOf ? "Hold the knob to type its name and password." : "Join it once in the Wi-Fi app,\nor turn the knob and type one yourself.", c);
       return ui::footer(g, "Other", "", "Back", "Type one");
     }
+    if (!cardOf && !demo && settings.user.length()) {
+      ui::message(g, "This Wi-Fi has a personal login", "A card would give your own login away.\nThe Extender shares it without that:\nCONNECT, Extender.", c);
+      return ui::footer(g, "Other", "", "Back", "Type one");
+    }
     ui::qr(g, net::joinCode(s, p), 8, 28, 120);
     ui::text(g, cardOf ? "TYPED IN" : "HOME WI-FI", 142, 31, c, 0);
     ui::text(g, ui::fit(g, ui::ascii(s), 172, 2), 142, 42, col::text, 2);
