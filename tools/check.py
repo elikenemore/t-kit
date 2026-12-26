@@ -117,14 +117,13 @@ class Check:
                 self.problem(f"{name}: stuck after {', '.join(done[-8:])}")
                 break
             time.sleep(dice.choice([.02, .05, .1, .3]))
-            if len(done) % 20 == 0:
-                now = self.info()
-                if now.get("uptime", 0) < before.get("uptime", 0):
-                    self.problem(f"{name}: restarted ({now.get('reset')}) within {', '.join(done[-20:])}")
-                    time.sleep(3)
-                    return
-                if now.get("app") in ("", "home", None):   # walked out: back in
-                    self.send("open " + name)
+            now = self.info()
+            if now.get("uptime", 0) < before.get("uptime", 0):
+                self.problem(f"{name}: restarted ({now.get('reset')}) within {', '.join(done[-20:])}")
+                time.sleep(3)
+                return
+            if now.get("app") != name:   # walked out: back in at once, or the next press opens another app
+                self.send("open " + name)
         self.leave()
         self.compare(name, before, f"{len(done)} random presses")
 
