@@ -151,7 +151,7 @@ struct SettingsApp : App {
     s.pass = settings.pass;
     settings = s;
     saveSettings();
-    if (wifiToo) net::forget();
+    if (wifiToo) net::forgetAll();
   }
 
   // ---------------------------------------------------------------- the list

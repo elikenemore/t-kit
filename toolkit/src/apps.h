@@ -19,3 +19,7 @@ App* radioApp();     // app_radio.cpp: internet radio
 App* smartApp();      // app_smart.cpp
 App* createApp();     // app_create.cpp
 App* sensorsApp();    // app_sensors.cpp
+App* guestApp();      // app_guest.cpp
+App* extenderApp();   // app_extender.cpp
+App* prankApp();      // app_prank.cpp
+void prankStepAside(const String& id);  // app_prank.cpp: gives up Bluetooth, the microphone or the speaker before another app opens

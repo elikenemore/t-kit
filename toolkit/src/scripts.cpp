@@ -768,7 +768,7 @@ int dMemory(lua_State* L) { lua_pushinteger(L, ScriptApp::of(L).used); lua_pushi
 void ScriptApp::openLibs(lua_State* L) {
   static const luaL_Reg LIBS[] = {{"_G", luaopen_base}, {"table", luaopen_table}, {"string", luaopen_string}, {"math", luaopen_math}, {"utf8", luaopen_utf8}, {"coroutine", luaopen_coroutine}};
   for (auto& l : LIBS) { luaL_requiref(L, l.name, l.func, 1); lua_pop(L, 1); }
-  for (const char* n : {"dofile", "loadfile", "collectgarbage", "warn"}) { lua_pushnil(L); lua_setglobal(L, n); }
+  for (const char* n : {"dofile", "load", "loadfile", "collectgarbage", "warn"}) { lua_pushnil(L); lua_setglobal(L, n); }
   static const luaL_Reg SCREEN[] = {{"clear", sClear}, {"text", sText}, {"wrap", sWrap}, {"width", sWidth}, {"rect", sRect}, {"frame", sFrame}, {"circle", sCircle}, {"ring", sRing}, {"arc", sArc},
                                     {"line", sLine}, {"tri", sTri}, {"pixel", sPixel}, {"sprite", sSprite}, {"bar", sBar}, {"gauge", sGauge}, {"icon", sIcon}, {"header", sHeader}, {"footer", sFooter},
                                     {"message", sMessage}, {"graph", sGraph}, {"qr", sQr}, {"toast", sToast}, {"hsv", hsvColor}, {nullptr, nullptr}};

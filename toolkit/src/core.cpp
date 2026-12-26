@@ -419,6 +419,11 @@ void coreBegin() {
   powerBegin();
   powerPoll();
   LittleFS.begin(true, "/littlefs", 10, "spiffs");
+  // Up to 2.0 the stations and the remotes of the radio shared one file, and saving one lost the other.
+  if (!LittleFS.exists("/stations.json") && LittleFS.exists("/radio.json")) {
+    bool remotes = LittleFS.open("/radio.json").readStringUntil(':') == "{\"codes\"";
+    if (!remotes) LittleFS.rename("/radio.json", "/stations.json");
+  }
   soundBegin();
   noteActivity();
 }

@@ -1,4 +1,4 @@
-# Runs before every build: finds the framework's own libraries, and packs the phone page into the firmware.
+# Runs before every build: finds the framework's own libraries, and packs the pages of the web folder into the firmware.
 import gzip
 import os
 
@@ -20,8 +20,15 @@ def read(name):
         return f.read()
 
 
+def packed(name):
+    return gzip.compress(read(name).replace(b"\r\n", b"\n"), 9, mtime=0)
+
+
 text = "// Made by paths.py from the web folder. Do not edit.\n#pragma once\n#include <stdint.h>\n"
-text += array("PAGE_GZ", gzip.compress(read("index.html").replace(b"\r\n", b"\n"), 9, mtime=0))
+text += array("PAGE_GZ", packed("index.html"))
+text += array("GUEST_GZ", packed("guest.html"))
+if os.path.exists(os.path.join(web, "claude.js")):
+    text += "#define HAS_CLAUDE_JS 1\n" + array("CLAUDE_GZ", packed("claude.js"))
 text += array("ICON_PNG", read("icon.png")) + array("MANIFEST", read("manifest.webmanifest"))
 out = os.path.join(project, "src", "page.gen.h")
 old = open(out).read() if os.path.exists(out) else ""

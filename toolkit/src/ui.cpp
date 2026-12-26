@@ -1,6 +1,8 @@
 // Drawing helpers: text, header, footer, cards, lists and toasts.
 #include <time.h>
 #include "core.h"
+#include "extender.h"
+#include "guest.h"
 
 namespace {
 String toastText;
@@ -58,7 +60,8 @@ int text(TFT_eSprite& g, const String& s, int x, int y, uint16_t color, int size
 void header(TFT_eSprite& g, const String& title, uint16_t accent) {
   g.fillRect(0, 0, SCREEN_W, HEAD, col::panel);
   g.fillRect(0, HEAD - 2, SCREEN_W, 2, accent);
-  text(g, fit(g, title, 190, 2), 8, 3, col::text, 2);
+  const bool guests = guest::on() || extender::on();
+  text(g, fit(g, title, guests ? 160 : 190, 2), 8, 3, col::text, 2);
   // battery
   int x = SCREEN_W - 34;
   uint16_t c = power.charging || power.full ? col::good : power.percent <= 15 ? col::bad : col::text;
@@ -74,7 +77,16 @@ void header(TFT_eSprite& g, const String& title, uint16_t accent) {
     char b[12];
     int h = t.tm_hour % 12;
     snprintf(b, sizeof b, "%d:%02d", h ? h : 12, t.tm_min);
-    text(g, b, right, 3, col::text, 1, R);
+    right -= text(g, b, right, 3, col::text, 1, R) + 8;
+  }
+  if (guests) {  // two people, and how many phones are on
+    int n = guest::on() ? guest::phones() : extender::count();
+    uint16_t c = n ? col::good : col::dim;
+    right -= text(g, String(n), right, 3, c, 1, R) + 11;
+    g.fillCircle(right + 1, 8, 2, ui::blend(col::panel, c, 150));
+    g.fillRoundRect(right - 1, 12, 7, 5, 2, ui::blend(col::panel, c, 150));
+    g.fillCircle(right - 5, 8, 3, c);
+    g.fillRoundRect(right - 10, 12, 10, 5, 2, c);
   }
 }
 

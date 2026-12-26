@@ -1,15 +1,83 @@
 // Icons drawn from shapes, so they scale and take any colour.
 #include "core.h"
 
-static const char* const NAMES[] = {"radio", "nfc", "ir", "wifi", "bluetooth", "knob", "sound", "light", "clock", "battery", "game", "gear", "phone", "spark", "code", "plus", "home", "music", "sensor", "key", "star", "heart", "dice", "chart", "chat", "tv", "flame", "headphones", "mouse", "keyboard", "watch", "tag", "laptop", "car", "speaker", "door"};
-static_assert(sizeof NAMES / sizeof *NAMES == (int)Icon::COUNT, "one name for each icon");
+static const char* const NAMES[] = {"radio", "nfc", "ir", "wifi", "bluetooth", "knob", "sound", "light", "clock", "battery", "game", "gear", "phone", "spark", "code", "plus", "home", "music", "sensor", "key", "star", "heart", "dice", "chart", "chat", "tv", "flame", "headphones", "mouse", "keyboard", "watch", "tag", "laptop", "car", "speaker", "door",
+                                    "friends", "pencil", "mask", "rope", "bolt", "question", "crown", "globe", "ways"};
+constexpr int DRAWN = sizeof NAMES / sizeof *NAMES;
+static_assert(DRAWN >= (int)Icon::COUNT, "one name for each icon");
 
 Icon iconNamed(const String& name) {
-  for (int i = 0; i < (int)Icon::COUNT; i++) if (name == NAMES[i]) return (Icon)i;
+  for (int i = 0; i < DRAWN; i++) if (name == NAMES[i]) return (Icon)i;
   return Icon::Star;
 }
 
 namespace ui {
+// The ones after Door, in the order of NAMES (create_draw.h has names for them).
+static void more(TFT_eSprite& g, int k, int cx, int cy, int s, uint16_t c, uint16_t bg) {
+  const int r = s / 2, t = max(2, s / 14);
+  auto line = [&](float x0, float y0, float x1, float y1, float w, uint16_t k) { g.drawWideLine(cx + r * x0, cy + r * y0, cx + r * x1, cy + r * y1, w, k, bg); };
+  switch (k) {
+    case 1: {  // friends: two behind, one in front
+      auto one = [&](int x, int y, int q, uint16_t k) { g.fillCircle(x, y - q, q * 6 / 10, k); g.fillRoundRect(x - q, y - q * 2 / 10, q * 2 + 1, q * 14 / 10, q * 7 / 10, k); };
+      const uint16_t faint = blend(bg, c, 140);
+      const int q = r * 45 / 100;
+      one(cx - r * 58 / 100, cy + r / 12, q * 85 / 100, faint);
+      one(cx + r * 58 / 100, cy + r / 12, q * 85 / 100, faint);
+      one(cx, cy + r * 3 / 10, q + max(1, t / 2), bg);
+      one(cx, cy + r * 3 / 10, q, c);
+      break;
+    }
+    case 2:  // pencil
+      line(-0.45f, 0.45f, 0.6f, -0.6f, r * 0.5f, c);
+      g.fillTriangle(cx - r, cy + r, cx - r * 75 / 100, cy + r * 3 / 10, cx - r * 3 / 10, cy + r * 75 / 100, c);
+      line(0.22f, -0.62f, 0.62f, -0.22f, t * 0.8f, bg);
+      break;
+    case 3:  // mask, with a hat
+      g.fillRoundRect(cx - r * 55 / 100, cy - r * 95 / 100, r * 11 / 10, r * 8 / 10, 3, c);
+      g.fillRoundRect(cx - r, cy - r * 3 / 10, s, max(2, r * 24 / 100), 2, c);
+      for (int d : {-1, 1}) { g.fillCircle(cx + d * r * 45 / 100, cy + r * 45 / 100, r * 36 / 100, c); g.fillCircle(cx + d * r * 45 / 100, cy + r * 45 / 100, max(1, r * 36 / 100 - t), bg); }
+      g.fillRect(cx - r / 6, cy + r * 35 / 100, r / 3, max(1, t * 2 / 3), c);
+      break;
+    case 4:  // rope with a flag in the middle
+      line(-0.95f, 0.35f, 0.95f, 0.35f, max(2.0f, r * 0.22f), c);
+      for (int d : {-1, 1}) g.fillCircle(cx + d * r * 78 / 100, cy + r * 35 / 100, r * 24 / 100, c);
+      g.fillTriangle(cx, cy - r * 9 / 10, cx, cy, cx + r * 7 / 10, cy - r * 45 / 100, c);
+      g.fillRect(cx - t / 2, cy - r * 9 / 10, t, r * 15 / 10, c);
+      break;
+    case 5:  // bolt
+      g.fillTriangle(cx + r * 3 / 10, cy - r, cx - r * 6 / 10, cy + r * 15 / 100, cx + r / 10, cy + r * 15 / 100, c);
+      g.fillTriangle(cx - r * 3 / 10, cy + r, cx + r * 6 / 10, cy - r * 15 / 100, cx - r / 10, cy - r * 15 / 100, c);
+      break;
+    case 6: {  // question mark in a speech ring
+      g.drawSmoothArc(cx, cy, r, r - t, 0, 360, c, bg);
+      const int q = r * 4 / 10, w = max(2, r / 5);
+      g.drawSmoothArc(cx, cy - r * 2 / 10, q, q - w, 90, 360, c, bg);
+      g.fillRect(cx - w / 2, cy + q - r * 2 / 10 - w, w, r * 3 / 10, c);
+      g.fillCircle(cx, cy + r * 6 / 10, max(1, w * 6 / 10), c);
+      break;
+    }
+    case 7:  // crown
+      for (int d : {-1, 0, 1}) g.fillCircle(cx + d * r * 85 / 100, cy - r * (d ? 45 : 7 * 11) / 100, max(1, r / 7), c);
+      g.fillTriangle(cx - r * 85 / 100, cy - r * 4 / 10, cx - r * 7 / 10, cy + r * 45 / 100, cx, cy + r * 45 / 100, c);
+      g.fillTriangle(cx + r * 85 / 100, cy - r * 4 / 10, cx + r * 7 / 10, cy + r * 45 / 100, cx, cy + r * 45 / 100, c);
+      g.fillTriangle(cx, cy - r * 7 / 10, cx - r / 2, cy + r * 45 / 100, cx + r / 2, cy + r * 45 / 100, c);
+      g.fillRoundRect(cx - r * 7 / 10, cy + r * 55 / 100, r * 14 / 10, max(2, r / 5), 1, c);
+      break;
+    case 8:  // globe
+      for (int k = 0; k < t; k++) { g.drawCircle(cx, cy, r - k, c); if (k * 2 < t) g.drawEllipse(cx, cy, r * 45 / 100 - k, r, c); }
+      g.fillRect(cx - r, cy - max(1, t / 2) / 2, s, max(1, t / 2), c);
+      for (int d : {-1, 1}) g.fillRect(cx - r * 85 / 100, cy + d * r / 2, r * 17 / 10, max(1, t / 2), c);
+      break;
+    case 9:  // one way becomes two
+      line(0, 0.95f, 0, 0.2f, r * 0.26f, c);
+      for (int d : {-1, 1}) {
+        line(0, 0.2f, d * 0.6f, -0.45f, r * 0.26f, c);
+        g.fillTriangle(cx + d * r * 95 / 100, cy - r * 9 / 10, cx + d * r * 25 / 100, cy - r * 7 / 10, cx + d * r * 85 / 100, cy - r / 10, c);
+      }
+      break;
+  }
+}
+
 // s is the full width.
 void icon(TFT_eSprite& g, Icon i, int cx, int cy, int s, uint16_t c, uint16_t bg) {
   int r = s / 2;
@@ -242,7 +310,7 @@ void icon(TFT_eSprite& g, Icon i, int cx, int cy, int s, uint16_t c, uint16_t bg
       g.fillTriangle(cx - r * 6 / 10 + t, cy - r + t, cx + r * 2 / 10, cy - r * 6 / 10, cx - r * 6 / 10 + t, cy + r, c);
       g.fillTriangle(cx + r * 2 / 10, cy - r * 6 / 10, cx + r * 2 / 10, cy + r, cx - r * 6 / 10 + t, cy + r, c);
       break;
-    default: break;
+    default: more(g, (int)i - (int)Icon::Door, cx, cy, s, c, bg);
   }
 }
 }  // namespace ui

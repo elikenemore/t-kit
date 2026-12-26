@@ -12,7 +12,7 @@
 using fs::File;  // TFT_eSPI hides the global one
 
 #define FW_NAME "T-Kit"
-#define FW_VERSION "2.0.0"
+#define FW_VERSION "2.1.0"
 
 // ---------------------------------------------------------------- input
 struct Input {
@@ -40,7 +40,7 @@ constexpr uint16_t bad = rgb(248, 90, 90);
 }  // namespace col
 
 // ---------------------------------------------------------------- apps
-enum class Icon : uint8_t { Radio, Nfc, Ir, Wifi, Ble, Knob, Sound, Light, Clock, Battery, Game, Gear, Phone, Spark, Code, Plus, Home, Music, Sensor, Key, Star, Heart, Dice, Chart, Chat, Tv, Flame, Headphones, Mouse, Keyboard, Watch, Tag, Laptop, Car, Speaker, Door, COUNT };
+enum class Icon : uint8_t { Radio, Nfc, Ir, Wifi, Ble, Knob, Sound, Light, Clock, Battery, Game, Gear, Phone, Spark, Code, Plus, Home, Music, Sensor, Key, Star, Heart, Dice, Chart, Chat, Tv, Flame, Headphones, Mouse, Keyboard, Watch, Tag, Laptop, Car, Speaker, Door, Friends, Pencil, Mask, Rope, Bolt, Question, Crown, Globe, Ways, COUNT };
 Icon iconNamed(const String& name);  // "radio", "star" ... for scripts. Star if unknown
 enum Shelf : uint8_t { SIGNALS, CONNECT, TOOLS, PLAY, MINE, SHELVES };  // pages of the home screen
 
@@ -233,8 +233,13 @@ namespace net {
 void on();             // Wi-Fi awake but not joining anything (for scanning)
 bool connect();        // starts joining the saved network and returns at once. false if none is saved
 void join(const String& ssid, const String& pass);  // save this network. It is joined now or when next needed
-void forget();
+void forget();         // the saved one
+// The last eight that worked. Going back to one of them needs no password: join fills in an empty one.
+std::vector<String> known();
+String passOf(const String& ssid);  // "" = not one of them, or an open one
+void forgetAll();
 bool connected();
+bool failing();        // it tried more than twice and could not join
 void off();            // done with Wi-Fi: call it in exit() if you used it. The phone link stays up
 bool scan(uint8_t channel = 0);  // look for networks, 0 = all channels. false = busy
 bool scanning();
@@ -242,10 +247,19 @@ struct Network { String ssid; int rssi; uint8_t ch; bool open; uint8_t auth; uin
 const std::vector<Network>& found();  // from the last scan, strongest first
 uint32_t foundAt();    // millis() when it finished, 0 = never
 uint8_t foundOn();     // the channel it looked at, 0 = all
-// Your own Wi-Fi network (no internet behind it), at 192.168.4.1. pass "" = open, else 8 to 63 characters.
-// The phone link stops meanwhile, so port 80 and 53 are yours too. Always end with hotspotOff().
-void hotspot(const String& name, const String& pass);
-void hotspotOff();
+// Where this device is on Wi-Fi of its own. Not the usual 192.168.4.1: some home routers (eero) are on that one, and then the
+// home network and its own can't be on together. The pages in web/ and guest.h have this address too.
+constexpr const char* HOTSPOT_IP = "192.168.44.1";
+// The guest network, at HOTSPOT_IP, for up to 8 phones. pass "" = open, else 8 to 63 characters. It stays up whatever apps do with
+// the rest here, next to the phone link (only its hotspot has to wait). Every name asked for leads to it, except for
+// guests who get the internet (nat.h). While nat::want is on, the home Wi-Fi stays joined too. Call it again to change it.
+bool guests(const String& name, const String& pass);
+void guestsOff();
+bool guestsOn();
+struct Station { uint8_t mac[6]; uint32_t ip; int rssi; };
+std::vector<Station> stations();  // who is on this device's own Wi-Fi. ip in network order, 0 = none yet
+String newPassword();             // for such a Wi-Fi, easy to read out
+String joinCode(const String& ssid, const String& pass);  // the text of the QR code with which a phone joins that Wi-Fi
 bool timeValid();      // the clock was set by the internet or the PC
 void syncTime();       // start NTP, needs connected()
 // Fetches in a background task, then calls done in the main loop. status 0 = no answer. body is cut at maxBytes.
@@ -269,7 +283,8 @@ bool on();
 namespace remote {
 enum Mode : uint8_t { OFF, HOME, HOTSPOT, BLUETOOTH };
 Mode mode();
-void setMode(Mode m);
+bool setMode(Mode m);  // false = the hotspot can't run next to the guest network. That is said on the screen too
+constexpr const char* NO_HOTSPOT = "Turn Guest Wi-Fi or Extender off first";
 String url();       // what the phone opens, with the access code in it. "" until it is ready
 String host();      // the same without the code, short enough to read out
 String code();      // six digits

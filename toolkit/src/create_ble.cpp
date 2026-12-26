@@ -5,6 +5,7 @@
 #include <atomic>
 #include <nimble/nimble/host/services/gap/include/services/gap/ble_svc_gap.h>
 #include <nvs.h>
+#include <utility>
 #include "create_ble.h"
 
 namespace maker {
@@ -102,8 +103,10 @@ static void swapOut(int k) {
 
 // ---------------------------------------------------------------- the device
 static int now = -1;
+constexpr int JOKE = KINDS;  // no kind of Create: only `now` ever has this value
+static bool up() { return now >= 0; }
 static std::atomic<int> conn{-1};
-static std::atomic<bool> safe{false}, tune{false}, noted{false};
+static std::atomic<bool> safe{false}, tune{false}, noted{false}, poked{false};
 static std::atomic<int> midiIn{-1};
 static char noteBuf[65];
 static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
@@ -122,7 +125,7 @@ static int qHead = 0, qLen = 0;
 static uint32_t qAt = 0;
 
 struct Server : NimBLEServerCallbacks {  // runs in the Bluetooth task: only leaves messages
-  void onConnect(NimBLEServer*, NimBLEConnInfo& c) override { conn = c.getConnHandle(); }
+  void onConnect(NimBLEServer*, NimBLEConnInfo& c) override { conn = c.getConnHandle(); poked = true; }
   void onAuthenticationComplete(NimBLEConnInfo& c) override { safe = c.isEncrypted(); tune = c.isEncrypted(); }
   void onDisconnect(NimBLEServer*, NimBLEConnInfo&, int) override { safe = false; conn = -1; }
 } server;
@@ -159,7 +162,18 @@ static void fly() {  // puts the packet in the air
   a->start();
 }
 
+static void ownAddress(int k) {  // every kind has one of its own: phones and PCs remember what a device can do by its address
+  uint8_t a[6];
+  esp_read_mac(a, ESP_MAC_BT);
+  std::reverse(a, a + 6);
+  a[0] += 1 + k;
+  a[5] |= 0xC0;
+  NimBLEDevice::setOwnAddr(a);
+  NimBLEDevice::setOwnAddrType(BLE_OWN_ADDR_RANDOM);
+}
+
 bool start(Kind k, const String& name, const Packet& p) {
+  stopJoke();
   stop();
   conn = -1;
   safe = tune = noted = false;
@@ -171,14 +185,7 @@ bool start(Kind k, const String& name, const Packet& p) {
   bool pairs = k <= MIDI;
   if (pairs) swapIn(k);
   bt::begin(name.c_str());
-  // Every kind has an address of its own: phones and PCs remember what a device can do by its address.
-  uint8_t a[6];
-  esp_read_mac(a, ESP_MAC_BT);
-  std::reverse(a, a + 6);
-  a[0] += 1 + k;
-  a[5] |= 0xC0;
-  NimBLEDevice::setOwnAddr(a);
-  NimBLEDevice::setOwnAddrType(BLE_OWN_ADDR_RANDOM);
+  ownAddress(k);
   if (pairs) NimBLEDevice::setSecurityAuth(true, false, true);
   if (p.connectable) {
     NimBLEServer* s = NimBLEDevice::createServer();
@@ -213,7 +220,7 @@ bool start(Kind k, const String& name, const Packet& p) {
 }
 
 void stop() {
-  if (now < 0) return;
+  if (!running()) return;
   wantAir = false;
   safe = false;
   conn = -1;
@@ -226,13 +233,13 @@ void stop() {
   delete hid;
   hid = nullptr;
 }
-bool running() { return now >= 0; }
-int link() { return conn < 0 ? 0 : now <= MIDI && !safe ? (now == MIDI ? 2 : 1) : 2; }
-int signal() { return conn < 0 ? 0 : rssi; }
+bool running() { return up() && now != JOKE; }
+int link() { return conn < 0 || now == JOKE ? 0 : now <= MIDI && !safe ? (now == MIDI ? 2 : 1) : 2; }
+int signal() { return conn < 0 || now == JOKE ? 0 : rssi; }
 String address() { return running() ? String(NimBLEDevice::getAddress().toString().c_str()) : String(); }
 
 void send(const Packet& p, uint32_t forMs) {
-  if (!running()) return;
+  if (!up()) return;
   bool same = wantAir && conn < 0 && p.connectable == air.connectable && p.ms == air.ms && p.more == air.more && NimBLEDevice::getAdvertising()->isAdvertising();
   air = p;
   uint16_t looks = 0;  // whoever connects can ask for the kind too: say the same as the advert
@@ -246,6 +253,52 @@ void send(const Packet& p, uint32_t forMs) {
 }
 bool sending() { return running() && wantAir && conn < 0; }
 
+// ---------------------------------------------------------------- the joke device
+static bool caught = false;
+static uint32_t metAt = 0, pokedAt = 0;
+bool startJoke(const String& name) {
+  stopJoke();
+  if (running()) return false;
+  conn = -1;
+  safe = tune = poked = caught = false;
+  pokedAt = 0;
+  now = JOKE;
+  swapIn((Kind)JOKE);  // an empty set, so that nobody who taps ends up among the owner's phones
+  bt::begin(name.c_str());
+  ownAddress(JOKE);
+  NimBLEDevice::setSecurityAuth(false, false, true);
+  NimBLEDevice::createServer()->setCallbacks(&server, false);
+  send(forKeys(REMOTE, name));  // phones list what says it has keys. There are none: whoever connects finds nothing
+  if (NimBLEDevice::isInitialized()) return true;
+  stopJoke();
+  return false;
+}
+void renameJoke(const String& name) {
+  if (!joking()) return;
+  NimBLEDevice::setDeviceName(name.c_str());
+  send(forKeys(REMOTE, name));
+}
+void stopJoke() {
+  if (!joking()) return;
+  wantAir = false;
+  conn = -1;
+  ble_svc_gap_device_appearance_set(0);
+  NimBLEDevice::deinit(true);
+  swapOut(-1);
+  now = -1;
+  bt::end();
+}
+bool joking() { return now == JOKE; }
+bool jokeCaught() { return std::exchange(caught, false); }
+static void pollJoke(uint32_t t) {
+  if (poked.exchange(false)) {
+    caught |= !pokedAt || t - pokedAt > 8000;  // a phone that keeps trying counts once
+    metAt = t;
+    pokedAt = t | 1;
+  }
+  if (conn >= 0 && t - metAt > 4000) { metAt += 1000; NimBLEDevice::getServer()->disconnect(conn); }
+}
+
 static bool notify(NimBLECharacteristic* c, const uint8_t* d, size_t n) { return c && c->notify(d, n); }
 
 void poll() {
@@ -253,15 +306,16 @@ void poll() {
   static bool looked = false;
   if (!looked) {
     looked = true;
-    if (!running() && LittleFS.exists(USUAL)) {
+    if (!up() && LittleFS.exists(USUAL)) {
       bool link = bt::on();  // the phone link is faster than we are and has read the wrong ones
       if (link) { bt::begin("T-Kit"); NimBLEDevice::deinit(true); }
       swapOut(-1);
       if (link) bt::end();
     }
   }
-  if (!running()) return;
+  if (!up()) return;
   uint32_t t = millis();
+  if (joking()) pollJoke(t);
   if (airUntil && (int32_t)(t - airUntil) >= 0) { airUntil = 0; wantAir = false; NimBLEDevice::getAdvertising()->stop(); }
   if (conn < 0) {
     qLen = 0;

@@ -8,7 +8,7 @@ namespace smart {
 const char* const KEYS[] = {"Up", "Down", "Left", "Right", "Select", "Back", "Home", "Info", "InstantReplay", "Rev", "Play", "Fwd", "VolumeMute", "Power", "FindRemote", "VolumeUp", "VolumeDown", "PowerOn", "PowerOff", "Enter", "Backspace"};
 static_assert(sizeof KEYS / sizeof *KEYS == K_COUNT, "one name per key");
 
-int gapMs(Kind k) { return k == ROKU ? 170 : k == HUE ? 330 : k == WIZ || k == GOVEE || k == LIFX ? 80 : 200; }
+int gapMs(Kind k) { return k == ROKU ? 170 : k == HUE ? 330 : k == WIZ || k == GOVEE || k == LIFX ? 80 : k == TUYA ? 300 : 200; }
 static const char* end() { return page + pageN; }
 template <size_t N> static void makeId(char (&out)[N], const char* kind, const char* unique, uint32_t ip) {  // letters and digits only
   size_t n = snprintf(out, N, "%s-", kind), n0 = n;
@@ -101,6 +101,14 @@ void goveeSaid(uint32_t ip, uint8_t* p, size_t n) {
 }
 
 // ---------------------------------------------------------------- Roku
+static void rokuControl(Device& d) {  // newer ones say whether they take orders from apps. sub: 1 = a button was refused, 2 = it says no, 3 = it says yes
+  char t[16];
+  if (!xmlText(page, end(), "ecp-setting-mode", t, sizeof t) || !*t) return;
+  bool no = !strcasecmp(t, "limited") || !strcasecmp(t, "disabled");
+  d.sub = no ? 2 : 3;
+  if (no) d.trouble = BLOCKED;
+  else if (d.trouble == BLOCKED) d.trouble = FINE;
+}
 static bool rokuWho(Device& d) {
   if (get(d, "/query/device-info") != 200 || !xml(page, end(), "device-info")) return false;
   char t[40], v[24];
@@ -117,16 +125,18 @@ static bool rokuWho(Device& d) {
   pageText(page, "wifi-mac", t, sizeof t);
   if (!parseMac(t, d.mac)) { pageText(page, "ethernet-mac", t, sizeof t); parseMac(t, d.mac); }
   d.on = !xmlText(page, end(), "power-mode", t, sizeof t) || !strcmp(t, "PowerOn");
+  rokuControl(d);
   return true;
 }
 static Went rokuAsk(Device& d, bool open) {
   int s;
   static uint8_t turn = 0;
-  if (!open || turn++ % 4 == 0) {
+  if (!open || !d.sub || turn++ % 4 == 0) {
     s = get(d, "/query/device-info");
-    if (s != 200) return s == 401 ? (d.trouble = BLOCKED, OK_) : went(s ? s : 0);
+    if (s != 200) return s == 401 || s == 403 ? (d.trouble = BLOCKED, OK_) : went(s ? s : 0);
     char t[24];
     d.on = !xmlText(page, end(), "power-mode", t, sizeof t) || !strcmp(t, "PowerOn");
+    rokuControl(d);
   }
   s = get(d, "/query/active-app");
   if (!s) return went(s);
@@ -200,7 +210,7 @@ static Went rokuTell(Device& d, Want& w, const char*& why) {  // the task hands 
     r = rokuKey(d, w.on ? "PowerOn" : "PowerOff");
     if (r == NO_ANSWER && w.on) why = "It didn't wake up. A TV that is fully off needs its own remote";
   }
-  if (d.trouble == BLOCKED) why = "The Roku refuses apps. Its settings can change that";
+  if (d.trouble == BLOCKED) why = "This TV refuses apps. Open it in Smart home to see what to change";
   else if (r == REFUSED) why = "The Roku said no to that";
   return r;
 }
@@ -1089,6 +1099,7 @@ bool identify(Kind k, uint32_t ip, uint16_t port, const char* path, bool secure,
     case KASA: ok = kasaWho(d); break;
     case SHELLY: ok = shellyWho(d); break;
     case TASMOTA: ok = tasmotaWho(d); break;
+    case TUYA: ok = tuyaWho(ip, path, d); break;
     default: break;
   }
   return ok;
@@ -1107,6 +1118,7 @@ Went ask(Device& d, bool open) {
     case KASA: { JsonDocument j(&psram); return kasa(d, SYSINFO, j) && kasaState(d, j["system"]["get_sysinfo"]) ? OK_ : went(0); }
     case SHELLY: return shellyAsk(d);
     case TASMOTA: return tasmotaAsk(d);
+    case TUYA: return tuyaAsk(d, open);
     default: return REFUSED;
   }
 }
@@ -1124,12 +1136,14 @@ Went tell(Device& d, Want& w, const char*& why) {
     case KASA: return kasaTell(d, w, why);
     case SHELLY: return shellyTell(d, w, why);
     case TASMOTA: return tasmotaTell(d, w, why);
+    case TUYA: return tuyaTell(d, w, why);
     default: why = "It can't do that"; return REFUSED;
   }
 }
 
 int effectCount(const Device& d) {
   if (d.kind == WIZ) return sizeof SCENES / sizeof *SCENES;
+  if (d.kind == TUYA) return tuyaEffects(d);
   int n = 0;
   if (d.kind == WLED) while (*effectName(d, n)) n++;
   return n;

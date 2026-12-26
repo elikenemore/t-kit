@@ -6,6 +6,7 @@
 #include "apps.h"
 #include "ble_draw.h"
 #include "ble_link.h"
+#include "far.h"
 
 namespace {
 using namespace ble;
@@ -46,7 +47,7 @@ const Fake fakes[FAKES] = {
     {"", 0, -84, 1500, true, "165AFD15010203040506070809101102"},
     {"Guest laptop", 0, -73, 400, true, "FF0600012F202201020304"},
     {"Kitchen speaker", 0x0841, -76, 600, true, ""},
-    {"", 0, -88, 900, false, "FF4C000215AABBCCDD010203040506070809101112000701000C5"},
+    {"", 0, -88, 900, false, "FF4C000215AABBCCDD01020304050607080910111200070001C5"},
     {"Hall light", 0x0580, -81, 700, true, ""},
     {"Chest strap", 0x0341, -58, 900, true, "030D180F18"},
     {"Sport buds", 0, -55, 400, true, "162CFE00400102030433504BBC"},
@@ -181,6 +182,8 @@ struct BleApp : App, NimBLEScanCallbacks {
   static float fresh(const Dev& d) { return 1 - constrain(((int32_t)(millis() - d.last) - 2000) / 20000.0f, 0.0f, 1.0f); }
   // How strong it is, NAN when it has been quiet for longer than usual. Tags speak seldom, so only the finder is strict.
   static float level(const Dev& d, bool strict = false) { return millis() - d.last < (uint32_t)(strict ? constrain(d.gap * 3, 4000.0f, 9000.0f) : constrain(d.gap * 4, 9000.0f, 25000.0f)) ? d.rssi : NAN; }
+  static String feet(const Facts& f, float dbm) { return String(dist::words(dist::feet(dbm, dist::ble1m(f.power1m, f.tx), dist::BLE_FADE))); }  // "~15 ft"
+  static String away(const Facts& f, float dbm) { const String s = feet(f, dbm); return s[0] == '~' || s[0] == '1' ? s + " away" : s; }
   static String name(const Dev& d) { char b[48]; ble::title(d.f, b, sizeof b); return b; }
 
   void rebuild(bool now = false) {  // the lists behind the pages, twice a second
@@ -480,7 +483,7 @@ struct BleApp : App, NimBLEScanCallbacks {
     if (f.climate.ok && f.climate.pm >= 0) add("Fine dust", String(f.climate.pm) + " ug/m3");
     if (f.beacon) add(f.beacon == 3 ? "Link" : "Number", f.says[0] ? String(f.says) : String("Not said"));
     if (f.mv) add("Battery", String(f.mv / 1000.0f, 2) + " V");
-    if (!isnan(metres(f, d->rssi))) { const float m = metres(f, d->rssi); add("Roughly", String(m, m < 10 ? 1 : 0) + " m or " + String((int)lroundf(m * 3.28f)) + " ft away"); }
+    add("Roughly", away(f, d->rssi));
     for (int i = 0; i < f.svcs; i++) { const Named* s = service(f.svc[i]); char b[16]; snprintf(b, sizeof b, "Number %04X", f.svc[i]); add(i ? "" : "Offers", s ? String(s->name) : String(b)); }
     add("Visits", d->conn ? "Accepts them" : "Only calls out");
     if (f.tx != 127) add("Sends with", String(f.tx) + " dBm");
@@ -703,9 +706,10 @@ struct BleApp : App, NimBLEScanCallbacks {
     ui::text(g, ui::fit(g, d->f.maker[0] ? String(d->f.maker) : d->f.guess ? String("my guess") : pace(*d), 118), 196, 48, col::dim);
     ui::text(g, ui::fit(g, name(*d), 164, 2), 152, 70, col::text, 2);
     ui::bars(g, 152, 92, v, nearColor(v));
-    ui::text(g, nearWord(v), 188, 93, nearColor(v));
-    const String n = note(*d);
-    if (n.length()) ui::text(g, n, 314, 93, col::text, 1, ui::R);
+    const int w = ui::text(g, nearWord(v), 188, 93, nearColor(v));
+    const String n = note(*d), ft = feet(d->f, v);
+    const int left = 314 - (n.length() ? ui::text(g, n, 314, 93, col::text, 1, ui::R) + 8 : 0);
+    if (ft[0] != 'r' && !isnan(v) && 196 + w + ui::textW(g, ft) <= left) ui::text(g, ft, 196 + w, 93, col::text);  // "right here" is said already
     ui::text(g, ui::fit(g, nearText(v), 164), 152, 111, col::dim);
     ui::text(g, String(place() + 1) + " of " + String(order.size()), 152, 131, col::dim);
     if (!tags.empty() && filter == ALL) {
@@ -771,7 +775,9 @@ struct BleApp : App, NimBLEScanCallbacks {
     g.fillRoundRect(6, y, 308, 23, 5, col::panel);
     ui::bars(g, 14, y + 3, v, nearColor(v));
     const int w = ui::text(g, nearWord(v), 50, y + 4, nearColor(v));
-    ui::text(g, ui::fit(g, nearText(v), 246 - w), 306, y + 4, col::dim, 1, ui::R);
+    const String ft = feet(d.f, v);
+    const int tw = ui::text(g, ui::fit(g, nearText(v), 246 - w), 306, y + 4, col::dim, 1, ui::R);
+    if (ft[0] != 'r' && !isnan(v) && 58 + w + ui::textW(g, ft) + 8 <= 306 - tw) ui::text(g, ft, 58 + w, y + 4, col::text);
   }
   void drawDevice(TFT_eSprite& g) {
     const Dev* d = dev();
@@ -834,7 +840,7 @@ struct BleApp : App, NimBLEScanCallbacks {
     if (ble::battery(f) >= 0) { cell(g, 104, y, ble::battery(f), f.pods.ok && f.pods.leftCharge); y += 17; }
     if (const char* s = ble::appleDoing(f.appleDoing)) put(s, col::text);
     if (f.beacon) put(f.says, col::text);
-    if (!isnan(metres(f, d.rssi))) put("Roughly " + String((int)lroundf(metres(f, d.rssi) * 3.28f)) + " ft away");
+    if (!isnan(metres(f, d.rssi))) put("It looks " + away(f, d.rssi));
     if (f.hid && d.conn) put("Can be tested live");
     for (int i = 0; i < f.svcs; i++) if (f.svc[i] != 0x1812) if (const Named* s = service(f.svc[i])) if (strcmp(s->name, f.maker)) { put("Offers: " + String(s->name)); break; }
     put(pace(d));
@@ -915,6 +921,10 @@ struct BleApp : App, NimBLEScanCallbacks {
     if (!d) return;
     ui::header(g, "Find it", looks(d->f.kind).color);
     ui::signal(g, name(*d), "", dbm, big->trace, ui::heat(0.3f + 0.7f * near01(dbm)));
+    if (!isnan(quick)) {  // feet say more than the word there
+      g.fillRect(SCREEN_W - 110, 53, 102, 17, col::bg);
+      ui::text(g, away(d->f, quick), SCREEN_W - 10, 53, nearColor(quick), 1, ui::R);
+    }
     const int t = trend();
     const bool lost = isnan(dbm), here = !lost && dbm > -48;
     const uint16_t c = lost ? col::dim : here || t > 0 ? rgb(255, 120, 60) : t < 0 ? rgb(96, 165, 250) : col::warn;
@@ -1165,6 +1175,7 @@ struct BleApp : App, NimBLEScanCallbacks {
   void full(JsonObject o, const Dev& d) {
     const Facts& f = d.f;
     brief(o, d);
+    o["away"] = feet(d.f, d.rssi);
     o["visits"] = d.conn;
     if (d.gap > 0) o["every_ms"] = (int)d.gap;
     if (f.pods.ok || f.buds[0] != NONE || f.buds[1] != NONE) {

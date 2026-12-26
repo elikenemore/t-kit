@@ -5,35 +5,39 @@
 #include <Preferences.h>
 #include <Update.h>
 #include <WiFi.h>
-#include <esp_http_server.h>
 #include <esp_ota_ops.h>
 #include <lwip/sockets.h>
 #include "core_internal.h"
 #include "page.gen.h"  // made from web/ by paths.py before every build
+#include "web.h"
 
 namespace remote {
 static Mode mode_ = OFF;
 static char code_[8] = "";
 static String hotName_, hotPass_;
-static const char HOT_URL[] = "http://192.168.4.1/";
 static const char SITE_URL[] = "https://elikenemore.github.io/t-kit/app/";  // the same page for Bluetooth: browsers only allow that over https
 
 // ---------------------------------------------------------------- access code
-static volatile int wrongTries = 0;
-static volatile uint32_t lockedAt = 0;
-static bool locked() {
-  if (wrongTries < 5) return false;
-  if (millis() - lockedAt < 60000) return true;
-  wrongTries = 0;
-  return false;
-}
-static bool rightCode(const char* c) {
-  if (locked()) return false;
-  if (!strcmp(c, code_)) { wrongTries = 0; return true; }
-  if (++wrongTries >= 5) lockedAt = millis();
-  return false;
-}
-static void greet(cmd::Client& c, bool good) {
+// Counted apart for the hotspot, or a guest who guesses would lock the owner out.
+struct Tries {
+  volatile int wrong = 0;
+  volatile uint32_t at = 0;
+  bool locked() {
+    if (wrong < 5) return false;
+    if (millis() - at < 60000) return true;
+    wrong = 0;
+    return false;
+  }
+  bool right(const char* c) {
+    if (locked()) return false;
+    if (!strcmp(c, code_)) { wrong = 0; return true; }
+    if (++wrong >= 5) at = millis();
+    return false;
+  }
+};
+static Tries atHome, onHotspot, overBle;
+static Tries& triesOf(int fd) { return web::fromHotspot(fd) ? onHotspot : atHome; }
+static void greet(cmd::Client& c, bool good, Tries& t) {
   if (good) {
     JsonDocument d;
     d["ok"] = true;
@@ -48,13 +52,12 @@ static void greet(cmd::Client& c, bool good) {
     sfx::ok();
     noteActivity();
   } else {
-    c.line(locked() ? ">{\"error\":\"Too many wrong codes. Wait a minute.\",\"code\":true}" : ">{\"error\":\"Wrong code\",\"code\":true}");
+    c.line(t.locked() ? ">{\"error\":\"Too many wrong codes. Wait a minute.\",\"code\":true}" : ">{\"error\":\"Wrong code\",\"code\":true}");
   }
 }
 
 // ---------------------------------------------------------------- web server
-// Its task only moves bytes. Every command runs in the main loop.
-static httpd_handle_t server = nullptr;
+// It lives in web.cpp. Its task only moves bytes, every command runs in the main loop.
 static QueueHandle_t inbox;
 enum Kind : uint8_t { OPENED, CLOSED, TEXT };
 struct Mail { int fd; Kind kind; char* text; };
@@ -70,6 +73,7 @@ static void post(int fd, Kind k, char* text = nullptr) {
 struct Parcel { int fd; uint16_t gen; httpd_ws_type_t type; volatile int* pending; size_t len; uint8_t bytes[]; };
 static void deliver(void* a) {
   Parcel* p = (Parcel*)a;
+  httpd_handle_t server = web::server();
   if (gens[p->fd & 63] == p->gen && httpd_ws_get_fd_info(server, p->fd) == HTTPD_WS_CLIENT_WEBSOCKET) {
     httpd_ws_frame_t f = {};
     f.final = true;
@@ -103,12 +107,12 @@ struct WebClient : cmd::Client {
     if (!text) q->bytes[h - 1] = '\n';
     if (n) memcpy(q->bytes + h, p, n);
     __atomic_add_fetch(pending, 1, __ATOMIC_SEQ_CST);
-    if (httpd_queue_work(server, deliver, q) != ESP_OK) { __atomic_sub_fetch(pending, 1, __ATOMIC_SEQ_CST); free(q); }
+    if (!web::server() || httpd_queue_work(web::server(), deliver, q) != ESP_OK) { __atomic_sub_fetch(pending, 1, __ATOMIC_SEQ_CST); free(q); }
   }
   void line(const String& s) override { send(HTTPD_WS_TYPE_TEXT, s, nullptr, 0); }
   void data(const String& head, const uint8_t* p, size_t n) override { send(HTTPD_WS_TYPE_BINARY, head, p, n); }
 };
-static std::vector<WebClient*> web;
+static std::vector<WebClient*> pages;
 
 static int sendAll(httpd_handle_t, int fd, const char* b, size_t n, int flags) {
   for (size_t done = 0; done < n;) {
@@ -118,7 +122,7 @@ static int sendAll(httpd_handle_t, int fd, const char* b, size_t n, int flags) {
   }
   return n;
 }
-static esp_err_t onSocket(httpd_req_t* r) {
+esp_err_t webSocket(httpd_req_t* r) {
   int fd = httpd_req_to_sockfd(r);
   if (r->method == HTTP_GET) {  // the handshake just finished
     httpd_sess_set_send_override(r->handle, fd, sendAll);
@@ -139,18 +143,9 @@ static esp_err_t onSocket(httpd_req_t* r) {
   else free(buf);
   return ESP_OK;
 }
-static void onClose(httpd_handle_t, int fd) {
+void webClosed(int fd) {
   gens[fd & 63]++;
   post(fd, CLOSED);
-  close(fd);
-}
-// Did this request come in over our own hotspot?
-static bool viaHotspot(httpd_req_t* r) {
-  sockaddr_in6 a = {};
-  socklen_t n = sizeof a;
-  if (getsockname(httpd_req_to_sockfd(r), (sockaddr*)&a, &n) != 0) return false;
-  uint32_t ip = a.sin6_family == AF_INET ? ((sockaddr_in*)&a)->sin_addr.s_addr : a.sin6_addr.un.u32_addr[3];
-  return ip == (uint32_t)IPAddress(192, 168, 4, 1);
 }
 static esp_err_t sendBlob(httpd_req_t* r, const char* type, const uint8_t* p, size_t n, bool gz) {
   httpd_resp_set_type(r, type);
@@ -158,15 +153,15 @@ static esp_err_t sendBlob(httpd_req_t* r, const char* type, const uint8_t* p, si
   httpd_resp_set_hdr(r, "Cache-Control", "no-cache");
   return httpd_resp_send(r, (const char*)p, n);
 }
-static esp_err_t onGet(httpd_req_t* r) {
+esp_err_t webGet(httpd_req_t* r) {
   char host[48] = "";
   httpd_req_get_hdr_value_str(r, "Host", host, sizeof host);
   // Phones look for a sign-in page on a new network by asking for some known site. Answering with ours makes it pop up.
   // Whoever is on the hotspot already has its password, so the code can go along.
   bool ours = isdigit((uint8_t)host[0]) || !strncasecmp(host, "tkit.local", 10);
-  if (!ours && viaHotspot(r)) {
+  if (!ours && mode_ == HOTSPOT && web::viaHotspot(r)) {
     char to[48];
-    snprintf(to, sizeof to, "%s#%s", HOT_URL, code_);
+    snprintf(to, sizeof to, "http://%s/#%s", net::HOTSPOT_IP, code_);
     httpd_resp_set_status(r, "302 Found");
     httpd_resp_set_hdr(r, "Location", to);
     httpd_resp_set_hdr(r, "Cache-Control", "no-store");
@@ -175,6 +170,9 @@ static esp_err_t onGet(httpd_req_t* r) {
   if (!strncmp(r->uri, "/icon.png", 9)) return sendBlob(r, "image/png", ICON_PNG, sizeof ICON_PNG, false);
   if (!strncmp(r->uri, "/manifest", 9)) return sendBlob(r, "application/manifest+json", MANIFEST, sizeof MANIFEST, false);
   if (!strcmp(r->uri, "/") || !strncmp(r->uri, "/?", 2) || !strncmp(r->uri, "/index", 6)) return sendBlob(r, "text/html; charset=utf-8", PAGE_GZ, sizeof PAGE_GZ, true);
+#ifdef HAS_CLAUDE_JS
+  if (!strncmp(r->uri, "/claude.js", 10)) return sendBlob(r, "text/javascript; charset=utf-8", CLAUDE_GZ, sizeof CLAUDE_GZ, true);
+#endif
   httpd_resp_set_status(r, "404 Not Found");
   return httpd_resp_send(r, "Not here", 8);
 }
@@ -183,10 +181,10 @@ static esp_err_t fail(httpd_req_t* r, const char* status, const char* why) {
   httpd_resp_sendstr(r, why);
   return ESP_FAIL;  // closes it, the rest of the upload is not wanted
 }
-static esp_err_t onUpdate(httpd_req_t* r) {
+esp_err_t webUpdate(httpd_req_t* r) {
   char c[16] = "";
   httpd_req_get_hdr_value_str(r, "X-Code", c, sizeof c);
-  if (!rightCode(c)) return fail(r, "403 Forbidden", "Wrong code");
+  if (!triesOf(httpd_req_to_sockfd(r)).right(c)) return fail(r, "403 Forbidden", "Wrong code");
   size_t total = r->content_len, done = 0;
   if (updating_ >= 0) return fail(r, "409 Conflict", "Already updating");
   if (total < 200000 || !Update.begin(total)) return fail(r, "400 Bad Request", "That is not a firmware file for this device");
@@ -209,27 +207,9 @@ static esp_err_t onUpdate(httpd_req_t* r) {
   return ESP_OK;
 }
 
-static void serverOn() {
-  if (server) return;
-  httpd_config_t c = HTTPD_DEFAULT_CONFIG();
-  c.stack_size = 6144;
-  c.max_open_sockets = 7;
-  c.lru_purge_enable = true;
-  c.close_fn = onClose;
-  c.uri_match_fn = httpd_uri_match_wildcard;
-  c.core_id = 0;
-  if (httpd_start(&server, &c) != ESP_OK) { server = nullptr; return; }
-  httpd_uri_t ws = {}, up = {}, get = {};
-  ws.uri = "/ws"; ws.method = HTTP_GET; ws.handler = onSocket; ws.is_websocket = true;
-  up.uri = "/update"; up.method = HTTP_POST; up.handler = onUpdate;
-  get.uri = "/*"; get.method = HTTP_GET; get.handler = onGet;
-  httpd_register_uri_handler(server, &ws);
-  httpd_register_uri_handler(server, &up);
-  httpd_register_uri_handler(server, &get);
-}
 static void drop(size_t i) {
-  WebClient* c = web[i];
-  web.erase(web.begin() + i);
+  WebClient* c = pages[i];
+  pages.erase(pages.begin() + i);
   if (c->in) cmd::remove(c);
   if (!*c->pending) free((void*)c->pending);  // else a few bytes are lost, which is better than a crash
   delete c;
@@ -238,22 +218,23 @@ static void readMail() {
   Mail m;
   for (int k = 0; k < 4 && xQueueReceive(inbox, &m, 0) == pdTRUE; k++) {
     int at = -1;
-    for (size_t i = 0; i < web.size(); i++) if (web[i]->fd == m.fd) at = i;
+    for (size_t i = 0; i < pages.size(); i++) if (pages[i]->fd == m.fd) at = i;
     if (m.kind == CLOSED || m.kind == OPENED) {
       if (at >= 0) drop(at);
       if (m.kind == CLOSED) continue;
       auto* c = new WebClient;
       c->fd = m.fd;
       c->gen = gens[m.fd & 63];
-      web.push_back(c);
+      pages.push_back(c);
       continue;
     }
     if (at >= 0 && m.text) {
-      WebClient* c = web[at];
+      WebClient* c = pages[at];
       if (c->in) cmd::run(*c, m.text);
       else if (!strncmp(m.text, "hello ", 6)) {
-        c->in = rightCode(m.text + 6);
-        greet(*c, c->in);
+        Tries& t = triesOf(c->fd);
+        c->in = t.right(m.text + 6);
+        greet(*c, c->in, t);
         if (c->in) cmd::add(c);
       } else c->line(">{\"error\":\"Say hello first\",\"code\":true}");
     }
@@ -261,12 +242,11 @@ static void readMail() {
   }
 }
 static void serverOff() {
-  if (!server) return;
-  httpd_stop(server);
-  server = nullptr;
+  for (auto* c : pages) web::hangUp(c->fd);  // the server may stay on for guests
+  web::phone(false);
   Mail m;
   while (xQueueReceive(inbox, &m, 0) == pdTRUE) free(m.text);
-  while (web.size()) drop(0);
+  while (pages.size()) drop(0);
 }
 
 // ---------------------------------------------------------------- Bluetooth: a serial-style service
@@ -375,8 +355,8 @@ static void bleMail(Mail& m) {
   if (!m.text) return;
   if (ble.in) cmd::run(ble, m.text);
   else if (!strncmp(m.text, "hello ", 6)) {
-    ble.in = rightCode(m.text + 6);
-    greet(ble, ble.in);
+    ble.in = overBle.right(m.text + 6);
+    greet(ble, ble.in, overBle);
     if (ble.in) cmd::add(&ble);
   } else ble.line(">{\"error\":\"Say hello first\",\"code\":true}");
 }
@@ -398,10 +378,11 @@ static void remember() {
 static void freshCode() { snprintf(code_, sizeof code_, "%06u", (unsigned)(esp_random() % 1000000)); }
 
 static void start() {
+  if (mode_ == HOTSPOT && net::guestsOn()) { paused = true; return; }  // guestsOff() starts it again
   net::quick(mode_ == HOME || mode_ == HOTSPOT);
   net::hold(mode_ == HOME);
   net::setHotspot(mode_ == HOTSPOT, hotName_, hotPass_);
-  if (mode_ == HOTSPOT) { dns.setErrorReplyCode(DNSReplyCode::NoError); dns.start(53, "*", IPAddress(192, 168, 4, 1)); serverOn(); }
+  if (mode_ == HOTSPOT) { dns.setErrorReplyCode(DNSReplyCode::NoError); dns.start(53, "*", WiFi.softAPIP()); web::phone(true); }
   bt::linkWanted(mode_ == BLUETOOTH);
 }
 static void stop() {
@@ -433,14 +414,16 @@ void begin() {
   if (mode_ != OFF) start();
 }
 Mode mode() { return mode_; }
-void setMode(Mode m) {
-  if (m == mode_) return;
+bool setMode(Mode m) {
+  if (m == HOTSPOT && net::guestsOn()) { ui::toast(NO_HOTSPOT, col::warn, 3000); return false; }
+  if (m == mode_) return true;
   delay(80);  // let the last answer out
   stop();
   mode_ = m;
   remember();
   paused = false;
   start();
+  return true;
 }
 void pause(bool on) {
   if (on == paused) return;
@@ -456,12 +439,13 @@ void pause(bool on) {
 void newCode() {
   freshCode();
   remember();
-  for (auto* c : web) httpd_sess_trigger_close(server, c->fd);
+  for (auto* c : pages) web::hangUp(c->fd);
   if (bleConn != 0xFFFF) NimBLEDevice::getServer()->disconnect(bleConn);
 }
 String host() {
+  if (paused) return "";
   if (mode_ == HOME) return net::connected() ? WiFi.localIP().toString() : String();
-  if (mode_ == HOTSPOT) return "192.168.4.1";
+  if (mode_ == HOTSPOT) return net::HOTSPOT_IP;
   return "";
 }
 String url() {
@@ -475,12 +459,12 @@ String hotPass() { return hotPass_; }
 int guests() { return mode_ == HOTSPOT && !paused ? WiFi.softAPgetStationNum() : 0; }
 int clients() {
   int n = ble.in;
-  for (auto* c : web) n += c->in;
+  for (auto* c : pages) n += c->in;
   return n;
 }
 bool active() {
   if (ble.in && ble.here()) return true;
-  for (auto* c : web) if (c->in && c->here()) return true;
+  for (auto* c : pages) if (c->in && c->here()) return true;
   return false;
 }
 int updating() { return updating_; }
@@ -488,7 +472,7 @@ int updating() { return updating_; }
 void tryHome(const String& ssid, const String& pass) {
   delay(80);
   net::join(ssid, pass);
-  if (mode_ != HOTSPOT) return;  // joined when it is next needed
+  if (mode_ != HOTSPOT || paused) return;  // joined when it is next needed
   net::hold(true);
   tryAt = millis();
 }
@@ -517,12 +501,12 @@ void poll() {
   Mail m;
   while (xQueuePeek(inbox, &m, 0) == pdTRUE && m.fd < 0) { xQueueReceive(inbox, &m, 0); bleMail(m); free(m.text); }
   readMail();
-  for (auto* c : web) if (!c->in && millis() - c->since > 60000) { c->since = millis(); httpd_sess_trigger_close(server, c->fd); }
+  for (auto* c : pages) if (!c->in && millis() - c->since > 60000) { c->since = millis(); web::hangUp(c->fd); }
   if (paused) return;
   if (mode_ == HOTSPOT) dns.processNextRequest();
   if (mode_ == HOME) {
     bool now = net::connected();
-    if (now) serverOn();
+    if (now) web::phone(true);
     if (now && !mdnsUp) { mdnsUp = MDNS.begin("tkit"); if (mdnsUp) MDNS.addService("http", "tcp", 80); }
     if (!now && mdnsUp) { MDNS.end(); mdnsUp = false; }
   }

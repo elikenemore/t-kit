@@ -1,0 +1,10 @@
+{
+  "name": "tkit-claude",
+  "private": true,
+  "description": "Makes web/claude.js: Claude inside the phone page. npm install && npm run build",
+  "scripts": { "build": "node build.mjs" },
+  "devDependencies": {
+    "@anthropic-ai/sdk": "1.25.0",
+    "esbuild": "0.28.2"
+  }
+}

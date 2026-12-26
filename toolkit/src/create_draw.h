@@ -1,9 +1,11 @@
 #pragma once
-// Pictures for the Create app. Angles are in degrees, 0 = up, clockwise.
+// Pictures for Create and Guest Wi-Fi. Angles are in degrees, 0 = up, clockwise.
 #include "core.h"
 
 namespace art {
 using G = TFT_eSprite;
+constexpr Icon after(int k) { return (Icon)((int)Icon::Door + k); }
+constexpr Icon FRIENDS = after(1), PENCIL = after(2), MASK = after(3), ROPE = after(4), BOLT = after(5), QUESTION = after(6), CROWN = after(7), GLOBE = after(8), WAYS = after(9);
 inline int px(float cx, float r, float deg) { return lroundf(cx + r * sinf(deg * DEG_TO_RAD)); }
 inline int py(float cy, float r, float deg) { return lroundf(cy - r * cosf(deg * DEG_TO_RAD)); }
 inline void line(G& g, float cx, float cy, float r1, float r2, float deg, float w, uint16_t c, uint16_t bg = col::bg) {
@@ -112,5 +114,55 @@ inline void pill(G& g, int x, int y, int w, int h, Icon i, Glyph k, const String
   if (k) glyph(g, k, x + 18, y + h / 2, 16, on ? c : col::dim, back);
   else ui::icon(g, i, x + 18, y + h / 2, 16, on ? c : col::dim, back);
   ui::text(g, s, x + 34, y + h / 2 - 8, on ? col::text : col::dim, 1);
+}
+
+// A list with signs on the left, and room for a picture beside it.
+struct Side { String title, value; Icon icon; uint16_t color; const char* cap = nullptr; uint8_t hearts = 0; };  // cap: a heading above this row
+struct SideList {
+  std::vector<Side> rows;
+  float scroll = NAN;
+  void clear() { rows.clear(); scroll = NAN; }
+  void draw(G& g, int sel, int w, int bottom = ui::BOTTOM) {
+    constexpr int H = 24, CAP = 17;
+    int selY = 0, total = 0;
+    for (size_t i = 0; i < rows.size(); i++) { if (rows[i].cap) total += CAP; if ((int)i == sel) selY = total; total += H; }
+    const int view = bottom - ui::TOP;
+    ui::ease(scroll, constrain(selY - (view - H) / 2, 0, max(0, total - view)), 70);
+    g.setViewport(0, ui::TOP, w + 10, view, false);  // wide lines go astray in a viewport with its own zero
+    int y = ui::TOP - lroundf(scroll);
+    for (size_t i = 0; i < rows.size(); i++) {
+      const Side& s = rows[i];
+      if (s.cap) { ui::text(g, s.cap, 10, y + 5, col::dim, 0); g.drawFastHLine(14 + ui::textW(g, s.cap, 0), y + 8, 60, col::panel2); y += CAP; }
+      if (y > ui::TOP - H && y < bottom) {
+        const bool on = (int)i == sel;
+        const uint16_t back = on ? ui::blend(col::panel, s.color, 80) : col::bg;
+        if (on) { g.fillRoundRect(4, y, w, H - 2, 5, back); g.fillRoundRect(4, y, 4, H - 2, 2, s.color); }
+        ui::icon(g, s.icon, 22, y + 11, 16, on ? s.color : ui::blend(col::dim, s.color, 150), back);
+        int right = w - 4;
+        if (s.hearts) { right -= ui::text(g, String(s.hearts), right, y + 3, col::text, 1, ui::R) + 9; ui::icon(g, Icon::Heart, right, y + 11, 12, rgb(251, 113, 133), back); right -= 10; }
+        if (s.value.length()) right -= ui::text(g, ui::fit(g, s.value, w / 2), right, y + 3, on ? col::text : col::dim, 1, ui::R) + 6;
+        ui::text(g, ui::fit(g, s.title, right - 38), 38, y + 3, on ? col::text : ui::blend(col::dim, col::text, 120));
+      }
+      y += H;
+    }
+    g.resetViewport();
+    const int th = max(12, view * view / max(total, 1));
+    if (total > view) g.fillRoundRect(w + 8, ui::TOP + (view - th) * constrain(scroll / (total - view), 0.0f, 1.0f), 3, th, 1, col::panel2);
+  }
+};
+// The picture on the right. lines: how much is written under it.
+inline void poster(G& g, Icon i, uint16_t c, const String& s, bool rings = true, int lines = 3, int h = 120) {
+  const int r = min(24, (h - lines * 17 - 14) / 2), y = 28 + (h - lines * 17 - 6) / 2;
+  g.fillRoundRect(184, 28, 132, h, 8, col::panel);
+  g.setViewport(184, 28, 132, h - lines * 17 - 3, false);
+  if (rings) for (int k = 0; k < 2; k++) {
+    const float f = fmodf(millis() / 2600.0f + k / 2.0f, 1);
+    const int q = r + 40 * f;
+    g.drawSmoothArc(250, y, q, q - 2, 0, 360, ui::blend(col::panel, c, 170 * (1 - f)), col::panel);
+  }
+  g.fillSmoothCircle(250, y, r, ui::blend(col::panel, c, 60), col::panel);
+  ui::icon(g, i, 250, y, r * 4 / 3, c, ui::blend(col::panel, c, 60));
+  g.resetViewport();
+  ui::paragraph(g, s, 192, 28 + h - lines * 17 - 2, 118, lines, col::text);
 }
 }  // namespace art

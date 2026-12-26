@@ -48,7 +48,7 @@ struct LightApp : App {
   TFT_eSprite* wheel = nullptr;
   // flashlight
   int torch = 0, torchLevel = 10;
-  uint8_t screenWas = 0;  // the owner's screen brightness while this app borrows it
+  uint8_t screenAt = 0, screenWas = 0;  // the screen brightness of this app (0 = the owner's) and the owner's while it is borrowed
   // mood lamp
   int mood = 0, minutes = 3;
   uint32_t endsAt = 0;    // 0 = no timer
@@ -176,10 +176,14 @@ struct LightApp : App {
   }
 
   // ---- pages
-  void screen(int level) {  // 0 = give the owner's setting back
-    if (level) { if (!screenWas) screenWas = settings.brightness; settings.brightness = level; }
-    else if (screenWas) { settings.brightness = screenWas; screenWas = 0; }
+  void screen(int level) { screenAt = level; }  // 0 = the owner's setting
+  // The main loop sets the backlight between background() and loop(). The setting is borrowed only there, so that nobody can save it.
+  void background() override {
+    if (!screenAt || screenWas) return;
+    screenWas = settings.brightness;
+    settings.brightness = screenAt;
   }
+  void giveBack() { if (screenWas) { settings.brightness = screenWas; screenWas = 0; } }
   void show(Page p) {
     if (invented) load();
     page = p;
@@ -246,6 +250,7 @@ struct LightApp : App {
     show(MENU);
   }
   void exit() override {
+    giveBack();
     show(MENU);
     leds::off();
     leds::setLevel(settings.ledLevel);
@@ -262,6 +267,7 @@ struct LightApp : App {
     dark = false;
   }
   void loop(const Input& in) override {
+    giveBack();
     if (in.back) { if (page == MENU) goHome(); else show(MENU); return; }
     if (in.any() && page != MENU && !invented) dirty = true;
     if (micOn && !demo) listen();

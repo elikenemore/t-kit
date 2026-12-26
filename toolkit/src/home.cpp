@@ -1,5 +1,7 @@
 // The home screen: apps on five shelves, six to a page.
 #include "core_internal.h"
+#include "extender.h"
+#include "guest.h"
 
 namespace home {
 static const char* const NAMES[] = {"Signals", "Connect", "Tools", "Play", "Mine"};
@@ -63,6 +65,10 @@ static void tile(TFT_eSprite& g, App* a, int x, int y, bool on) {
   if (!on) g.fillRoundRect(x, y, 102, 50, 6, bg);
   ui::icon(g, a->icon, x + 51, y + 17, 24, on ? a->color : ui::blend(col::dim, a->color, 170), bg);
   ui::text(g, ui::fit(g, a->title, 96), x + 51, y + 32, on ? col::text : col::dim, 1, ui::C);
+  if ((guest::on() && !strcmp(a->id, "guests")) || (extender::on() && !strcmp(a->id, "extend"))) {
+    g.fillRoundRect(x + 70, y + 5, 27, 14, 7, col::good);
+    ui::text(g, "ON", x + 84, y + 8, col::bg, 0, ui::C);
+  }
 }
 void draw(TFT_eSprite& g) {
   if (spots.empty()) layout();

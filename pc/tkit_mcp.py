@@ -89,7 +89,7 @@ def picture(settle=0.35):
 
 # ---------------------------------------------------------------- what may run without asking the owner
 QUIET = re.compile(r"^(info|apps|help|home|open|type|light|beep|say|i2c|files|file read|script list|wifi (scan|list)|link status|time|"
-                   r"set (bright|leds|volume|sleep|flip|clicks))\b")
+                   r"set (bright|leds|volume|sleep|flip|clicks)|settings wifi far( show)?$|radio play(?!.*://))\b")
 NEVER = re.compile(r"^(claude|ask|restart|sleep|link(?! status)|wifi(?! (scan|list))|set tz|file (write|remove)|script (save|remove)|"
                    r"battery off|settings (off|restart|reset|set|wifi (join|forget|guest)))\b")
 # What each app may be told freely: it looks, listens, or changes only itself. Every other command of an app asks the owner.
@@ -101,19 +101,27 @@ FREE = {
     "ir": "list brands listen save timers",
     "nfc": "read state last",
     "smart": "list look heard show page apps",
-    "create": "list status people notes texts preview",
+    "create": "list status preview",
+    "guests": "status people notes text preview",
+    "extend": "status preview",
+    "prank": "status names stop",
     "knob": "status",
     "sound": "level show spectrum tuner stop tone metronome note play claps",
     "clock": "status face hours timer stopwatch focus alarms alarm snooze stop weather",
     "battery": "status history page",
     "settings": "show zones clock about",
-    "radio": "status play pause stop picked favs fav genre country state near search more surprise sleep",
+    "radio": "status pause stop picked favs fav genre country state near search more surprise sleep",
     "lamp": "state fx color colour pale brightness on off flash mood dance",
     "game": "scores state play pause",
 }
 # In these a click can send something, switch something or turn the device off
-CLICK_ASKS = {"rf", "ir", "smart", "create", "knob", "nfc", "settings", "battery"}
-TURN_ASKS = {"smart", "create", "knob"}
+CLICK_ASKS = {"rf", "ir", "wifi", "ble", "smart", "create", "guests", "extend", "prank", "knob", "nfc", "link", "claude", "settings", "battery"}
+TURN_ASKS = {"ir", "smart", "create", "guests", "extend", "prank", "knob"}
+# In a Lua app: ways to hide a command, and web addresses that are at home or put together
+HIDES = re.compile(r"\b(_G|_ENV|__concat)\b|://(?!([\w-]+\.)+(?!local|lan|home|internal|box|arpa)[a-z]{2,}(?![\w.@-]))")
+# A command whose beginning can be read: cmd("..."), or cmd("..." .. more). \x22 is "
+CALL = re.compile(r"\bcmd\b(?=(?:\s*\(\s*(\x22[^\x22\\]*\x22|'[^'\\]*')"
+                  r"((?:\s*\.\.\s*(?:\x22[^\x22\\]*\x22|'[^'\\]*'|\w+(?:\.\w+|\[\w+\])*))*)\s*\))?)")
 
 
 def quiet(line):
@@ -127,10 +135,10 @@ def quiet(line):
 
 def sends(source):
     """Whether a Lua app may send something by itself: it runs a command that is not on the quiet list, or hides which one."""
-    if re.search(r"\b_(G|ENV)\b", source):
+    if HIDES.search(source):
         return True
-    for m in re.finditer(r"\bcmd\b(\s*\(?\s*([\"'])(.*?)\2)?", source):
-        if not m[3] or not quiet(m[3]):
+    for m in CALL.finditer(source):
+        if not m[1] or not quiet(m[1][1:-1] + ("://" if m[2] else "")):  # what is added later could be an address
             return True
     return False
 
@@ -182,13 +190,12 @@ def open_app(id: Annotated[str, Field(description="for example rf, ble, wifi, ir
 @mcp.tool(annotations=SAFE, meta=LOAD)
 def press(action: Literal["turn", "click", "hold", "back", "home"], n: Annotated[int, Field(ge=-50, le=50, description="steps for turn, minus is left")] = 1) -> Image:
     """Turns the knob, clicks or holds it, or presses the side button (back). Returns the new screen.
-    Where a press can send or switch something (rf, ir, smart, create, knob, nfc, settings, battery) the owner is asked first: use run_command there to look around."""
+    Where a press can send or switch something (rf, ir, wifi, ble, smart, create, guests, extend, prank, knob, nfc, link, claude, settings, battery) it is refused: use run_command there to look around and transmit to act."""
     line = "home" if action == "home" else f"key turn {n}" if action == "turn" else f"key {action}"
     app = cmd("info").get("app", "")     # fresh: the owner may have opened another one
     if action in ("click", "hold") and app in CLICK_ASKS or action == "turn" and app in TURN_ASKS:
-        ask_owner({"turn": "turn the knob", "click": "click", "hold": "hold the knob"}[action] + f" in {app}, which can switch or send something", line)
-    else:
-        cmd(line)
+        raise ToolError(f"In {app} a press can send or switch something. Use run_command to look around there and transmit to act, which asks the owner")
+    cmd(line)
     return picture()
 
 

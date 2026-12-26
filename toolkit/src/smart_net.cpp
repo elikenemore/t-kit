@@ -1,4 +1,4 @@
-// Sockets for the Smart home task. One rule: no wait that cannot be broken off, and the four search sockets are read during every wait,
+// Sockets for the Smart home task. One rule: no wait that cannot be broken off, and the five search sockets are read during every wait,
 // because each holds only six packets and a whole home answers at once.
 #include <WiFi.h>
 #include <esp_random.h>
@@ -13,7 +13,7 @@ bool background = false, answered = false;
 Link plainLink, safeLink;
 char* page = nullptr;
 size_t pageN = 0;
-static int asks[ASKS] = {-1, -1, -1, -1};
+static int asks[ASKS] = {-1, -1, -1, -1, -1};
 static uint8_t* packet = nullptr;  // 1500 bytes for one packet, then 1460 for a piece of an answer
 constexpr size_t PACKET = 1500, PIECE = 1460;
 
@@ -43,12 +43,18 @@ bool netOpen() {
   if (!packet) packet = (uint8_t*)heap_caps_malloc(PACKET + PIECE, MALLOC_CAP_SPIRAM);
   if (!page) page = (char*)heap_caps_malloc(PAGE, MALLOC_CAP_SPIRAM);
   if (!packet || !page) return false;
-  for (int i = 0; i < ASKS; i++) asks[i] = udp(i == ASK_GOVEE ? 4002 : 0);
+  for (int i = 0; i < ASK_TUYA; i++) asks[i] = udp(i == ASK_GOVEE ? 4002 : 0);
   if (asks[ASK_SSDP] >= 0) return true;
   netClose();
   return false;
 }
+void listenOn(uint16_t port) {
+  int& s = asks[ASK_TUYA];
+  if (s >= 0) ::close(s);
+  s = netReady() ? udp(port) : -1;
+}
 void netClose() {
+  tuyaDrop();
   plainLink.close();
   safeLink.close();
   for (int& s : asks) { if (s >= 0) ::close(s); s = -1; }
@@ -75,6 +81,7 @@ static void hear(int which) {
     if (which == ASK_SSDP) ssdpSaid(ip, (const char*)packet, n);
     else if (which == ASK_MDNS) mdnsSaid(ip, packet, n);
     else if (which == ASK_BULBS) bulbSaid(ip, ntohs(a.sin_port), packet, n);
+    else if (which == ASK_TUYA) tuyaSaid(ip, packet, n);
     else goveeSaid(ip, packet, n);
   }
 }

@@ -1,13 +1,12 @@
-// Create: Bluetooth devices this can pretend to be, and a Wi-Fi network of its own with a page for guests.
-// The sending is in create_ble.cpp, the web page in create_web.cpp and create_page.h, the pictures in create_draw.h.
+// Create: Bluetooth devices this can pretend to be, and a card that lets guests join the home Wi-Fi.
+// The sending is in create_ble.cpp, the pictures in create_draw.h. The guest network is an app of its own, app_guest.cpp.
 #include "apps.h"
 #include "create_ble.h"
 #include "create_draw.h"
-#include "create_web.h"
 
 namespace {
 using art::Glyph;
-enum Item : int8_t { REMOTE, SLIDES, WHEEL, PAD, MIDI, BUTTON, SENSOR, BEACON, OWN, GUEST, BOARD, BUZZER, POLL, DROP, CARD, ITEMS };  // the first nine are maker::Kind
+enum Item : int8_t { REMOTE, SLIDES, WHEEL, PAD, MIDI, BUTTON, SENSOR, BEACON, OWN, GUESTS, CARD, ITEMS };  // the first nine are maker::Kind
 struct Entry { const char *id, *title; Icon icon; uint16_t color; const char *what, *how; };
 const Entry LISTED[ITEMS] = {
     {"remote", "Phone remote", Icon::Phone, rgb(56, 189, 248), "Volume, music and a camera button", "Phone: Bluetooth settings, "},
@@ -15,17 +14,13 @@ const Entry LISTED[ITEMS] = {
     {"wheel", "Windows wheel", Icon::Knob, rgb(96, 165, 250), "A turning knob for a Windows PC", "PC: Bluetooth settings, add "},
     {"gamepad", "Gamepad", Icon::Game, rgb(167, 139, 250), "The knob is your steering wheel", "PC or Android: Bluetooth, "},
     {"midi", "MIDI knob", Icon::Music, rgb(244, 114, 182), "A knob and drum pads for music apps", "Inside your music app, pick "},
-    {"button", "Smart button", Icon::Home, rgb(45, 212, 191), "Starts things in Home Assistant", ""},
-    {"sensor", "Sensor", Icon::Sensor, rgb(74, 222, 128), "Sends battery, warmth and your count", ""},
-    {"beacon", "Beacon", Icon::Radio, rgb(251, 191, 36), "Calls out a web address or a place", ""},
-    {"own", "Your own device", Icon::Spark, rgb(232, 121, 249), "Your name, look and words", ""},
-    {"guest", "Guest network", Icon::Wifi, rgb(34, 211, 238), "Your own little Wi-Fi with a page", ""},
-    {"board", "Message board", Icon::Chat, rgb(250, 204, 21), "Guests leave notes on this screen", ""},
-    {"buzzer", "Buzzer game", Icon::Star, rgb(248, 113, 113), "Every phone is a buzzer", ""},
-    {"poll", "Quick poll", Icon::Chart, rgb(167, 139, 250), "Ask something and phones vote", ""},
-    {"drop", "Text drop", Icon::Tag, rgb(96, 165, 250), "Hand links and texts around", ""},
+    {"button", "Smart button", Icon::Home, rgb(45, 212, 191), "A button for a smart home with Home Assistant", ""},
+    {"sensor", "Sensor", Icon::Sensor, rgb(74, 222, 128), "Sends warmth and a count to Home Assistant", ""},
+    {"beacon", "Beacon", Icon::Radio, rgb(251, 191, 36), "Tells apps nearby a web link or a place", ""},
+    {"own", "Bluetooth name tag", Icon::Tag, rgb(232, 121, 249), "Your name and a message in Bluetooth lists", ""},
+    {"guests", "Guest Wi-Fi", art::FRIENDS, rgb(34, 211, 238), "Friends join, play and chat", ""},
     {"card", "Wi-Fi card", Icon::Key, rgb(74, 222, 128), "Guests scan it to join your Wi-Fi", ""}};
-const char* const NAMES[] = {"T-Kit Remote", "T-Kit Clicker", "T-Kit Wheel", "T-Kit Gamepad", "T-Kit MIDI", "T-Kit Button", "T-Kit Sensor", "T-Kit Beacon", "T-Kit Thing"};
+const char* const NAMES[] = {"T-Kit Remote", "T-Kit Clicker", "T-Kit Wheel", "T-Kit Gamepad", "T-Kit MIDI", "T-Kit Button", "T-Kit Sensor", "T-Kit Beacon", "T-Kit Tag"};
 constexpr char SAVED[] = "/create.json";
 
 struct Mode { const char* name; Icon icon; Glyph glyph; const char *turn, *click; };
@@ -33,35 +28,31 @@ const Mode MODES[] = {{"Volume", Icon::Speaker, art::NONE, "Volume", "Play"}, {"
 struct PadDrum { uint8_t note; const char* name; };
 const PadDrum DRUMS[] = {{36, "Kick"}, {38, "Snare"}, {42, "Hat"}, {46, "Open hat"}, {45, "Tom"}, {39, "Clap"}, {49, "Crash"}, {51, "Ride"}};
 const char* const STEER[] = {"Steering wheel", "Arrows", "Gas pedal"};
-const char* const SAYS[] = {"Nothing more", "Its battery", "A number", "A web address", "A short text"};
+const char* const SAYS[] = {"Nothing", "Its battery", "A number", "A web address", "A message"};
 const char* const EVENTS[] = {"Pressed", "Pressed twice", "Pressed 3 times", "Long press"};
 
 // The rows a set-up page can have
-enum Row : uint8_t { NAME, PAIRED, TALK, STEERING, CENTRE, CC, CHANNEL, CALLS, URL, MAJOR, MINOR, WITH_BATT, WITH_TEMP, WITH_NUM, LOOK, TELLS, WORDS, NUMBER, NET, PASS, NEWPASS, CARDNAME, CARDPASS, QUESTION, ANSWER1, ANSWER2, ANSWER3, ANSWER4, NEWVOTE, TITLE, HELLO };
-
-struct Side { String title, value; Icon icon; uint16_t color; const char* cap; };  // a row of the lists with a picture beside them
+enum Row : uint8_t { NAME, PAIRED, TALK, STEERING, CENTRE, CC, CHANNEL, CALLS, URL, MAJOR, MINOR, WITH_BATT, WITH_TEMP, WITH_NUM, LOOK, TELLS, WORDS, NUMBER, CARDNAME, CARDPASS };
 
 struct CreateApp : App {
-  CreateApp() : App("create", "Create", "Make Bluetooth devices and Wi-Fi networks", Icon::Plus, rgb(45, 212, 191)) {}
-  enum Page : uint8_t { MENU, SETUP, LIVE, HUB, JOIN, NOTES, GAME, VOTES, TEXTS, READ, PHONES, WELCOME, WCARD } page = MENU;
+  CreateApp() : App("create", "Create", "Be a remote, a gamepad or a name tag", Icon::Plus, rgb(45, 212, 191)) {}
+  enum Page : uint8_t { MENU, SETUP, LIVE, WCARD } page = MENU;
 
   // what is saved
   String name[maker::KINDS];
   int talkMin = 10, steer = 0, cc = 1, channel = 1, major = 1, minor = 1, look = 0, tells = 4, ownNumber = 7, counter = 0;
   bool centre = true, beaconWeb = true, withBatt = true, withTemp = true, withNum = true;
   uint8_t uuid[16] = {};
-  String url, words, netName, netPass, cardName, cardPass;
-  String airName, airPass;  // what the running network uses, a change counts from the next start
+  String url, words, cardName, cardPass;
 
   // where we are
-  int sel = 0, hubSel = 0, kind = -1, setupFor = 0, demo = 0;
-  float scroll = NAN;
-  std::vector<Side> side;
+  int sel = 0, kind = -1, setupFor = 0, demo = 0;
+  art::SideList side;
   ui::List list;
   std::vector<uint8_t> rows;
   ui::TextEntry entry;
   bool editing = false, changed = false, dirty = false;
-  Page setupBack = MENU, afterJoin = HUB;
+  Page setupBack = MENU;
 
   // a Bluetooth device at work
   int mode = 0, lastLink = 0, fakeLink = 0, part = 0;
@@ -81,18 +72,13 @@ struct CreateApp : App {
   std::vector<Past> past;
   maker::Packet aired;                        // what was last sent out
 
-  // the guest network
-  int step = 0, at = 0, readTop = 0, readLines = 0, cardOf = 0;
-  bool showPass = false, askStop = false;
-  float slideIn = 0, share[guest::OPTIONS] = {};
-  uint32_t newAt = 0;
-  uint16_t newColor = 0;
-  std::vector<guest::Phone> crowd;
-  uint32_t crowdAt = 0;
+  int step = 0, cardOf = 0;                   // the code of the beacon is shown, and whose Wi-Fi is on the card
+  bool showPass = false;
 
-  uint16_t tint() const { return page == MENU ? color : page == SETUP ? LISTED[setupFor].color : page == LIVE ? LISTED[max(kind, 0)].color : page == WCARD ? LISTED[CARD].color : page == NOTES ? LISTED[BOARD].color : page == GAME ? LISTED[BUZZER].color : page == VOTES ? LISTED[POLL].color : page == TEXTS || page == READ ? LISTED[DROP].color : LISTED[GUEST].color; }
+  uint16_t tint() const { return page == MENU ? color : LISTED[page == SETUP ? setupFor : page == LIVE ? max(kind, 0) : (int)CARD].color; }
+  static const char* heading(int k) { return k == OWN ? "Name tag" : LISTED[k].title; }  // the long name does not fit up there
   int fps() override { return page == LIVE ? 40 : 30; }
-  bool keepAwake() override { return maker::running() || guest::on() || demo; }
+  bool keepAwake() override { return maker::running() || demo; }
 
   // ------------------------------------------------------------ saved choices
   static String clean(const String& s, size_t most) {  // names go into QR codes and packets
@@ -101,27 +87,11 @@ struct CreateApp : App {
     o.trim();
     return o;
   }
-  static String flat(String s) { s.replace('\n', ' '); s.replace('\t', ' '); return ui::ascii(s); }
-  static String lined(const String& s) {  // as ui::ascii, but new lines stay
-    String o;
-    for (int from = 0, nl; ; from = nl + 1) {
-      nl = s.indexOf('\n', from);
-      o += flat(nl < 0 ? s.substring(from) : s.substring(from, nl));
-      if (nl < 0) return o;
-      o += '\n';
-    }
-  }
-  static String newPass() {  // easy to read out: no l, 1, o or 0
-    static const char SET[] = "abcdefghjkmnpqrstuvwxyz23456789";
-    String s;
-    for (int i = 0; i < 10; i++) s += SET[esp_random() % (sizeof SET - 1)];
-    return s;
-  }
   static int nameMax(int k) { return k == BUTTON ? 14 : 20; }
   void load() {
     JsonDocument d;
     store::load(SAVED, d);
-    for (int i = 0; i < maker::KINDS; i++) { name[i] = clean(d["names"][i] | "", nameMax(i)); if (!name[i].length()) name[i] = NAMES[i]; }
+    for (int i = 0; i < maker::KINDS; i++) { name[i] = clean(d["names"][i] | "", nameMax(i)); if (!name[i].length() || (i == OWN && name[i] == "T-Kit Thing")) name[i] = NAMES[i]; }
     auto num = [&](const char* k, int def, int lo, int hi) { return constrain(d[k] | def, lo, hi); };
     talkMin = num("talk", 10, 1, 180); steer = num("steer", 0, 0, 2); cc = num("cc", 1, 0, 127); channel = num("channel", 1, 1, 16);
     major = num("major", 1, 0, 65535); minor = num("minor", 1, 0, 65535); look = num("look", 0, 0, maker::LOOK_N - 1);
@@ -130,9 +100,6 @@ struct CreateApp : App {
     withBatt = d["batt"] | true; withTemp = d["temp"] | true; withNum = d["num"] | true;
     url = clean2(d["url"] | "https://example.com", 60);
     words = clean2(d["words"] | "Hello from my desk", 27);
-    netName = clean(d["net"] | "T-Kit Guest", 31);
-    netPass = clean2(d["pass"] | "", 32);
-    if (netPass.length() < 8) { netPass = newPass(); dirty = true; }
     cardName = clean2(d["card"] | "", 32); cardPass = clean2(d["cardpass"] | "", 63);
     String u = d["uuid"] | "";
     if (u.length() == 32) for (int i = 0; i < 16; i++) uuid[i] = strtol(u.substring(i * 2, i * 2 + 2).c_str(), nullptr, 16);
@@ -152,7 +119,7 @@ struct CreateApp : App {
     d["talk"] = talkMin; d["steer"] = steer; d["cc"] = cc; d["channel"] = channel; d["major"] = major; d["minor"] = minor;
     d["look"] = look; d["tells"] = tells; d["own"] = ownNumber; d["counter"] = counter; d["sel"] = sel;
     d["centre"] = centre; d["web"] = beaconWeb; d["batt"] = withBatt; d["temp"] = withTemp; d["num"] = withNum;
-    d["url"] = url; d["words"] = words; d["net"] = netName; d["pass"] = netPass; d["card"] = cardName; d["cardpass"] = cardPass;
+    d["url"] = url; d["words"] = words; d["card"] = cardName; d["cardpass"] = cardPass;
     char u[33];
     for (int i = 0; i < 16; i++) snprintf(u + i * 2, 3, "%02x", uuid[i]);
     d["uuid"] = u;
@@ -162,7 +129,6 @@ struct CreateApp : App {
   // ------------------------------------------------------------ coming and going
   void enter() override {
     load();
-    guest::begin();
     toMenu();
   }
   void exit() override {
@@ -170,15 +136,13 @@ struct CreateApp : App {
     stopAll();
     if (demo) endDemo();
     save();
-    guest::end();
-    side = {}; list = {}; rows = {}; past = {}; crowd = {}; aired = {};
+    side = {}; list = {}; rows = {}; past = {}; aired = {};
     leds::off();
   }
-  void background() override { maker::poll(); guest::poll(); }  // also while something is being typed
+  void background() override { maker::poll(); }  // also while something is being typed
   void stopAll() {
     if (noteOn >= 0) endNote();
     maker::stop();
-    if (guest::on()) guest::close();
     kind = -1;
     shootAt = 0;
     leds::off();
@@ -187,34 +151,15 @@ struct CreateApp : App {
     demo = 0;
     dirty = false;
     load();
-    guest::end();
-    guest::pretend(false);
-    guest::begin();
   }
   void toMenu() {
     if (demo) endDemo();
     page = MENU;
     kind = -1;
-    scroll = NAN;
-    askStop = false;
     side.clear();
-    for (int i = 0; i < ITEMS; i++) side.push_back({LISTED[i].title, "", LISTED[i].icon, LISTED[i].color, i == 0 ? "BLUETOOTH" : i == GUEST ? "WI-FI" : nullptr});
+    for (int i = 0; i < ITEMS; i++) side.rows.push_back({LISTED[i].title, "", LISTED[i].icon, LISTED[i].color, i == 0 ? "BLUETOOTH" : i == GUESTS ? "WI-FI" : nullptr});
     leds::off();
   }
-  void toHub() {
-    page = HUB;
-    scroll = NAN;
-    askStop = false;
-    side.clear();
-    auto add = [&](const char* t, Icon i, uint16_t c) { side.push_back({t, "", i, c, nullptr}); };
-    add("Join", Icon::Wifi, LISTED[GUEST].color);
-    for (int i = BOARD; i <= DROP; i++) add(LISTED[i].title, LISTED[i].icon, LISTED[i].color);
-    add("Welcome page", Icon::Home, rgb(251, 146, 60));
-    add("Who is here", Icon::Phone, rgb(74, 222, 128));
-    add("Name, password", Icon::Gear, col::dim);
-    add("Switch it off", Icon::Door, col::bad);
-  }
-  bool netUp() { return guest::on() || demo; }
 
   // ------------------------------------------------------------ Bluetooth: starting, and what goes out
   maker::Packet packet() {
@@ -232,7 +177,7 @@ struct CreateApp : App {
     return p;  // the button only sends when it is pressed
   }
   int link() { return !demo ? maker::link() : fakeLink == 1 && kind > MIDI ? 0 : fakeLink; }  // for those 1 only means: in the air
-  void go(int k) {  // opens the page of a device. Beacons and your own device wait for one more click
+  void go(int k) {  // opens the page of a device. The beacon and the name tag wait for one more click
     kind = k;
     page = LIVE;
     mode = part = timer = steerAt = turnSum = taps = 0;
@@ -256,7 +201,7 @@ struct CreateApp : App {
     aired = {};
     return ok;
   }
-  void refresh(uint32_t every) {  // news for the sensor and your own device
+  void refresh(uint32_t every) {  // news for the sensor and the name tag
     if (demo || !maker::running() || millis() - sentAt < every) return;
     sentAt = millis();
     maker::Packet p = packet();
@@ -334,30 +279,26 @@ struct CreateApp : App {
   }
   void loop(const Input& in) override {
     if (entry.handle(in)) return;
-    news();
     switch (page) {
       case MENU: return menu(in);
       case SETUP: return setup(in);
       case LIVE: return live(in);
-      default: return network(in);
+      case WCARD: return card(in);
     }
   }
   void menu(const Input& in) {
     if (in.back) return goHome();
     move(in, sel, ITEMS);
     if (in.turn) dirty = true;
-    if (in.hold) {
-      if (sel == CARD || sel <= OWN || sel == GUEST || sel == POLL) openSetup(sel, MENU);
-      else openSetup(GUEST, MENU);
-    }
-    if (in.click) startItem(sel);
+    if (in.click || (in.hold && sel == GUESTS)) return startItem(sel);
+    if (in.hold) openSetup(sel, MENU);
   }
   void startItem(int i) {
     sel = i;
     sfx::tick();
     if (i <= OWN) go(i);
     else if (i == CARD) { page = WCARD; showPass = false; cardOf = settings.ssid.length() ? 0 : 1; }
-    else openNet(i);
+    else { save(); openApp("guests"); }
   }
   static void move(const Input& in, int& v, int n) {
     int was = v;
@@ -421,10 +362,10 @@ struct CreateApp : App {
         if (in.hold) openSetup(SENSOR, LIVE);
         refresh(250);
         break;
-      default:  // beacon and your own device
+      default:  // the beacon and the name tag
         if (in.click) toggle();
         if (in.hold) openSetup(kind, LIVE);
-        if (kind == OWN) { int n = maker::explain(packet()).size(); move(in, part, n); refresh(1000); }
+        if (kind == OWN) { move(in, part, maker::explain(packet()).size() + 1); refresh(1000); }
         else if (in.turn && beaconWeb) { step = !step; sfx::tick(); }
     }
     String s;
@@ -519,9 +460,7 @@ struct CreateApp : App {
     if (what <= OWN && what != BEACON) add({NAME});
     if (what == OWN) { add({LOOK, TELLS}); if (tells == 2) add({NUMBER}); if (tells == 3) add({URL}); if (tells == 4) add({WORDS}); }
     if (what <= MIDI) add({PAIRED});
-    if (what == GUEST) add({NET, PASS, NEWPASS, TITLE, HELLO});
     if (what == CARD) add({CARDNAME, CARDPASS});
-    if (what == POLL) add({QUESTION, ANSWER1, ANSWER2, ANSWER3, ANSWER4, NEWVOTE});
     values();
     sfx::tick();
   }
@@ -543,8 +482,7 @@ struct CreateApp : App {
   bool* yesNo(uint8_t r) { return r == CENTRE ? &centre : r == WITH_BATT ? &withBatt : r == WITH_TEMP ? &withTemp : r == WITH_NUM ? &withNum : nullptr; }
   void values() {
     static const char* const LABEL[] = {"Name", "Forget paired devices", "Length of the talk", "The knob is a", "Lets go by itself", "Knob controls", "Channel", "It calls out", "Web address", "Place number", "Spot number",
-                                        "Tell the battery", "Tell the temperature", "Tell my count", "Looks like", "Also tells", "The text", "The number", "Network name", "Password", "Make a new password", "Network name", "Password",
-                                        "Question", "Answer 1", "Answer 2", "Answer 3", "Answer 4", "Start the vote again", "Welcome title", "Welcome text"};
+                                        "Tell the battery", "Tell the temperature", "Tell my count", "Shown as", "Also says", "Message", "Number", "Network name", "Password"};
     int keep = list.sel;
     list.items.clear();
     for (uint8_t r : rows) {
@@ -557,15 +495,8 @@ struct CreateApp : App {
       else if (r == CALLS) v = beaconWeb ? "A web address" : "A place (iBeacon)";
       else if (r == URL) v = url;
       else if (r == WORDS) v = words;
-      else if (r == NET) v = netName;
-      else if (r == PASS) v = netPass;
       else if (r == CARDNAME) v = cardName;
       else if (r == CARDPASS) v = cardPass.length() ? "saved" : "none";
-      else if (r >= QUESTION && r <= HELLO && r != NEWVOTE && guest::st()) {
-        guest::Lock l;
-        guest::State& s = *guest::st();
-        v = ui::ascii(r == QUESTION ? s.question : r == TITLE ? s.title : r == HELLO ? s.hello : r - ANSWER1 < s.optionN ? s.options[r - ANSWER1] : "");
-      }
       list.add(LABEL[r], v);
     }
     list.sel = keep;
@@ -589,7 +520,6 @@ struct CreateApp : App {
       save();
       sfx::tick();
       if (setupBack != LIVE) {
-        if (setupFor == GUEST && guest::on() && (netName != airName || netPass != airPass)) ui::toast("A new name counts from the next start", col::dim, 2600);
         if (setupBack == MENU) toMenu(); else page = setupBack;
         return;
       }
@@ -611,14 +541,11 @@ struct CreateApp : App {
       ui::toast("Forgotten. Remove it on the phone too", col::good, 2600);
       return values();
     }
-    if (r == NEWPASS) { netPass = newPass(); changed = dirty = true; sfx::ok(); return values(); }
-    if (r == NEWVOTE) { guest::ask(question().c_str(), {}); ui::toast("All votes cleared"); sfx::ok(); return; }
     ask(r);
   }
-  String question() { guest::Lock l; return guest::st()->question; }
   void ask(uint8_t r) {
-    String was = r == NAME ? name[setupFor] : r == URL ? url : r == WORDS ? words : r == NET ? netName : r == PASS ? netPass : r == CARDNAME ? cardName : r == CARDPASS ? cardPass : list.items[list.sel].value;
-    int most = r == NAME ? nameMax(setupFor) : r == URL ? 60 : r == WORDS ? 27 : r == NET ? 31 : r == PASS ? 32 : r == CARDPASS ? 63 : r == QUESTION ? 80 : r == HELLO ? 200 : 32;
+    String was = r == NAME ? name[setupFor] : r == URL ? url : r == WORDS ? words : r == CARDNAME ? cardName : cardPass;
+    int most = r == NAME ? nameMax(setupFor) : r == URL ? 60 : r == WORDS ? 27 : r == CARDPASS ? 63 : 32;
     entry.open(list.items[list.sel].label, was, most, [this, r](const String& s) {
       String why = set(r, s);
       if (why.length()) { ui::toast(why, col::bad, 2600); sfx::err(); }
@@ -635,243 +562,35 @@ struct CreateApp : App {
       url = s;
     }
     else if (r == WORDS) words = s.substring(0, 27);
-    else if (r == NET) { s = clean(s, 31); if (!s.length()) return "A name needs a letter"; netName = s; }
-    else if (r == PASS) { if (s.length() < 8) return "At least 8 characters"; netPass = s.substring(0, 32); }
     else if (r == CARDNAME) cardName = s.substring(0, 32);
     else if (r == CARDPASS) { if (s.length() && s.length() < 8) return "At least 8 characters"; cardPass = s.substring(0, 63); }
-    else if (guest::st()) {
-      guest::Lock l;
-      guest::State& g = *guest::st();
-      if (r == TITLE) guest::copy(g.title, sizeof g.title, s.c_str());
-      else if (r == HELLO) guest::copy(g.hello, sizeof g.hello, s.c_str());
-      else if (r == QUESTION) guest::copy(g.question, sizeof g.question, s.c_str());
-      else {
-        int i = r - ANSWER1;
-        if (s.length()) { i = min(i, g.optionN); guest::copy(g.options[i], sizeof g.options[i], s.c_str()); if (i == g.optionN) g.optionN++; }
-        else if (i < g.optionN && g.optionN > 2) { memmove(g.options[i], g.options[i + 1], sizeof g.options[0] * (g.optionN - i - 1)); g.optionN--; for (auto& p : g.players) p.vote = -1; }
-      }
-      guest::touched(!demo);
-      return "";
-    }
     dirty = true;
     return "";
   }
 
-  // ------------------------------------------------------------ the guest network
-  bool openNet(int what) {
-    guest::Act a = what == BOARD ? guest::BOARD : what == BUZZER ? guest::BUZZER : what == POLL ? guest::POLL : what == DROP ? guest::DROP : guest::WELCOME;
-    if (!guest::st()) { ui::toast("Not enough memory", col::bad); return false; }
-    askStop = false;
-    guest::show(a);
-    afterJoin = what == BOARD ? NOTES : what == BUZZER ? GAME : what == POLL ? VOTES : what == DROP ? TEXTS : HUB;
-    if (!guest::on()) { airName = netName; airPass = netPass; }
-    if (!demo && !guest::open(netName, netPass)) { ui::toast("The network did not start", col::bad); sfx::err(); return false; }
-    maker::stop();
-    hubSel = a == guest::WELCOME ? 0 : what - GUEST;
-    step = 0;
-    page = JOIN;
-    crowdAt = 0;
-    sfx::ok();
-    return true;
-  }
-  void closeNet() {
-    if (!demo) { guest::close(); save(); }
-    toMenu();
-  }
-  void goTo(Page p) {
-    page = p;
-    at = 0;
-    slideIn = 0;
-    guest::Lock l;
-    if (p == NOTES) at = max(0, guest::st()->noteN - 1);
-  }
-  void news() {  // what the phones did
-    if (demo || !guest::on()) return;
-    if (millis() - crowdAt > 1500) {
-      size_t was = crowd.size();
-      crowd = guest::phones();
-      crowdAt = millis();
-      if (crowd.size() > was) { sfx::tone(880, 40, 0.5f); noteActivity(); }
-    }
-    guest::Event e;
-    while (guest::nextEvent(e)) {
-      static const char* const WHAT[] = {"name", "note", "buzz", "vote", "text"};
-      String who = ui::ascii(e.who), text = ui::ascii(e.text);
-      tell(WHAT[e.what], who, text);
-      noteActivity();
-      newAt = millis();
-      newColor = guest::COLORS[e.color & 7];
-      if (e.what == guest::Event::NAME) ui::toast(who + " is here", newColor);
-      if (e.what == guest::Event::NOTE) {
-        if (page == NOTES) { guest::Lock l; at = guest::st()->noteN - 1; slideIn = 1; }
-        else ui::toast(who + ": " + text, newColor, 2600);
-        sfx::ok();
-      }
-      if (e.what == guest::Event::TEXT) { if (page != TEXTS) ui::toast(who + " left a text", newColor); sfx::ok(); }
-      if (e.what == guest::Event::VOTE) sfx::tone(990, 30, 0.4f);
-      if (e.what == guest::Event::BUZZ) { sfx::tone(660, 90, 0.8f); sfx::tone(990, 160, 0.8f); if (page != GAME) page = GAME; }
-    }
-    if (millis() - ledAt < 40) return;
-    ledAt = millis();
-    uint32_t age = millis() - newAt;
-    guest::Round r = guest::st()->round;
-    if (r == guest::BUZZED) { guest::Lock l; if (guest::st()->buzzN) leds::fill565(guest::COLORS[guest::st()->players[guest::st()->order[0]].color & 7], 220); }
-    else if (r == guest::OPEN) { leds::fill(0, 0, 0); leds::set(millis() / 90 % LED_COUNT, 255, 255, 255); }
-    else leds::fill565(newColor, newAt && age < 700 ? 200 - age * 200 / 700 : 0);
-    leds::show();
-  }
-  const String& onName() { return demo || !guest::on() ? netName : airName; }
-  const String& onPass() { return demo || !guest::on() ? netPass : airPass; }
-  int here() { return demo ? 3 : crowd.size(); }
-
-  void network(const Input& in) {
-    if (demo && in.back) return toMenu();
-    guest::State* s = guest::st();
-    if (page == WCARD) {
-      if (in.back) return toMenu();
-      if (in.turn) { int was = cardOf; cardOf = in.turn > 0; if (was != cardOf) { showPass = false; sfx::tick(); } }
-      if (in.hold) return openSetup(CARD, WCARD);
-      if (in.click && cardSsid().length()) { showPass = !showPass; sfx::tick(); }
-      return;
-    }
-    if (askStop) {  // are you sure?
-      if (in.click) return closeNet();
-      if (in.back || in.hold) { askStop = false; sfx::tick(); }
-      return;
-    }
-    switch (page) {
-      case HUB: {
-        move(in, hubSel, side.size());
-        if (in.back) { if (here()) { askStop = true; sfx::tick(); return; } return closeNet(); }
-        if (!in.click) return;
-        sfx::tick();
-        if (hubSel == 0) { page = JOIN; step = 0; afterJoin = HUB; }
-        if (hubSel >= 1 && hubSel <= 4) { guest::show((guest::Act)hubSel); static const Page TO[] = {NOTES, GAME, VOTES, TEXTS}; goTo(TO[hubSel - 1]); }
-        if (hubSel == 5) { guest::show(guest::WELCOME); page = WELCOME; }
-        if (hubSel == 6) { page = PHONES; list.clear(); }
-        if (hubSel == 7) openSetup(GUEST, HUB);
-        if (hubSel == 8) { if (here()) askStop = true; else closeNet(); }
-        return;
-      }
-      case JOIN:
-        if (in.back) return toHub();
-        if (in.turn) { int was = step; step = in.turn > 0; if (was != step) sfx::tick(); }
-        if (in.click) { sfx::tick(); if (!step) step = 1; else if (afterJoin == HUB) toHub(); else goTo(afterJoin); }
-        return;
-      case NOTES: {
-        if (in.back) return toHub();
-        int n = s->noteN;
-        int was = at;
-        move(in, at, n);
-        if (at != was) slideIn = at > was ? 1 : -1;
-        if (in.click) entry.open("Your note", "", 200, [this](const String& t) { if (t.length()) { guest::addNote("Host", t.c_str(), 6); guest::Lock l; at = guest::st()->noteN - 1; slideIn = 1; } });
-        if (in.hold && n) { guest::removeNote(at); at = constrain(at, 0, max(0, n - 2)); ui::toast("Note removed", col::dim); }
-        return;
-      }
-      case GAME: {
-        if (in.back) return toHub();
-        guest::Round r = s->round;
-        if (in.click) {
-          if (r == guest::CLOSED) { guest::openBuzzers(); sfx::tone(1320, 120, 0.7f); }
-          else if (r == guest::OPEN) { guest::Lock l; s->round = guest::CLOSED; guest::touched(false); sfx::tick(); }
-          else point(true);
-        }
-        if (in.hold) {
-          if (r == guest::BUZZED) point(false);
-          else if (r == guest::CLOSED) { guest::Lock l; for (auto& p : s->players) p.score = 0; guest::touched(false); ui::toast("All back to zero"); }
-        }
-        return;
-      }
-      case VOTES:
-        if (in.back) return toHub();
-        if (in.click) { guest::ask(question().c_str(), {}); ui::toast("New vote"); sfx::ok(); }
-        if (in.hold) openSetup(POLL, VOTES);
-        return;
-      case TEXTS: {
-        if (in.back) return toHub();
-        int n = s->textN;
-        list.items.clear();
-        { guest::Lock l; for (int i = n - 1; i >= 0; i--) list.add(flat(String(s->texts[i].data).substring(0, 60)), ui::ascii(s->texts[i].name)); }
-        int i = list.handle(in);
-        if (in.hold && n) { guest::removeText(n - 1 - list.sel); ui::toast("Text removed", col::dim); }
-        else if (i >= 0) { at = n - 1 - i; readTop = 0; step = 0; page = READ; sfx::tick(); }
-        return;
-      }
-      case READ: {
-        if (in.back) { page = TEXTS; return; }
-        readTop = constrain(readTop + in.turn, 0, max(0, readLines - 7));
-        if (in.click) { step = !step; sfx::tick(); }
-        return;
-      }
-      case PHONES: if (in.back || in.click) toHub(); return;
-      case WELCOME:
-        if (in.back) return toHub();
-        if (in.click || in.hold) { setupFor = GUEST; list.clear(); rows = {(uint8_t)(in.click ? TITLE : HELLO)}; values(); ask(rows[0]); }
-        return;
-      default: return;
-    }
-  }
-  void point(bool right) {
-    String who = ui::ascii(guest::judge(right));
-    if (right) { sfx::tone(880, 80, 0.7f); sfx::tone(1320, 160, 0.7f); ui::toast("One point for " + who); }
-    else { sfx::err(); if (who.length()) ui::toast(who + " is next", col::warn); }
+  void card(const Input& in) {
+    if (in.back) return toMenu();
+    if (in.turn) { int was = cardOf; cardOf = in.turn > 0; if (was != cardOf) { showPass = false; sfx::tick(); } }
+    if (in.hold) return openSetup(CARD, WCARD);
+    if (in.click && cardSsid().length()) { showPass = !showPass; sfx::tick(); }
   }
 
-  // ------------------------------------------------------------ drawing: lists with a picture beside them
-  void sideList(TFT_eSprite& g, int at_, int w) {
-    constexpr int H = 24, CAP = 17;
-    int y = 0, selY = 0, total = 0;
-    for (size_t i = 0; i < side.size(); i++) { if (side[i].cap) total += CAP; if ((int)i == at_) selY = total; total += H; }
-    int view = ui::BOTTOM - ui::TOP;
-    float want = constrain(selY - (view - H) / 2, 0, max(0, total - view));
-    ui::ease(scroll, want, 70);
-    g.setViewport(0, ui::TOP, w + 10, view, false);  // wide lines go astray in a viewport with its own zero
-    y = ui::TOP - lroundf(scroll);
-    for (size_t i = 0; i < side.size(); i++) {
-      if (side[i].cap) { ui::text(g, side[i].cap, 10, y + 5, col::dim, 0); g.drawFastHLine(14 + ui::textW(g, side[i].cap, 0), y + 8, 60, col::panel2); y += CAP; }
-      if (y > ui::TOP - H && y < ui::BOTTOM) {
-        bool on = (int)i == at_;
-        uint16_t back = on ? ui::blend(col::panel, side[i].color, 80) : col::bg;
-        if (on) { g.fillRoundRect(4, y, w, H - 2, 5, back); g.fillRoundRect(4, y, 4, H - 2, 2, side[i].color); }
-        ui::icon(g, side[i].icon, 22, y + 11, 16, on ? side[i].color : ui::blend(col::dim, side[i].color, 150), back);
-        int vw = side[i].value.length() ? ui::text(g, side[i].value, w - 4, y + 3, on ? col::text : col::dim, 1, ui::R) + 6 : 0;
-        ui::text(g, ui::fit(g, side[i].title, w - 44 - vw), 38, y + 3, on ? col::text : ui::blend(col::dim, col::text, 120));
-      }
-      y += H;
-    }
-    g.resetViewport();
-    int th = max(12, view * view / total);
-    if (total > view) g.fillRoundRect(w + 8, ui::TOP + (view - th) * constrain(scroll / (total - view), 0.0f, 1.0f), 3, th, 1, col::panel2);
-  }
-  void poster(TFT_eSprite& g, Icon i, uint16_t c, const String& s, bool rings = true) {  // the picture on the right
-    g.fillRoundRect(184, 28, 132, 120, 8, col::panel);
-    g.setViewport(184, 28, 132, 66, false);
-    if (rings) for (int k = 0; k < 2; k++) {
-      float f = fmodf(millis() / 2600.0f + k / 2.0f, 1);
-      int r = 24 + 40 * f;
-      g.drawSmoothArc(250, 62, r, r - 2, 0, 360, ui::blend(col::panel, c, 170 * (1 - f)), col::panel);
-    }
-    g.fillSmoothCircle(250, 62, 24, ui::blend(col::panel, c, 60), col::panel);
-    ui::icon(g, i, 250, 62, 32, c, ui::blend(col::panel, c, 60));
-    g.resetViewport();
-    ui::paragraph(g, s, 192, 95, 118, 3, col::text);
-  }
-
+  // ------------------------------------------------------------ drawing
   void draw(TFT_eSprite& g) override {
     if (entry.active()) return entry.draw(g, tint());
     switch (page) {
       case MENU:
         ui::header(g, title, color);
-        sideList(g, sel, 168);
-        poster(g, LISTED[sel].icon, LISTED[sel].color, LISTED[sel].what);
-        return ui::footer(g, "Choose", sel == CARD || sel == BEACON || sel == OWN ? "Open" : "Start", "Home", "Set up");
+        side.draw(g, sel, 168);
+        art::poster(g, LISTED[sel].icon, LISTED[sel].color, LISTED[sel].what);
+        return ui::footer(g, "Choose", sel >= BEACON ? "Open" : "Start", "Home", sel == GUESTS ? "" : "Set up");
       case SETUP:
-        ui::header(g, setupFor == GUEST ? "Guest network" : LISTED[setupFor].title, tint());
-        list.draw(g, tint(), ui::TOP + 2, ui::BOTTOM - ui::TOP);
+        ui::header(g, heading(setupFor), tint());
+        list.draw(g, tint(), ui::TOP + 2, ui::BOTTOM - ui::TOP - (setupFor == OWN ? 24 : 0));
+        if (setupFor == OWN) ui::text(g, "Anyone nearby can read these", 160, 133, col::dim, 1, ui::C);
         return ui::footer(g, editing ? "Change" : "Move", editing ? "Done" : "Change", "Back");
       case LIVE: return drawLive(g);
       case WCARD: return drawCard(g);
-      default: return drawNet(g);
     }
   }
 
@@ -879,14 +598,14 @@ struct CreateApp : App {
   void strip(TFT_eSprite& g) {  // one line at the bottom: is anybody there, and if not, how
     uint16_t c = tint();
     int l = link(), y = 131;
-    bool quiet = kind == BUTTON || kind == BEACON || kind == OWN || kind == SENSOR;
+    bool quiet = kind >= BUTTON;
     String s;
     uint16_t dot = l == 2 ? col::good : l == 1 ? col::warn : c;
     if (l == 2) s = kind == SENSOR || kind == OWN ? "Somebody is reading it" : "Connected";
     else if (l == 1) s = "Say yes to pairing on the other side";
-    else if (kind == BUTTON) s = maker::sending() || (demo && millis() - ringAt < 1000) ? "Sending ..." : "Home Assistant finds it by itself (BTHome)";
+    else if (kind == BUTTON) s = maker::sending() || (demo && millis() - ringAt < 1000) ? "Sending ..." : "Home Assistant finds it by itself";
     else if (kind == SENSOR) s = "Home Assistant and scanner apps can see it";
-    else if (kind == BEACON || kind == OWN) s = !onNow() ? "Not in the air yet. Click to start" : kind == OWN ? "In the air. Scanner apps show it" : "Calling. Scanner apps can show it";
+    else if (kind == BEACON || kind == OWN) s = !onNow() ? "Off. Click to start" : "Scanner apps like nRF Connect show it";
     else s = String(LISTED[kind].how) + name[kind];
     if ((kind == BEACON || kind == OWN) && !onNow()) dot = col::dim;
     g.fillRoundRect(6, y, 308, 19, 6, col::panel);
@@ -901,7 +620,7 @@ struct CreateApp : App {
     uint16_t c = tint();
     ui::ease(shown, turned, 60);
     if (actions) {
-      ui::header(g, LISTED[kind].title, c);
+      ui::header(g, heading(kind), c);
       list.draw(g, c, ui::TOP + 2);
       return ui::footer(g, "Move", "Do it", "Close");
     }
@@ -916,8 +635,8 @@ struct CreateApp : App {
       case BEACON: drawBeacon(g, c); break;
       default: drawOwn(g, c);
     }
-    ui::header(g, LISTED[kind].title, c);  // last: rings may run out behind it
-    strip(g);
+    ui::header(g, heading(kind), c);  // last: rings may run out behind it
+    if (kind != OWN || part) strip(g);
   }
   void drawRemote(TFT_eSprite& g, uint16_t c) {
     constexpr int X = 88, Y = 78, R = 46;
@@ -1020,7 +739,7 @@ struct CreateApp : App {
     g.fillSmoothCircle(X, Y - 2 + in, 38, ui::blend(c, col::bg, in ? 40 : 0), col::bg);
     ui::icon(g, Icon::Home, X, Y - 2 + in, 34, col::bg, c);
     if (past.empty()) {
-      ui::paragraph(g, "Click once, twice or three times, hold it or turn it. Each can start something else.", 184, 32, 128, 5, col::dim);
+      ui::paragraph(g, "Click, double click, hold or turn it: each can start something in Home Assistant.", 184, 32, 128, 5, col::dim);
     } else for (size_t i = 0; i < past.size(); i++) {
       int y = 30 + i * 25;
       uint32_t s = (millis() - past[i].at) / 1000;
@@ -1067,30 +786,52 @@ struct CreateApp : App {
   }
   void drawOwn(TFT_eSprite& g, uint16_t c) {
     bool on = onNow();
+    int l = link();
     maker::Packet p = packet();
     auto parts = maker::explain(p);
-    part = constrain(part, 0, max(0, (int)parts.size() - 1));
-    // who it is
+    part = constrain(part, 0, (int)parts.size());
+    // the tag: who it is
     g.fillRoundRect(6, 28, 308, 38, 7, col::panel);
     g.fillSmoothCircle(28, 47, 15, ui::blend(col::panel, c, 70), col::panel);
     if (on) art::burst(g, 28, 47, 14, 19, millis() % 900, 900, c);
     ui::icon(g, maker::LOOKS[look].icon, 28, 47, 20, c, ui::blend(col::panel, c, 70));
     ui::text(g, ui::fit(g, name[OWN], 170, 2), 52, 30, col::text, 2);
-    ui::text(g, String("looks like ") + maker::LOOKS[look].name, 52, 47, col::dim, 1);
-    ui::text(g, on ? "IN THE AIR" : "PREVIEW", 306, 33, on ? col::good : col::dim, 0, ui::R);
-    ui::text(g, String(p.advert.size() + p.more.size()) + " bytes", 306, 48, col::dim, 1, ui::R);
+    ui::text(g, String("shown as ") + maker::LOOKS[look].name, 52, 47, col::dim, 1);
+    ui::text(g, l == 2 ? "BEING READ" : on ? "IN THE AIR" : "OFF", 306, 33, on ? col::good : col::dim, 0, ui::R);
+    if (part) ui::text(g, String(p.advert.size() + p.more.size()) + " bytes", 306, 48, col::dim, 1, ui::R);
+    ui::footer(g, part ? "Look inside" : "What it sends", on ? "Stop" : "Start", "Back", "Change");
+    if (!part) {
+      g.fillRoundRect(6, 69, 308, 20, 6, ui::blend(col::panel, c, on ? 60 : 25));
+      int batt = power.ok || demo ? power.percent : 0;
+      String m = tells == 4 ? words : tells == 3 ? url : tells == 2 ? "Number " + String(ownNumber) : tells == 1 ? "Battery " + String(batt) + "%" : String();
+      ui::icon(g, Icon::Chat, 20, 79, 14, c, ui::blend(col::panel, c, on ? 60 : 25));
+      ui::text(g, ui::fit(g, m.length() ? m : String("No message"), 268), 36, 71, m.length() ? col::text : col::dim);
+      if (past.empty()) {
+        ui::paragraph(g, !on ? "It is off. Click, and Bluetooth lists nearby show this name and message. It adds nothing to a phone and controls nothing."
+                             : "See it with a scanner app on a phone, such as nRF Connect. The phone's own Bluetooth list mostly leaves it out. Others can write back.", 10, 95, 300, 3, col::dim);
+        return;
+      }
+      ui::text(g, "OTHERS WROTE", 10, 94, col::dim, 0);
+      for (int i = 0; i < min((int)past.size(), 2); i++) {
+        uint32_t s = (millis() - past[i].at) / 1000;
+        ui::text(g, ui::fit(g, past[i].what, 262), 10, 105 + i * 19, i ? col::dim : col::text);
+        ui::text(g, s < 100 ? String(s) + "s" : String(s / 60) + "m", 310, 109 + i * 19, col::dim, 0, ui::R);
+      }
+      return;
+    }
+    const int now_ = part - 1;
     // its bytes: one box each, colored by what they mean
     for (int row = 0; row < 2; row++) {
       const maker::Bytes& b = row ? p.more : p.advert;
       for (size_t i = 0; i < 31; i++) {
         uint16_t k = col::panel;
         bool now = false;
-        for (size_t n = 0; n < parts.size(); n++) if (parts[n].more == (bool)row && i >= parts[n].from && i < parts[n].from + parts[n].len) { now = (int)n == part; k = ui::blend(col::bg, parts[n].color, now ? 255 : 90); }
+        for (size_t n = 0; n < parts.size(); n++) if (parts[n].more == (bool)row && i >= parts[n].from && i < parts[n].from + parts[n].len) { now = (int)n == now_; k = ui::blend(col::bg, parts[n].color, now ? 255 : 90); }
         g.fillRoundRect(6 + i * 10, 70 + row * 13, 8, 10, 2, i < b.size() ? k : ui::blend(col::bg, col::panel, 130));
       }
     }
-    if (parts.size()) {
-      const maker::Part& q = parts[part];
+    {
+      const maker::Part& q = parts[now_];
       const maker::Bytes& b = q.more ? p.more : p.advert;
       ui::text(g, q.title, 8, 98, q.color, 2);
       int x = 16 + ui::textW(g, q.title, 2);
@@ -1099,14 +840,9 @@ struct CreateApp : App {
       for (int i = q.from; i < q.from + q.len && hex.length() < 48; i++) { char h[4]; snprintf(h, 4, "%02X ", b[i]); hex += h; }
       ui::text(g, hex, 8, 118, col::dim, 0);
     }
-    ui::footer(g, "Look inside", on ? "Stop" : "Start", "Back", "Change");
   }
 
   // ------------------------------------------------------------ drawing: Wi-Fi
-  static String wifiCode(const String& ssid, const String& pass) {
-    auto esc = [](const String& s) { String o; for (char c : s) { if (strchr("\\;,:\"", c)) o += '\\'; o += c; } return o; };
-    return pass.length() ? "WIFI:T:WPA;S:" + esc(ssid) + ";P:" + esc(pass) + ";;" : "WIFI:T:nopass;S:" + esc(ssid) + ";;";
-  }
   String cardSsid() { return cardOf ? cardName : demo ? String("Home") : settings.ssid; }
   String cardWord() { return cardOf ? cardPass : demo ? String("sunny-kitchen-42") : settings.pass; }
   void drawCard(TFT_eSprite& g) {
@@ -1117,7 +853,7 @@ struct CreateApp : App {
       ui::message(g, cardOf ? "No second network yet" : "No home Wi-Fi saved yet", cardOf ? "Hold the knob to type its name and password." : "Join it once in the Wi-Fi app,\nor turn the knob and type one yourself.", c);
       return ui::footer(g, "Other", "", "Back", "Type one");
     }
-    ui::qr(g, wifiCode(s, p), 8, 28, 120);
+    ui::qr(g, net::joinCode(s, p), 8, 28, 120);
     ui::text(g, cardOf ? "TYPED IN" : "HOME WI-FI", 142, 31, c, 0);
     ui::text(g, ui::fit(g, ui::ascii(s), 172, 2), 142, 42, col::text, 2);
     ui::text(g, "PASSWORD", 142, 70, col::dim, 0);
@@ -1128,187 +864,6 @@ struct CreateApp : App {
     }
     ui::paragraph(g, "Point a phone's camera at it to join.", 142, 116, 172, 2, col::dim);
     ui::footer(g, "Other", showPass ? "Hide" : "Show", "Back", "Type one");
-  }
-  void people(TFT_eSprite& g, int x, int y) {  // small phones, one for each guest
-    for (int i = 0; i < min(here(), 8); i++) {
-      g.fillRoundRect(x - 5 + i * 16, y - 9, 11, 18, 2, guest::COLORS[i]);
-      g.fillRect(x - 3 + i * 16, y - 6, 7, 11, col::bg);
-    }
-  }
-  void drawNet(TFT_eSprite& g) {
-    uint16_t c = tint();
-    guest::State* s = guest::st();
-    if (!s) return ui::message(g, title, "Not enough memory", c);
-    if (askStop) {
-      ui::header(g, "Guest network", c);
-      ui::message(g, "Switch it off?", String(here()) + (here() == 1 ? " phone is" : " phones are") + " on it right now.\nNotes and texts are kept.", col::warn);
-      return ui::footer(g, "", "Switch off", "Keep it");
-    }
-    guest::Lock l;  // the phones wait these few milliseconds
-    switch (page) {
-      case HUB: {
-        ui::header(g, onName(), c);
-        side[1].value = s->noteN ? String(s->noteN) : "";
-        side[4].value = s->textN ? String(s->textN) : "";
-        side[6].value = String(here());
-        sideList(g, hubSel, 168);
-        if (hubSel == 0) ui::qr(g, wifiCode(onName(), onPass()), 188, 28, 122);
-        else {
-          static const char* const WHAT[] = {"", "", "", "", "", "What people see first", "Phones on your network now", "Change them, or make new ones", "Everyone is sent away, notes stay"};
-          bool live = hubSel <= 4 ? s->act == hubSel : hubSel == 5 && s->act == guest::WELCOME;
-          poster(g, side[hubSel].icon, side[hubSel].color, hubSel <= 4 ? LISTED[GUEST + hubSel].what : WHAT[hubSel], live);
-          if (live) { g.fillRoundRect(190, 33, 50, 13, 4, ui::blend(col::panel, col::good, 80)); ui::text(g, "ON NOW", 215, 36, col::good, 0, ui::C); }
-        }
-        return ui::footer(g, "Choose", "Open", "Switch off");
-      }
-      case JOIN: {
-        ui::header(g, onName(), c);
-        ui::qr(g, step ? String("http://192.168.4.1") : wifiCode(onName(), onPass()), 8, 28, 120);
-        for (int i = 0; i < 2; i++) {
-          bool on = i == step;
-          g.fillSmoothCircle(150, 38 + i * 20, 8, on ? c : col::panel2, col::bg);
-          ui::text(g, String(i + 1), 150, 34 + i * 20, on ? col::bg : col::dim, 0, ui::C);
-          ui::text(g, i ? "Open the page" : "Join the Wi-Fi", 164, 30 + i * 20, on ? col::text : col::dim);
-        }
-        if (step) {
-          ui::text(g, "ADDRESS", 142, 74, col::dim, 0);
-          ui::text(g, "192.168.4.1", 142, 84, col::text, 2);
-          ui::paragraph(g, "It often opens by itself.", 142, 106, 172, 1, col::dim);
-        } else {
-          ui::text(g, "PASSWORD", 142, 74, col::dim, 0);
-          if (ui::textW(g, onPass(), 2) <= 172) {
-            ui::text(g, onPass(), 142, 84, col::text, 2);
-            ui::text(g, "No internet behind it", 142, 106, col::dim);
-          } else ui::paragraph(g, onPass(), 142, 85, 172, 2, col::text);  // all of it, somebody has to type it
-        }
-        if (here()) people(g, 150, 137);
-        else { ui::spinner(g, 150, 137, 6, c); ui::text(g, "waiting for a phone", 164, 129, col::dim); }
-        return ui::footer(g, "Step", step ? "Go on" : "Next step", "Menu");
-      }
-      case NOTES: {
-        ui::header(g, "Message board", c);
-        if (!s->noteN) {
-          ui::message(g, "No notes yet", "Notes from the phones show up here.\nClick to write the first one yourself.", c);
-          return ui::footer(g, "", "Write", "Menu");
-        }
-        at = constrain(at, 0, s->noteN - 1);
-        ui::ease(slideIn, 0, 80);
-        const guest::Note& n = s->notes[at];
-        uint16_t k = guest::COLORS[n.color & 7], paper = ui::blend(col::panel, k, 45);
-        int x = 10 + slideIn * 320;
-        g.fillRoundRect(x + 6, 33, 296, 96, 8, col::panel);  // the notes behind it
-        g.fillRoundRect(x, 29, 300, 97, 8, paper);
-        g.fillRoundRect(x, 29, 5, 97, 2, k);
-        ui::text(g, ui::fit(g, ui::ascii(n.name), 190, 2), x + 14, 33, k, 2);
-        uint32_t m = (millis() - n.at) / 60000;
-        ui::text(g, m < 1 ? "just now" : m < 60 ? String(m) + " min ago" : String(m / 60) + " h ago", x + 292, 38, col::dim, 0, ui::R);
-        ui::paragraph(g, ui::ascii(n.text), x + 14, 53, 278, 4, col::text);
-        int dots = s->noteN, w = min(8, 280 / dots);
-        for (int i = 0; i < dots; i++) g.fillRoundRect(160 - dots * w / 2 + i * w, 138, w - 3, 5, 2, i == at ? k : col::panel2);
-        return ui::footer(g, "Flip", "Write", "Menu", "Remove");
-      }
-      case GAME: return drawGame(g, *s, c);
-      case VOTES: {
-        ui::header(g, "Quick poll", c);
-        int all = 0, best = 0;
-        for (int i = 0; i < s->optionN; i++) { int v = guest::votes(i); all += v; best = max(best, v); }
-        ui::text(g, ui::fit(g, ui::ascii(s->question), 304, 2), 8, 28, col::text, 2);
-        int h = s->optionN > 3 ? 22 : 26;
-        for (int i = 0; i < s->optionN; i++) {
-          int v = guest::votes(i), y = 50 + i * (h + 2);
-          uint16_t k = guest::COLORS[i];
-          ui::ease(share[i], all ? v / (float)all : 0, 160);
-          g.fillRoundRect(8, y, 304, h, 5, col::panel);
-          if (share[i] > 0.01f) g.fillRoundRect(8, y, max(8, (int)(304 * share[i])), h, 5, ui::blend(col::panel, k, v == best ? 150 : 90));
-          g.fillRoundRect(8, y, 4, h, 2, k);
-          ui::text(g, ui::fit(g, ui::ascii(s->options[i]), 220), 20, y + h / 2 - 8);
-          ui::text(g, String(v), 304, y + h / 2 - 8, v && v == best ? col::text : col::dim, 1, ui::R);
-        }
-        if (s->optionN < 4) ui::text(g, all ? String(all) + (all == 1 ? " vote" : " votes") : String("Waiting for the first vote"), 8, 134, col::dim);
-        return ui::footer(g, "", "New vote", "Menu", "Edit");
-      }
-      case TEXTS:
-        ui::header(g, "Text drop", c);
-        if (!s->textN) { ui::message(g, "Nothing here yet", "Links and texts from the phones land here.\nEveryone on this Wi-Fi can read them.", c); return ui::footer(g, "", "", "Menu"); }
-        list.draw(g, c, ui::TOP + 2);
-        return ui::footer(g, "Move", "Read", "Menu", "Remove");
-      case READ: {
-        at = constrain(at, 0, max(0, s->textN - 1));
-        const guest::Text& t = s->texts[at];
-        ui::header(g, "From " + ui::ascii(t.name), c);
-        bool code = step && t.len <= 180 && ui::qr(g, t.data, 100, 28, 120);
-        if (step && !code) ui::message(g, "Too long for a code", "Phones on this Wi-Fi can copy it\nfrom the page.", c);
-        if (!step) {
-          readLines = ui::paragraph(g, lined(t.data), 10, 29, 292, 7, col::text, readTop);
-          if (readLines > 7) { int th = 120 * 7 / readLines; g.fillRoundRect(SCREEN_W - 7, 28 + (120 - th) * readTop / (readLines - 7), 3, th, 1, c); }
-        }
-        return ui::footer(g, readLines > 7 && !step ? "Scroll" : "", step ? "Text" : "As a code", "Back");
-      }
-      case PHONES: {
-        ui::header(g, "Who is here", c);
-        list.items.clear();
-        static const char* const FAKE[] = {"Mia", "Sam", "Robin"};
-        if (demo) for (int i = 0; i < 3; i++) { list.addSignal(FAKE[i], i ? "" : "3 points", -44 - i * 13); list.setIcon(Icon::Phone); }
-        else for (auto& p : crowd) {
-          String who = "A phone", score;
-          for (auto& q : s->players) if (q.key[0] && q.ip == p.ip && p.ip) { who = ui::ascii(q.name); if (q.score) score = String(q.score) + (q.score == 1 ? " point" : " points"); }
-          list.addSignal(who, score.length() ? score : who == "A phone" ? "has no name yet" : "", p.rssi);
-          list.setIcon(Icon::Phone);
-        }
-        if (list.items.empty()) ui::message(g, "Nobody yet", "Show them the code under Join.", c);
-        else list.draw(g, c, ui::TOP + 2);
-        return ui::footer(g, "", "OK", "Menu");
-      }
-      case WELCOME:
-        ui::header(g, "Welcome page", rgb(251, 146, 60));
-        g.fillRoundRect(92, 28, 136, 120, 10, col::panel2);  // how it looks on a phone
-        g.fillRoundRect(97, 34, 126, 108, 5, col::bg);
-        g.fillRoundRect(97, 34, 126, 13, 4, col::panel);
-        g.fillRoundRect(192, 37, 26, 7, 3, guest::COLORS[0]);
-        ui::text(g, ui::fit(g, ui::ascii(s->title), 112, 2), 104, 51, col::text, 2);
-        ui::paragraph(g, ui::ascii(s->hello), 104, 72, 114, 4, col::dim);
-        return ui::footer(g, "", "Title", "Menu", "Text");
-      default: return;
-    }
-  }
-  void drawGame(TFT_eSprite& g, guest::State& s, uint16_t c) {
-    ui::header(g, "Buzzer game", c);
-    constexpr int X = 74, Y = 84;
-    int first = s.buzzN ? s.order[0] : 0;
-    uint16_t k = s.round == guest::BUZZED ? guest::COLORS[s.players[first].color & 7] : s.round == guest::OPEN ? col::good : col::panel2;
-    if (s.round == guest::OPEN) art::ripples(g, X, Y, 38, 66, k, 2, 1000);
-    if (s.round == guest::BUZZED) art::burst(g, X, Y, 40, 74, millis() - newAt, 700, k);
-    g.fillSmoothCircle(X, Y + 4, 40, ui::blend(col::bg, k, 90), col::bg);
-    g.fillSmoothCircle(X, Y - 1, 40, k, col::bg);
-    if (s.round == guest::BUZZED) ui::icon(g, Icon::Star, X, Y - 1, 40, col::bg, k);
-    else ui::text(g, s.round == guest::OPEN ? "GO!" : "READY?", X, Y - (s.round == guest::OPEN ? 13 : 9), s.round == guest::OPEN ? col::bg : col::text, s.round == guest::OPEN ? 3 : 2, ui::C);
-    int y = 30;
-    if (s.round == guest::BUZZED) {
-      ui::text(g, ui::fit(g, ui::ascii(s.players[first].name), 164, 3), 148, y, k, 3);
-      ui::text(g, "was first", 148, y + 28, col::dim);
-      for (int i = 1; i < min(s.buzzN, 4); i++) {
-        const guest::Player& p = s.players[s.order[i]];
-        int ry = 82 + (i - 1) * 21;
-        g.fillSmoothCircle(156, ry + 8, 4, guest::COLORS[p.color & 7], col::bg);
-        ui::text(g, ui::fit(g, ui::ascii(p.name), 84), 168, ry, col::text);
-        ui::text(g, "+" + String(s.late[i] / 1000.0f, 2) + " s", 312, ry, col::dim, 1, ui::R);
-      }
-      return ui::footer(g, "", "Right", "Menu", "Wrong");
-    }
-    int ids[guest::PLAYERS], n = 0;
-    for (int i = 0; i < guest::PLAYERS; i++) if (s.players[i].key[0]) ids[n++] = i;
-    std::sort(ids, ids + n, [&](int a, int b) { return s.players[a].score > s.players[b].score; });
-    if (!n) ui::paragraph(g, "Nobody is playing yet. Let the phones join and open the page, then ask your question.", 148, 32, 164, 5, col::dim);
-    else ui::text(g, s.round == guest::OPEN ? "WHO IS FIRST?" : "POINTS", 148, y, col::dim, 0);
-    for (int i = 0; i < min(n, 5); i++) {
-      const guest::Player& p = s.players[ids[i]];
-      int ry = 41 + i * 21;
-      g.fillRoundRect(148, ry, 166, 19, 5, col::panel);
-      g.fillRoundRect(148, ry, 4, 19, 2, guest::COLORS[p.color & 7]);
-      ui::text(g, ui::fit(g, ui::ascii(p.name), 110), 160, ry + 1, p.out ? col::dim : col::text);
-      ui::text(g, String(p.score), 306, ry + 1, guest::COLORS[p.color & 7], 1, ui::R);
-    }
-    ui::footer(g, "", s.round == guest::OPEN ? "Close" : "Open buzzers", "Menu", s.round == guest::OPEN ? "" : "Zero");
   }
 
   // ------------------------------------------------------------ commands
@@ -1330,28 +885,15 @@ struct CreateApp : App {
     rest.trim();
     return w;
   }
-  static std::vector<String> split(const String& s) {  // at |
-    std::vector<String> out;
-    for (int from = 0; from <= (int)s.length();) {
-      int i = s.indexOf('|', from);
-      if (i < 0) i = s.length();
-      String p = s.substring(from, i);
-      p.trim();
-      out.push_back(p);
-      from = i + 1;
-    }
-    return out;
-  }
   const char* help() override {
-    return "list | start <remote|slides|wheel|gamepad|midi|button|sensor|beacon|own|guest|board|buzzer|poll|drop> | stop | status | do <action> [n] (remote: up down play next previous mute photo lock brighter darker, slides: next back start end black, "
+    return "list | start <remote|slides|wheel|gamepad|midi|button|sensor|beacon|own> (own = a name tag: one device in Bluetooth lists with your name and message, it controls nothing) | stop | status | do <action> [n] (remote: up down play next previous mute photo lock brighter darker, slides: next back start end black, "
            "wheel: turn <n> press, gamepad: steer <-100..100> a, midi: cc <0-127> note <n> pad <1-8>, button: press double triple long turn <n>, sensor: count <n>) | name <kind> <text> | "
-           "set <talk|steering|cc|channel|beacon|url|major|minor|looks|tells|text|number|count|network|password> <value> | preview | notes | note <text> | texts | text <n> | clear <notes|texts|scores|votes> | "
-           "ask <question>|<a>|<b> | buzz <open|close|right|wrong> | people | welcome <title>|<text>. start needs: open create";
+           "set <talk|steering|cc|channel|beacon|url|major|minor|looks|tells|text|number|count> <value> | preview (what is sent). start needs: open create. The guest network and its games are an app of their own: help guests";
   }
   void status() {
     JsonDocument d;
     d["ok"] = true;
-    d["kind"] = kind >= 0 ? LISTED[kind].id : guest::on() ? "guest" : "none";
+    d["kind"] = kind >= 0 ? LISTED[kind].id : "none";
     if (kind >= 0) {
       d["name"] = name[kind];
       d["running"] = maker::running();
@@ -1362,17 +904,6 @@ struct CreateApp : App {
       d["address"] = maker::address();
       if (kind == SENSOR) d["count"] = counter;
       if (kind == SLIDES) { d["slide"] = slideNo; d["talk_s"] = talkAt ? (millis() - talkAt) / 1000 : 0; }
-    }
-    if (guest::on()) {
-      static const char* const A[] = {"welcome", "board", "buzzer", "poll", "drop"};
-      d["network"] = onName();
-      d["password"] = onPass();
-      d["page"] = "http://192.168.4.1";
-      d["phones"] = here();
-      guest::Lock l;
-      d["shows"] = A[guest::st()->act];
-      d["notes"] = guest::st()->noteN;
-      d["texts"] = guest::st()->textN;
     }
     cmd::reply(d);
   }
@@ -1415,11 +946,11 @@ struct CreateApp : App {
       if (!ok) { String all; for (int i = 0; i < maker::LOOK_N; i++) all += String(i ? ", " : "") + maker::LOOKS[i].name; cmd::error("looks takes one of: " + all); return true; }
     }
     if (!ok) {
-      int r = k == "url" ? URL : k == "text" ? WORDS : k == "network" ? NET : k == "password" ? PASS : -1;
+      if (k == "network" || k == "password") { cmd::error("the guest network is an app of its own now: guests on <name><TAB><password>"); return true; }
+      int r = k == "url" ? URL : k == "text" ? WORDS : -1;
       if (r < 0) return false;
       String why = set(r, a);
       if (why.length()) { cmd::error(why); return true; }
-      if (guest::on() && (r == NET || r == PASS)) { save(); JsonDocument d; d["ok"] = true; d["note"] = "used from the next start on"; cmd::reply(d); return true; }
     }
     save();
     if (page == LIVE && maker::running() && (kind == OWN || kind == BEACON)) onAir();
@@ -1437,23 +968,22 @@ struct CreateApp : App {
       return true;
     }
     if (verb == "status" && !open) { JsonDocument d; d["ok"] = true; d["kind"] = "none"; cmd::reply(d); return true; }
-    static const char* const KNOWN[] = {"start", "stop", "status", "do", "name", "set", "preview", "notes", "note", "texts", "text", "clear", "ask", "buzz", "people", "welcome", "demo"};
+    static const char* const KNOWN[] = {"start", "stop", "status", "do", "name", "set", "preview", "demo"};
     bool known = false;
     for (auto k : KNOWN) known |= verb == k;
     if (!known) return false;
     if (!open) { cmd::error("open create first"); return true; }
-    guest::State* s = guest::st();
     if (verb == "demo") return fakeIt(args.toInt());
     if (demo) toMenu();
     if (verb == "status") { status(); return true; }
-    if (verb == "stop") { bool was = maker::running() || guest::on(); stopAll(); save(); toMenu(); if (was) cmd::ok(); else cmd::error("nothing was running"); return true; }
+    if (verb == "stop") { bool was = maker::running(); stopAll(); save(); toMenu(); if (was) cmd::ok(); else cmd::error("nothing was running"); return true; }
     if (verb == "start") {
+      for (const char* g : {"guests", "guest", "board", "buzzer", "poll", "drop"}) if (args == g) { cmd::error("that is an app of its own now: guests on, then guests open " + String(g[0] == 'g' ? "board" : g)); return true; }
       int i = itemNamed(args);
       if (i < 0 || i == CARD) { cmd::error(i == CARD ? "the card is shown on the screen only: key click in the menu" : "start takes a name from create list"); return true; }
-      if (i <= OWN || !guest::on()) stopAll();  // the phones stay on when only the page changes
+      stopAll();
       startItem(i);
-      bool ok = i <= OWN ? (i < BEACON || onAir()) && maker::running() : guest::on();
-      if (!ok) { cmd::error("it did not start, try again"); return true; }
+      if (!((i < BEACON || onAir()) && maker::running())) { cmd::error("it did not start, try again"); return true; }
       status();
       return true;
     }
@@ -1489,84 +1019,20 @@ struct CreateApp : App {
       cmd::reply(d);
       return true;
     }
-    if (!s) { cmd::error("not enough memory for the guest page"); return true; }
-    if (verb == "note") { if (!args.length()) { cmd::error("use: note <text>"); return true; } guest::addNote("Host", args.c_str(), 6); if (page == NOTES) goTo(NOTES); cmd::ok(); return true; }
-    if (verb == "ask") {
-      auto p = split(args);
-      if (p.size() < 3 || p.size() > 5) { cmd::error("use: ask <question>|<answer>|<answer>, with 2 to 4 answers"); return true; }
-      String q = p[0];
-      p.erase(p.begin());
-      guest::ask(q.c_str(), p);
-      cmd::ok();
-      return true;
-    }
-    if (verb == "welcome") {
-      auto p = split(args);
-      if (args.length() && p.size() <= 2) { set(TITLE, p[0]); if (p.size() == 2) set(HELLO, p[1]); cmd::ok(); }
-      else cmd::error("use: welcome <title>|<text>");
-      return true;
-    }
-    if (verb == "buzz") {
-      if (!guest::on() || s->act != guest::BUZZER) { cmd::error("the buzzer game is not running: create start buzzer"); return true; }
-      if (args == "open") { guest::openBuzzers(); cmd::ok(); }
-      else if (args == "close") { { guest::Lock l; s->round = guest::CLOSED; guest::touched(false); } cmd::ok(); }
-      else if (args == "right" || args == "wrong") {
-        if (s->round != guest::BUZZED) { cmd::error("nobody has pressed yet"); return true; }
-        JsonDocument d;
-        d["ok"] = true;
-        String w = ui::ascii(guest::judge(args == "right"));
-        d[args == "right" ? "point_for" : "next"] = w;
-        cmd::reply(d);
-      } else cmd::error("use: buzz open, close, right or wrong");
-      return true;
-    }
-    if (verb == "clear") {
-      guest::Lock l;
-      if (args == "notes") s->noteN = 0;
-      else if (args == "texts") s->textN = 0;
-      else if (args == "scores") for (auto& p : s->players) p.score = 0;
-      else if (args == "votes") for (auto& p : s->players) p.vote = -1;
-      else { cmd::error("clear takes notes, texts, scores or votes"); return true; }
-      guest::touched();
-      cmd::ok();
-      return true;
-    }
-    JsonDocument d;
-    d["ok"] = true;
-    {
-      guest::Lock l;
-      if (verb == "notes") { d["notes"].to<JsonArray>(); for (int i = 0; i < s->noteN; i++) { JsonObject o = d["notes"].add<JsonObject>(); o["from"] = ui::ascii(s->notes[i].name); o["text"] = ui::ascii(s->notes[i].text); } }
-      if (verb == "texts") { d["texts"].to<JsonArray>(); for (int i = 0; i < s->textN; i++) { JsonObject o = d["texts"].add<JsonObject>(); o["n"] = i + 1; o["from"] = ui::ascii(s->texts[i].name); o["size"] = s->texts[i].len; o["start"] = flat(String(s->texts[i].data).substring(0, 60)); } }
-      if (verb == "text") {
-        int i = args.toInt() - 1;
-        if (i < 0 || i >= s->textN) { cmd::error("no text with that number, see create texts"); return true; }
-        d["from"] = ui::ascii(s->texts[i].name);
-        d["text"] = lined(s->texts[i].data);
-      }
-      if (verb == "people") {
-        d["phones"] = here();
-        d["people"].to<JsonArray>();
-        for (auto& p : s->players) if (p.key[0]) { JsonObject o = d["people"].add<JsonObject>(); o["name"] = ui::ascii(p.name); o["score"] = p.score; if (p.vote >= 0) o["vote"] = ui::ascii(s->options[p.vote]); }
-      }
-    }
-    cmd::reply(d);
     return true;
   }
 
   // ------------------------------------------------------------ demo: invented data, nothing is sent
-  static constexpr int DEMOS = 26;
+  static constexpr int DEMOS = 19;
   bool fakeIt(int n) {
     if (n < 1 || n > DEMOS) { cmd::error("demo takes 1 to " + String(DEMOS)); return true; }
     stopAll();
     save();
     toMenu();
-    guest::save();
-    guest::pretend(true);
     demo = n;
     fakeLink = 2;
     uint32_t t = millis();
     auto live_ = [&](int k) { go(k); lastLink = fakeLink; turned = shown = 40; };
-    if (n >= 14 && n <= 23) crowdFake();
     switch (n) {
       case 1: sel = OWN; page = MENU; break;
       case 2: live_(REMOTE); show(art::PLUS, ""); break;
@@ -1579,50 +1045,19 @@ struct CreateApp : App {
       case 9: fakeLink = 0; live_(BUTTON); past = {{"Pressed twice", t - 2000}, {"Turned right 4", t - 31000}, {"Long press", t - 95000}}; ringAt = t; break;
       case 10: fakeLink = 0; live_(SENSOR); counter = 42; break;
       case 11: fakeLink = 1; live_(BEACON); beaconWeb = true; url = "https://example.com"; step = 0; break;
-      case 12: fakeLink = 1; live_(OWN); name[OWN] = "Porch lamp"; look = 0; tells = 4; words = "Good evening!"; part = 2; break;
+      case 12: fakeLink = 1; live_(OWN); name[OWN] = "Porch lamp"; look = 0; tells = 4; words = "Good evening!"; break;
       case 13: name[OWN] = "Porch lamp"; look = 0; tells = 4; words = "Good evening!"; openSetup(OWN, MENU); break;
-      case 14: hubSel = 1; toHub(); break;
-      case 15: page = JOIN; step = 0; break;
-      case 16: goTo(NOTES); break;
-      case 17: page = GAME; guest::st()->round = guest::OPEN; break;
-      case 18: page = GAME; newAt = t; { auto& s = *guest::st(); s.round = guest::BUZZED; s.buzzN = 3; s.order[0] = 1; s.order[1] = 0; s.order[2] = 2; s.late[1] = 120; s.late[2] = 430; } break;
-      case 19: page = VOTES; break;
-      case 20: page = TEXTS; list.clear(); break;
-      case 21: page = READ; at = 1; step = readTop = 0; break;
-      case 22: page = PHONES; list.clear(); break;
-      case 23: page = WELCOME; break;
-      case 24: case 25: page = WCARD; cardOf = 0; showPass = n == 25; break;
-      case 26: sel = BUZZER; page = MENU; break;
+      case 14: case 15: page = WCARD; cardOf = 0; showPass = n == 15; break;
+      case 16: sel = GUESTS; page = MENU; break;
+      case 17: fakeLink = 0; live_(OWN); name[OWN] = "Porch lamp"; look = 0; tells = 4; words = "Good evening!"; break;
+      case 18: live_(OWN); name[OWN] = "Porch lamp"; look = 0; tells = 4; words = "Good evening!"; past = {{"Hello neighbor!", t - 4000}, {"Is the porch light on?", t - 190000}}; break;
+      case 19: fakeLink = 1; live_(OWN); name[OWN] = "Porch lamp"; look = 0; tells = 4; words = "Good evening!"; part = 2; break;
     }
-    netFake();
     JsonDocument d;
     d["ok"] = true;
     d["pages"] = DEMOS;
     cmd::reply(d);
     return true;
-  }
-  void netFake() { if (demo >= 14 && demo <= 23) { netName = "T-Kit Guest"; netPass = "sunny42day"; } }
-  void crowdFake() {
-    guest::State& s = *guest::st();
-    s.noteN = s.textN = 0;
-    s.act = guest::BOARD;
-    guest::addNote("Robin", "Best pancakes ever. Can I have the recipe?", 2);
-    guest::addNote("Mia", "Thank you for having us! The dog says hello too.", 0);
-    guest::Lock l;
-    static const char* const WHO[] = {"Mia", "Sam", "Robin"};
-    static const char* const LEFT[] = {"https://example.com/pancakes", "Pancakes for four\n\n250 g flour, 4 eggs, half a liter of milk, a pinch of salt.\nWhisk it all, let it rest for 20 minutes, then bake them thin in a hot pan with butter.\n\nBest with lemon and sugar, or with apple slices baked into the batter."};
-    for (int i = 0; i < 3; i++) {
-      guest::Player& p = s.players[i];
-      strcpy(p.key, "demo");
-      strcpy(p.name, WHO[i]);
-      p.color = i;
-      p.score = 3 - i;
-      p.vote = i == 2 ? 1 : 0;
-      if (i < 2) { guest::Text& x = s.texts[s.textN++]; strcpy(x.name, WHO[i + 1]); strcpy(x.data, LEFT[i]); x.len = strlen(x.data); }
-    }
-    strcpy(s.question, "What shall we eat?");
-    s.optionN = 3;
-    strcpy(s.options[0], "Pizza"); strcpy(s.options[1], "Pasta"); strcpy(s.options[2], "Something green");
   }
 };
 }  // namespace

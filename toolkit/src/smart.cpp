@@ -50,9 +50,11 @@ static void say(const Device& d, bool ok, const char* text, bool asked = false) 
   copy(n.text, text);
 }
 
+void sayAll(bool ok, const char* text) { if (t) say(Device(), ok, text, true); }
+
 // ---------------------------------------------------------------- names
 const char* kindName(Kind k) {
-  static const char* const N[] = {"Roku", "Speaker or TV", "Sonos speaker", "Google speaker or TV", "Hue bridge", "Hue room", "WLED strip", "WiZ light", "Govee light", "LIFX light", "Kasa switch", "Shelly", "Tasmota"};
+  static const char* const N[] = {"Roku", "Speaker or TV", "Sonos speaker", "Google speaker or TV", "Hue bridge", "Hue room", "WLED strip", "WiZ light", "Govee light", "LIFX light", "Kasa switch", "Shelly", "Tasmota", "Smart Life device"};
   return k < KINDS ? N[k] : "";
 }
 Icon kindIcon(const Device& d) {
@@ -62,7 +64,7 @@ Icon kindIcon(const Device& d) {
     case SONOS: case CAST: return Icon::Speaker;
     case BRIDGE: return Icon::Key;
     case HUE: return Icon::Light;
-    case SHELLY: case TASMOTA: case KASA: case WIZ: return d.light() ? Icon::Light : Icon::Flame;
+    case SHELLY: case TASMOTA: case KASA: case WIZ: case TUYA: return d.light() ? Icon::Light : Icon::Flame;
     default: return Icon::Light;
   }
 }
@@ -74,6 +76,7 @@ uint16_t Device::colour() const {
 }
 const char* effectName(const Device& d, int i) {
   if (d.kind == WIZ) return wizScene(i);
+  if (d.kind == TUYA) return tuyaEffect(d, i);
   if (!t || i < 0) return "";
   Lock l;
   const char* p = effects;
@@ -227,7 +230,10 @@ void merge(Device& d) {
   Device* o = find(d.id);
   for (int i = 0; i < t->n; i++) {
     Device& x = t->d[i];
-    if (&x != o && x.kind == d.kind && d.kind != HUE && x.ip == d.ip && x.port == d.port) x.online = false;  // its address belongs to this one now
+    if (&x != o && x.kind == d.kind && d.kind != HUE && x.ip == d.ip && x.port == d.port) {
+      if (d.kind == TUYA && !o && !strncmp(x.id, "tuya-at-", 8)) { copy(x.id, d.id); o = &x; }  // that one had no number yet
+      else x.online = false;  // its address belongs to this one now
+    }
   }
   bool news = !o;
   if (!o) {
@@ -238,7 +244,7 @@ void merge(Device& d) {
     } else o = &t->d[t->n++];
     *o = d;
   } else {
-    news = o->ip != d.ip || o->port != d.port || (!o->named && strcmp(o->name, d.name)) || strcmp(o->about, d.about) || strcmp(o->key, d.key[0] ? d.key : o->key) || o->sub != d.sub || o->dims != d.dims;
+    news = o->ip != d.ip || o->port != d.port || (!o->named && strcmp(o->name, d.name)) || strcmp(o->about, d.about) || strcmp(o->key, d.key[0] ? d.key : o->key) || o->sub != d.sub || o->dims != d.dims || o->colours != d.colours || o->switches != d.switches;
     if (!o->named) copy(o->name, d.name);
     if (*d.key) copy(o->key, d.key);
     copy(o->model, d.model); copy(o->about, d.about); copy(o->path, d.path);
@@ -248,7 +254,7 @@ void merge(Device& d) {
     o->switches = d.switches; o->dims = d.dims; o->colours = d.colours; o->whites = d.whites; o->effects = d.effects; o->sounds = d.sounds; o->tv = d.tv;
     o->plays |= d.plays;
     if (d.kind == BRIDGE) o->trouble = *o->key ? FINE : NOT_PAIRED;
-    else if (d.trouble || o->trouble == NEEDS_LOGIN) o->trouble = d.trouble;
+    else if (d.trouble || o->trouble == NEEDS_LOGIN || d.kind == TUYA || (d.kind == ROKU && d.sub == 3)) o->trouble = d.trouble;
   }
   if (!o->online || !o->known) o->polledAt = 0;
   o->online = true;
@@ -270,6 +276,7 @@ void put(const Device& d) {
   Lock l;
   if (Device* o = find(d.id)) {
     live(*o, d);
+    if (d.kind == TUYA) { o->switches = d.switches; o->dims = d.dims; o->colours = d.colours; o->whites = d.whites; o->effects = d.effects; }
     if (strcmp(o->key, d.key)) { copy(o->key, d.key); saveSoon(); }
   }
 }
@@ -367,6 +374,7 @@ static bool orders() {
     if (!o->want.what && one.tell) say(d, true, d.online ? "Done" : why);
   } else if (r != GIVEN_UP) {
     o->want = Want();
+    if (o->kind == TUYA) tuyaForgo(*o);
     o->touchedAt = millis() - 1000;  // show what it really is again
     o->polledAt = 0;
     if (r == NO_ANSWER && ++o->fails >= 2) away(d.id);
@@ -459,7 +467,7 @@ static bool typedOne() {  // the owner typed an address: ask it in every languag
   background = false;
   struct Try { Kind kind; uint16_t port; const char* path; bool secure; };
   static const Try TRIES[] = {{ROKU, 8060, "/", false}, {SPEAKER, 1400, "/xml/device_description.xml", false}, {WLED, 80, "/", false}, {SHELLY, 80, "/", false}, {TASMOTA, 80, "/", false}, {BRIDGE, 443, "/", true},
-                              {SPEAKER, 0, "/description.xml", false}, {BRIDGE, 0, "/", false}, {KASA, 9999, "/", false}};
+                              {SPEAKER, 0, "/description.xml", false}, {BRIDGE, 0, "/", false}, {KASA, 9999, "/", false}, {TUYA, 6668, "", false}};
   static Device d;
   if (step == 1) {
     for (const char* what : TARGETS) askUpnp(ip, what);
@@ -474,7 +482,7 @@ static bool typedOne() {  // the owner typed an address: ask it in every languag
     const Try& y = TRIES[step - 2];
     { Lock l; if (port && found()) return true; }
     if ((port && !y.secure) || (port && y.kind == BRIDGE) || (!port && y.port)) {
-      if (identify(y.kind, ip, port ? port : y.port, y.path, y.secure, d)) { copy(d.about, y.path); merge(d); }
+      if (identify(y.kind, ip, port ? port : y.port, y.path, y.secure, d)) { if (y.kind != TUYA) copy(d.about, y.path); merge(d); }
     }
     return true;
   }
@@ -510,7 +518,7 @@ static bool who() {
   static Device d;
   bool ok = identify(j.kind, j.ip, j.port, j.path, j.secure, d);
   if (quit || (!ok && aborted())) return true;  // the owner is faster: once more later
-  if (ok) { copy(d.about, j.path); merge(d); }
+  if (ok) { if (d.kind != TUYA) copy(d.about, j.path); merge(d); }
   Lock l;
   for (Job& x : t->j) {
     if (!x.used || x.ip != j.ip || x.port != j.port || x.kind != j.kind || strcmp(x.path, j.path)) continue;
@@ -534,6 +542,7 @@ static bool states() {
       if (x.kind == CAST && !here && x.online && x.known) continue;          // costs a TLS connection each time
       if (x.kind == BRIDGE && x.online && !*x.key) continue;
       int32_t every = !x.online ? 25000 : here ? (x.sounds ? 1500 : x.kind == HUE ? 2000 : 3000) : x.kind == BRIDGE ? 15000 : 10000;
+      if (x.kind == TUYA && x.online) every = x.trouble ? (here ? 8000 : 60000) : here ? 3000 : 30000;  // most have room for one talk at a time, and the owner's phone wants it too
       int32_t late = x.polledAt ? (int32_t)(millis() - x.polledAt) - every : 1000000;
       if (late > most || (late > 0 && here)) { most = here ? 2000000 : late; o = &x; open = here; }
     }
@@ -599,6 +608,7 @@ static void task(void*) {
       for (int i = 0; i < t->n; i++) { t->d[i].online = t->d[i].known = false; t->d[i].polledAt = 0; }  // maybe another Wi-Fi than before
     }
     urgent = false;
+    tuyaTurn();
     if (orders() || pairing() || typedOne() || search() || who() || states() || pictures()) { vTaskDelay(1); continue; }
     background = true;
     pump(-1, false, 40);
@@ -671,9 +681,11 @@ bool start() {
   for (Device& d : t->d) new (&d) Device();
   dirty = false;
   load();
+  tuyaLoad();
   quit = urgent = gone = false;
   if (xTaskCreatePinnedToCore(task, "smart", 10240, nullptr, 1, nullptr, 0) == pdPASS) return true;
   gone = true;
+  tuyaFree();
   free(t);
   t = nullptr;
   return false;
@@ -691,6 +703,7 @@ void stop() {
   quit = true;
   while (!gone) delay(2);
   saveIfDue(true);
+  tuyaFree();
   dropPictures();
   free(t);
   t = nullptr;
@@ -750,6 +763,12 @@ void focus(const char* id, bool withChannels) {
     if (Device* d = find(id)) if (d->online) d->polledAt = 0;
   }
   if (withChannels) t->wantChannels = true;
+}
+void recheck(Kind k) {
+  if (!t) return;
+  Lock l;
+  for (int i = 0; i < t->n; i++) if (t->d[i].kind == k) { t->d[i].online = false; t->d[i].polledAt = 0; }
+  for (Job& j : t->j) if (j.used && j.kind == k) { j.over = false; j.tries = 0; j.at = millis(); }
 }
 void again(const char* id) {
   if (!t) return;

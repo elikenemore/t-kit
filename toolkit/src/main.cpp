@@ -3,6 +3,7 @@
 #include <esp_ota_ops.h>
 #include "apps.h"
 #include "core_internal.h"
+#include "guest.h"
 
 SET_LOOP_TASK_STACK_SIZE(24 * 1024);  // scripts run in the main loop
 
@@ -33,9 +34,9 @@ static void shelve(Shelf s, std::initializer_list<App*> list) {
 void setup() {
   coreBegin();
   shelve(SIGNALS, {rfApp(), sensorsApp(), wifiApp(), bleApp(), irApp(), nfcApp()});
-  shelve(CONNECT, {claudeApp(), linkApp(), smartApp(), createApp(), knobApp()});
+  shelve(CONNECT, {guestApp(), extenderApp(), claudeApp(), linkApp(), smartApp(), createApp(), knobApp()});
   shelve(TOOLS, {soundApp(), clockApp(), batteryApp(), settingsApp()});
-  shelve(PLAY, {radioApp(), lightApp(), gameApp()});
+  shelve(PLAY, {radioApp(), lightApp(), gameApp(), prankApp()});
   scripts::begin();
   canvas.fillSprite(col::bg);
   ui::text(canvas, FW_NAME, SCREEN_W / 2, 62, col::text, 3, ui::C);
@@ -76,6 +77,7 @@ void loop() {
   usbPoll();
   net::poll();
   remote::poll();
+  guest::poll();
   approve();
   if (remote::updating() >= 0) {
     if (screenOff) { screenOff = false; setBacklight(settings.brightness); }
@@ -93,7 +95,7 @@ void loop() {
   bool awake = current && current->keepAwake();
   uint32_t limit = settings.sleepMin * 60000UL;
   if (awake) noteActivity();
-  bool busy = remote::active();
+  bool busy = remote::active() || guest::on();
   for (App* a : apps) { a->background(); busy |= a->busy(); }
   if (limit && idleMs() > limit) {
     if (!power.usb && !busy) {
@@ -120,6 +122,7 @@ void loop() {
       leds::off();
       if (current) home::select(current);
       current = wanted;
+      if (current) prankStepAside(current->id);
       if (current) current->enter();
       else home::enter();
       lastFrame = 0;

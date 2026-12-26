@@ -1,8 +1,9 @@
 """A pretend home for testing the Smart home app without touching a real device.
-  python tools/mocks/house.py [--ip 192.168.137.1] [--bad] [--only roku,wled]
+  python tools/mocks/house.py [--ip 192.168.137.1] [--bad] [--only roku,wled] [--tuya 3.4]
 Every pretend device lives at this PC's address on the test hotspot. It answers only that network (first three
 numbers of --ip) and joins multicast only there. --bad adds devices that answer broken, slow, huge or hostile things.
-What it is told is printed, so a test can compare. Needs openssl on the path for the Hue and Cast ones."""
+What it is told is printed, so a test can compare. Needs openssl on the path for the Hue and Cast ones,
+and the tinytuya package for the Smart Life one, see tuya.py."""
 import argparse, socket, struct, sys, threading, time
 import cast, udp, web
 
@@ -10,6 +11,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--ip", default="192.168.137.1")
 ap.add_argument("--bad", action="store_true")
 ap.add_argument("--only", default="")
+ap.add_argument("--tuya", default="3.3", choices=("3.1", "3.3", "3.4", "3.5"), help="what the Smart Life device speaks")
 a = ap.parse_args()
 NET = a.ip.rsplit(".", 1)[0] + "."
 started = time.time()
@@ -115,6 +117,12 @@ if on("cast"):
 for n in ("wiz", "govee", "lifx", "kasa"):
     if on(n):
         threading.Thread(target=getattr(udp, n), args=(a.ip, NET, say, a.bad), daemon=True).start()
+if on("tuya"):
+    try:
+        import tinytuya, tuya
+        threading.Thread(target=tuya.tuya, args=(a.ip, NET, say, a.bad, a.tuya), daemon=True).start()
+    except ImportError:
+        say("no Smart Life device: start it with  uv run --with tinytuya")
 if on("others"):  # things that only announce themselves
     services += [("_ipp._tcp", "Office printer", 631, {"ty": "Inkjet 500"}), ("_airplay._tcp", "Den TV", 7000, {"model": "TV6,2"}),
                  ("_spotify-connect._tcp", "Kitchen", 5555, {}), ("_smb._tcp", "NAS", 445, {})]

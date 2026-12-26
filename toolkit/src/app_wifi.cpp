@@ -1,4 +1,4 @@
-// Wi-Fi: how good your own network is (strength, speed, lag), what is nearby, which channel is free, and joining.
+// Wi-Fi: how good your own network is (strength, speed, lag), what is nearby and how far, which channel is free, and joining.
 #include <WiFi.h>
 #include <esp_wifi.h>
 #include <lwip/dns.h>
@@ -6,6 +6,7 @@
 #include <lwip/sockets.h>
 #include <lwip/tcpip.h>
 #include "apps.h"
+#include "far.h"
 
 namespace {
 const char* authName(uint8_t a) {
@@ -235,7 +236,7 @@ volatile int Loader::turn = 0, Loader::answered = 0;
 
 struct WifiApp : App {
   WifiApp() : App("wifi", "Wi-Fi", "Strength, speed, networks", Icon::Wifi, rgb(56, 189, 248)) {}
-  enum Page : uint8_t { MENU, MINE_, SPEED, LAG, LIST, FINDER, CHANNELS, JOIN, SHARE, FORGET } page = MENU, want = MENU;
+  enum Page : uint8_t { MENU, MINE_, SPEED, LAG, LIST, FINDER, CHANNELS, JOIN, SHARE, FORGET, HOWFAR, TUNE } page = MENU, want = MENU;
   static constexpr float TOP_SPEED = 16;    // the end of the gauge, Mbps
   static constexpr const char* FILE_ = "/wifi.json";
 
@@ -311,6 +312,8 @@ struct WifiApp : App {
     menu.clear();
     menu.add("My network");
     menu.setIcon(Icon::Wifi);
+    menu.add("How far");
+    menu.setIcon(Icon::Knob);
     menu.add("Speed test");
     menu.setIcon(Icon::Car);
     menu.add("Lag test");
@@ -346,7 +349,7 @@ struct WifiApp : App {
     want = MENU;
     go(p);
     if (net::foundAt() && !net::foundOn()) absorb();
-    if (p == MENU || p == LIST || p == CHANNELS) net::scan();
+    if (p == MENU || p == LIST || p == CHANNELS || p == HOWFAR) net::scan();
   }
   void exit() override {
     endDemo();
@@ -368,7 +371,7 @@ struct WifiApp : App {
   bool keepAwake() override { return !demo && (page == FINDER || page == LAG || trying || (page == SPEED && loader.alive)); }
 
   // ---------------------------------------------------------------- networks nearby
-  struct Near { net::Network n; uint8_t missed; };
+  struct Near { net::Network n; uint8_t missed = 0; float calm = NAN, fresh = 0; };  // calm, fresh: for the radar
   struct Row { String ssid; net::Network best; int count; };
   std::vector<Near> near_;
   std::vector<Row> rows;
@@ -380,7 +383,7 @@ struct WifiApp : App {
     for (auto& k : near_) k.missed++;
     for (auto& e : net::found()) {
       auto it = std::find_if(near_.begin(), near_.end(), [&](const Near& k) { return !memcmp(k.n.mac, e.mac, 6); });
-      if (it == near_.end()) { if (near_.size() < 90) near_.push_back({e, 0}); continue; }
+      if (it == near_.end()) { if (near_.size() < 90) near_.push_back({e}); continue; }
       int r = it->n.rssi;
       it->n = e;
       it->n.rssi = (r + e.rssi) / 2;  // calmer bars
@@ -388,6 +391,7 @@ struct WifiApp : App {
     }
     near_.erase(std::remove_if(near_.begin(), near_.end(), [](const Near& k) { return k.missed > 3; }), near_.end());  // a scan easily misses one
     makeRows();
+    byDistance();
   }
   // One row for each name. While you are choosing, rows stay where they are and new ones come at the end.
   void makeRows() {
@@ -411,30 +415,123 @@ struct WifiApp : App {
     list.clear();
     for (auto& r : rows) {
       bool mine = r.ssid == settings.ssid || (demo && r.ssid == me.name);
-      list.addSignal(ui::ascii(r.ssid), mine ? String("yours") : "ch " + String(r.best.ch), r.best.rssi, !r.best.open, mine ? color : col::text);
+      list.addSignal(ui::ascii(r.ssid), (mine ? String("yours") : "ch " + String(r.best.ch)) + ", " + away(r.best.rssi), r.best.rssi, !r.best.open, mine ? color : col::text);
     }
     list.add("Not in the list?", "only 2.4 GHz shows", col::dim);
     list.sel = last ? rows.size() : min(s, (int)rows.size());
     if (keep.length()) for (size_t i = 0; i < rows.size(); i++) if (rows[i].ssid == keep) list.sel = i;
   }
 
+  // ---------------------------------------------------------------- how far each one is, about
+  static constexpr const char* FAR_ = "/far.json";
+  float near1m = NAN;       // what is heard 1 m from a router. NAN = not read yet
+  bool tuned = false;       // it was set up at the owner's router
+  uint8_t pick[6] = {};
+  int pickAt = 0;
+  uint32_t turnedAt = 0;    // 0 = the knob was not used yet
+  Page from = LIST;         // where the finder was opened
+  float heard[5];           // the last readings while setting it up
+  int heardN = 0;
+  uint32_t heardAt = 0;
+  net::Network router1{};   // and whose they are
+
+  float at1m() {
+    if (isnan(near1m)) {
+      JsonDocument d;
+      const float v = store::load(FAR_, d) ? d["at1m"] | 0.0f : 0;
+      tuned = v < -10 && v > -70;
+      near1m = tuned ? v : dist::WIFI_1M;
+    }
+    return near1m;
+  }
+  float feet(float dbm) { return dist::feet(dbm, at1m(), dist::WIFI_FADE); }
+  String away(float dbm) { return String(dist::words(feet(dbm))); }
+  bool tune(float v) {  // NAN = back to the usual
+    JsonDocument d;
+    d.to<JsonObject>();
+    if (!isnan(v)) d["at1m"] = roundf(v * 10) / 10;
+    const bool ok = store::save(FAR_, d);
+    near1m = NAN;
+    if (!near_.empty()) makeRows();
+    return ok;
+  }
+  static uint32_t angle(const uint8_t* mac) {  // the key for ui::radar: always the same one, and never straight down where the feet are written
+    uint32_t h = 2166136261u;
+    for (int i = 0; i < 6; i++) h = (h ^ mac[i]) * 16777619u;
+    while (fabsf((h * 2654435761u >> 16) / 65536.0f - 0.5f) < 0.09f) h = h * 1664525u + 1013904223u;
+    return h;
+  }
+  void choose(int i) { pickAt = i; memcpy(pick, near_[i].n.mac, 6); }
+  int spot() {  // where the picked one is now. If it is gone, its neighbour takes over
+    for (size_t i = 0; i < near_.size(); i++) if (!memcmp(near_[i].n.mac, pick, 6)) return pickAt = i;
+    if (near_.empty()) return 0;
+    choose(constrain(pickAt, 0, (int)near_.size() - 1));
+    return pickAt;
+  }
+  void byDistance() {  // nearest first, but nothing moves while someone turns the knob
+    if (turnedAt && millis() - turnedAt < 4000) return;
+    std::stable_sort(near_.begin(), near_.end(), [](const Near& a, const Near& b) { return a.n.rssi > b.n.rssi; });
+    if (!turnedAt && !near_.empty() && near_[0].n.rssi > near_[spot()].n.rssi + 4) choose(0);
+  }
+  void fromNearest() { turnedAt = 0; byDistance(); if (!near_.empty()) choose(0); }
+  void farLoop(const Input& in) {
+    if (!near_.empty()) {
+      const int i = spot(), to = constrain(i + in.turn, 0, (int)near_.size() - 1);
+      if (in.turn) turnedAt = millis() | 1;
+      if (to != i) { sfx::tick(); choose(to); }
+      if (in.click) { from = HOWFAR; find(near_[to].n); return; }
+      if (in.hold) { heardN = 0; router1 = net::Network{}; go(TUNE); return; }
+    }
+    if (!demo && !net::scanning() && millis() - net::foundAt() > 3000) net::scan();
+  }
+  // Every home and every router differs a bit: one reading at a known distance makes the rest fit better.
+  void tuneLoop(const Input& in) {
+    if (demo) return;
+    if (net::foundAt() != readAt) {
+      if (!net::foundOn()) absorb();
+      readAt = net::foundAt();
+      const net::Network* best = nullptr;
+      for (auto& e : net::found()) if (settings.ssid.length() ? ours(e) : !memcmp(e.mac, pick, 6)) if (!best || e.rssi > best->rssi) best = &e;
+      if (best) {
+        if (memcmp(best->mac, router1.mac, 6)) heardN = 0;
+        router1 = *best;
+        heard[heardN++ % 5] = best->rssi;
+        heardAt = millis();
+      } else if (millis() - heardAt > 6000) heardN = 0;
+    }
+    // Only its own channel is quick. As long as it is weak, another box of the same network may be the near one.
+    if (!net::scanning()) net::scan(heardN && router1.rssi > -60 ? router1.ch : 0);
+    if (in.hold && tuned) { tune(NAN); ui::toast("Back to the usual values", color); }
+    if (!in.click) return;
+    if (heardN < 3) { ui::toast("One moment, still listening", col::warn); return; }
+    float v[5];
+    const int n = min(heardN, 5);
+    std::copy(heard, heard + n, v);
+    std::sort(v, v + n);
+    if (v[n / 2] < -62) { sfx::err(); ui::toast("Too weak. Go closer to the router", col::warn, 2600); return; }
+    if (!tune(dist::at1m(v[n / 2], 3, dist::WIFI_FADE))) { sfx::err(); ui::toast("Could not save it", col::bad); return; }
+    sfx::ok();
+    ui::toast("Set. The distances fit your router now");
+    go(HOWFAR);
+  }
+
   // ---------------------------------------------------------------- finding one
   net::Network target{};
   ui::Trace trace;
-  float dbm = NAN;
+  float dbm = NAN, calmDbm = NAN;
   uint32_t seenAt = 0, beepAt = 0;
   bool quiet = false;
 
   void find(const net::Network& n) {
     target = n;
-    dbm = n.rssi;
+    dbm = calmDbm = n.rssi;
     seenAt = millis();
     trace.clear();
     go(FINDER);
   }
   std::vector<net::Network> senders() const {  // all with the name of the target, strongest first
     std::vector<net::Network> v;
-    for (auto& k : near_) if (k.n.ssid == target.ssid) v.push_back(k.n);
+    for (auto& k : near_) if (k.n.ssid.length() ? k.n.ssid == target.ssid : !memcmp(k.n.mac, target.mac, 6)) v.push_back(k.n);
     std::sort(v.begin(), v.end(), [](const net::Network& a, const net::Network& b) { return a.rssi > b.rssi; });
     return v;
   }
@@ -446,7 +543,7 @@ struct WifiApp : App {
       if (v.size() > 1) { sfx::tick(); find(v[((i + (in.turn > 0 ? 1 : -1)) % (int)v.size() + v.size()) % v.size()]); return; }
     }
     if (in.hold) { quiet = !quiet; ui::toast(quiet ? "Quiet" : "It beeps faster when you get closer", color); }
-    if (in.click) { ask(target); return; }
+    if (in.click) { if (demo || target.ssid.length()) ask(target); else askName = true; return; }
     if (!demo) {
       if (net::foundAt() != readAt) {
         readAt = net::foundAt();
@@ -481,9 +578,10 @@ struct WifiApp : App {
     tryAuth = n.auth;
     tryName = n.ssid;
     if (n.auth == WIFI_AUTH_WPA2_ENTERPRISE) { ui::toast("This one needs a company login. T-Kit cannot do that", col::warn, 2600); return; }
-    typed = n.ssid == settings.ssid ? settings.pass : String();
+    typed = n.ssid == settings.ssid ? settings.pass : net::passOf(n.ssid);
     if (n.ssid == settings.ssid && net::connected()) { ui::toast("You are on it already", color); go(MINE_); }
     else if (n.open) startJoin(n.ssid, "");
+    else if (net::passOf(n.ssid).length()) startJoin(n.ssid, typed);  // was here before
     else askPass = true;
   }
   void questions() {  // opened from here, never from inside an answer
@@ -786,7 +884,7 @@ struct WifiApp : App {
     if (entry.handle(in)) return;
     questions();
     look();
-    if (!demo && page != FINDER && net::foundAt() != readAt && !net::foundOn()) absorb();
+    if (!demo && page != FINDER && page != TUNE && net::foundAt() != readAt && !net::foundOn()) absorb();
     if (in.back) { back(); return; }
     if (demo && (in.click || in.hold)) { endDemo(); go(MENU); return; }
     if (page == MINE_ || page == SPEED || page == LAG) {  // three pages next to each other
@@ -799,15 +897,16 @@ struct WifiApp : App {
     }
     switch (page) {
       case MENU: {
-        if ((menu.items.size() > 5) != (settings.ssid.length() || demo)) menuRows();  // the PC can save or forget one meanwhile
+        if ((menu.items.size() > 6) != (settings.ssid.length() || demo)) menuRows();  // the PC can save or forget one meanwhile
         if (!demo && !net::scanning() && millis() - net::foundAt() > (near_.empty() ? 1000u : 8000u)) net::scan();
         int c = menu.handle(in);
         if (c == 0) go(MINE_);
-        if (c == 1) { go(SPEED); }
-        if (c == 2) go(LAG);
-        if (c == 3) go(LIST);
-        if (c == 4) { curAt = 0; go(CHANNELS); }
-        if (c == 5) go(FORGET);
+        if (c == 1) { fromNearest(); go(HOWFAR); }
+        if (c == 2) go(SPEED);
+        if (c == 3) go(LAG);
+        if (c == 4) go(LIST);
+        if (c == 5) { curAt = 0; go(CHANNELS); }
+        if (c == 6) go(FORGET);
         break;
       }
       case MINE_:
@@ -819,11 +918,13 @@ struct WifiApp : App {
       case LAG: lagLoop(in); break;
       case LIST: {
         int c = list.handle(in);
-        if (c >= 0 && c < (int)rows.size()) { find(rows[c].best); return; }
+        if (c >= 0 && c < (int)rows.size()) { from = LIST; find(rows[c].best); return; }
         if (c >= 0 && c == (int)rows.size()) askName = true;
         if (!demo && !net::scanning() && millis() - net::foundAt() > 3500) net::scan();
         break;
       }
+      case HOWFAR: farLoop(in); break;
+      case TUNE: tuneLoop(in); break;
       case FINDER: finderLoop(in); break;
       case CHANNELS: channelsLoop(in); break;
       case JOIN: joinLoop(in); break;
@@ -840,7 +941,8 @@ struct WifiApp : App {
     bool was = demo;
     endDemo();
     if (page == MENU) { if (was) go(MENU); else goHome(); }
-    else if (page == FINDER) go(LIST);
+    else if (page == FINDER) go(from);
+    else if (page == TUNE) go(HOWFAR);
     else if (page == JOIN) { giveUp(); go(LIST); }
     else if (page == SHARE) go(MINE_);
     else go(MENU);
@@ -853,7 +955,7 @@ struct WifiApp : App {
   bool waiting(TFT_eSprite& g) {
     if (me.on) return false;
     if (!me.saved) {
-      ui::message(g, "No network yet", "Click, then pick yours from the list.\nT-Kit remembers one network.", color);
+      ui::message(g, "No network yet", "Click, then pick yours from the list.\nT-Kit remembers the last 8.", color);
       ui::footer(g, "", "Pick one");
       return true;
     }
@@ -874,6 +976,7 @@ struct WifiApp : App {
     const int x = 146, w = SCREEN_W - 10 - x;
     ui::text(g, ui::fit(g, me.name, w, 2), x, 31, col::text, 2);
     ui::text(g, word(q), x, 52, tint(q));
+    ui::text(g, away(me.dbm), SCREEN_W - 10, 52, col::text, 1, ui::R);
     auto row = [&](int y, const char* k, const String& v) { ui::text(g, k, x, y, col::dim); ui::text(g, v, SCREEN_W - 10, y, col::text, 1, ui::R); };
     row(76, "Address", me.ip);
     row(94, "Router", me.gate);
@@ -950,6 +1053,62 @@ struct WifiApp : App {
     } else list.draw(g, color);
     ui::footer(g, "Choose", list.sel < (int)rows.size() ? "Find or join" : "Type its name");
   }
+  void farDraw(TFT_eSprite& g) {
+    ui::header(g, "How far", color);
+    const int cx = 70, cy = 88, r = 58, x = 142, w = SCREEN_W - 8 - x, at = spot(), n = near_.size();
+    std::vector<ui::Blip> b;
+    b.reserve(n);
+    for (int i = 0; i < n; i++) {
+      Near& k = near_[i];
+      ui::ease(k.calm, k.n.rssi, 700);
+      ui::ease(k.fresh, k.missed < 2 ? 1 : k.missed == 2 ? 0.45f : 0, 500);
+      b.push_back({angle(k.n.mac), (0.96f - dist::ring01(feet(k.calm))) / 0.86f, tint(quality(k.calm)), i == at, k.fresh});  // the radar draws from 0.1 to 0.96 of r
+    }
+    ui::radar(g, cx, cy, r, b, color);
+    for (int k = 0; k < 3; k++) {
+      const String s = String(dist::RING[k]) + (k == 2 ? " ft" : "");
+      const int y = cy + r * (k + 1) / 3 - 4, tw = ui::textW(g, s, 0);
+      g.fillRect(cx - tw / 2 - 2, y - 1, tw + 4, 10, col::bg);
+      ui::text(g, s, cx, y, ui::blend(color, col::text, 90), 0, ui::C);
+    }
+    if (!n) {
+      const bool none = net::foundAt() && !net::foundOn() && !net::scanning();
+      ui::text(g, none ? "Nothing heard" : "Listening...", x, 50, col::text, 2);
+      ui::paragraph(g, "Networks show up here, the near ones in the middle.", x, 74, w, 3, col::dim);
+      ui::footer(g, "", "");
+      return;
+    }
+    const Near& k = near_[at];
+    const int q = quality(k.calm);
+    int boxes = 0, box = 0;
+    for (int i = 0; i < n; i++) if (k.n.ssid.length() && near_[i].n.ssid == k.n.ssid) { boxes++; if (i <= at) box++; }
+    ui::text(g, ui::fit(g, k.n.ssid.length() ? ui::ascii(k.n.ssid) : String("(hidden)"), w, 2), x, 29, ours(k.n) ? color : col::text, 2);
+    ui::text(g, away(k.calm), x, 48, tint(q), 3);
+    ui::bars(g, x, 78, k.calm, tint(q));
+    ui::text(g, word(q), x + 36, 79, tint(q));
+    ui::text(g, "Channel " + String(k.n.ch) + (boxes > 1 ? ", box " + String(box) + " of " + String(boxes) : String()), x, 98, col::dim);
+    ui::text(g, "Walls make it look farther.", x, 122, col::dim, 0);
+    ui::text(g, "The direction is not known.", x, 134, col::dim, 0);
+    ui::footer(g, String(at + 1) + " of " + String(n), "Find it", "Back", "Set up");
+  }
+  void tuneDraw(TFT_eSprite& g) {
+    ui::header(g, "Set up the distance", color);
+    ui::text(g, "Stand 3 feet from your", SCREEN_W / 2, 32, col::text, 2, ui::C);
+    ui::text(g, "router and click", SCREEN_W / 2, 52, col::text, 2, ui::C);
+    g.fillRoundRect(8, 80, SCREEN_W - 16, 27, 5, col::panel);
+    if (heardN) {
+      const float v = router1.rssi;
+      ui::bars(g, 18, 85, v, tint(quality(v)));
+      const int tw = ui::text(g, feet(v) < 4 ? String("it looks right here") : "it looks " + away(v) + " away", SCREEN_W - 18, 86, col::dim, 1, ui::R);
+      ui::text(g, ui::fit(g, router1.ssid.length() ? ui::ascii(router1.ssid) : String("(hidden)"), 224 - tw), 54, 86);
+    } else {
+      ui::spinner(g, 30, 93, 7, color);
+      ui::text(g, "Listening for your router...", 50, 86, col::dim);
+    }
+    at1m();
+    ui::text(g, tuned ? "It is set to your router already." : "Without this, the usual values are used.", SCREEN_W / 2, 122, col::dim, 1, ui::C);
+    ui::footer(g, "", "I am there", "Back", tuned ? "Undo" : "");
+  }
   void finderDraw(TFT_eSprite& g) {
     ui::header(g, "Signal finder", color);
     auto v = senders();
@@ -958,7 +1117,13 @@ struct WifiApp : App {
     String sub = String(authName(target.auth)) + ", channel " + String(target.ch);
     if (v.size() > 1 && i < (int)v.size()) sub += ", " + String(i + 1) + " of " + String(v.size());
     ui::signal(g, target.ssid.length() ? ui::ascii(target.ssid) : String("(hidden)"), sub, dbm, trace, color);
-    ui::footer(g, v.size() > 1 ? "Next box" : "", ours(target) && me.on ? "Details" : "Join", "Back", quiet ? "Beep" : "Quiet");
+    if (isnan(dbm)) calmDbm = NAN;
+    else {  // feet say more than the word there
+      ui::ease(calmDbm, dbm, 600);
+      g.fillRect(SCREEN_W - 110, 53, 102, 17, col::bg);
+      ui::text(g, away(calmDbm) + (feet(calmDbm) < 4 ? "" : " away"), SCREEN_W - 10, 53, tint(quality(calmDbm)), 1, ui::R);
+    }
+    ui::footer(g, v.size() > 1 ? "Next box" : "", !target.ssid.length() ? "Type its name" : ours(target) && me.on ? "Details" : "Join", "Back", quiet ? "Beep" : "Quiet");
   }
   void joinDraw(TFT_eSprite& g) {
     ui::header(g, "Joining", color);
@@ -978,11 +1143,10 @@ struct WifiApp : App {
     ui::text(g, wrong ? "It said no. One more try..." : "This can take ten seconds", SCREEN_W / 2, 128, col::dim, 1, ui::C);
     ui::footer(g, "", "");
   }
-  static String escaped(const String& s) { String o; for (char c : s) { if (strchr("\\;,:\"", c)) o += '\\'; o += c; } return o; }
   void shareDraw(TFT_eSprite& g) {
     ui::header(g, "Share my network", color);
     String name = demo ? me.name : settings.ssid, pass = demo ? String("sunny-side-up") : settings.pass;
-    bool ok = ui::qr(g, "WIFI:T:" + String(pass.length() ? "WPA" : "nopass") + ";S:" + escaped(name) + ";P:" + escaped(pass) + ";;", 12, 28, 120);
+    bool ok = ui::qr(g, net::joinCode(name, pass), 12, 28, 120);
     if (!ok) { g.fillRoundRect(12, 28, 120, 120, 6, col::panel); ui::text(g, "Name too long", 72, 80, col::dim, 1, ui::C); }
     ui::text(g, ui::fit(g, ui::ascii(name), 166, 2), 146, 34, col::text, 2);
     ui::paragraph(g, "Point a phone camera at the code to join. It holds the password, so show it to friends only.", 146, 58, 166, 5, col::dim);
@@ -1074,10 +1238,11 @@ struct WifiApp : App {
     switch (page) {
       case MENU:
         menu.setValue(0, me.saved ? ui::fit(g, me.name, 120) : String("none yet"));
-        menu.setValue(1, past.size() ? String(past.back().mbps, past.back().mbps < 9.95f ? 1 : 0) + " Mbps" : String());
-        menu.setValue(2, "Wi-Fi or internet?");
-        menu.setValue(3, near_.empty() ? String("...") : String(rows.size()));
-        menu.setValue(4, near_.empty() ? String("...") : String(clearest()) + " is clearest");
+        menu.setValue(1, me.on ? "router " + away(me.dbm) : near_.empty() ? String("...") : String(near_.size()) + " heard");
+        menu.setValue(2, past.size() ? String(past.back().mbps, past.back().mbps < 9.95f ? 1 : 0) + " Mbps" : String());
+        menu.setValue(3, "Wi-Fi or internet?");
+        menu.setValue(4, near_.empty() ? String("...") : String(rows.size()));
+        menu.setValue(5, near_.empty() ? String("...") : String(clearest()) + " is clearest");
         ui::header(g, title, color);
         menu.draw(g, color);
         ui::footer(g, "Choose", "Open");
@@ -1086,6 +1251,8 @@ struct WifiApp : App {
       case SPEED: speedDraw(g); break;
       case LAG: lagDraw(g); break;
       case LIST: listDraw(g); break;
+      case HOWFAR: farDraw(g); break;
+      case TUNE: tuneDraw(g); break;
       case FINDER: finderDraw(g); break;
       case CHANNELS: channelsDraw(g); break;
       case JOIN: joinDraw(g); break;
@@ -1101,7 +1268,7 @@ struct WifiApp : App {
   }
 
   // ---------------------------------------------------------------- commands
-  const char* help() override { return "status | networks | channels | find <name> | join <name>[TAB<password>] | speed [host[:port] of your own test server] | lag [seconds] | guest | forget yes | stop. Ask as: settings wifi <verb>"; }
+  const char* help() override { return "status | networks | far (about how many feet to each one; far show = on the screen; far reset = forget the setup) | channels | find <name> | join <name>[TAB<password>] | speed [host[:port] of your own test server] | lag [seconds] | guest | forget yes | stop. Ask as: settings wifi <verb>"; }
   bool command(const String& verb, const String& args) override {
     if (verb == "demo") return demoPage(args.toInt());
     if (demo) { endDemo(); if (isOpen(this)) go(MENU); }  // its page would now show nothing
@@ -1116,6 +1283,7 @@ struct WifiApp : App {
         d["strengthPercent"] = q;
         d["strength"] = word(q);
         d["dbm"] = (int)lroundf(me.dbm);
+        d["away"] = away(me.dbm);
         d["channel"] = me.ch;
         d["address"] = me.ip;
         d["router"] = me.gate;
@@ -1141,6 +1309,29 @@ struct WifiApp : App {
       d["hidden"] = hidden;
       if (net::scanning()) d["note"] = "ask again in 3 seconds";
       cmd::reply(d);
+    } else if (verb == "far") {
+      if (args == "reset") { if (tune(NAN)) cmd::ok(); else cmd::error("could not save it"); return true; }
+      if (args == "show") { fromNearest(); show(HOWFAR); cmd::ok(); return true; }
+      if (args.length()) { cmd::error("far, far show or far reset"); return true; }
+      if (net::foundAt() && !net::foundOn() && (near_.empty() || net::foundAt() != readAt)) absorb();
+      if (!net::scanning() && (!net::foundAt() || net::foundOn() || millis() - net::foundAt() > 15000)) net::scan();
+      d["scanning"] = net::scanning();
+      std::vector<const Near*> v;
+      for (auto& k : near_) v.push_back(&k);
+      std::sort(v.begin(), v.end(), [](const Near* a, const Near* b) { return a->n.rssi > b->n.rssi; });
+      JsonArray a = d["networks"].to<JsonArray>();
+      for (auto* k : v) {
+        if (a.size() >= 45) break;
+        JsonObject o = a.add<JsonObject>();
+        o["name"] = k->n.ssid.length() ? ui::ascii(k->n.ssid) : String("(hidden)");
+        o["dbm"] = k->n.rssi;
+        o["away"] = away(k->n.rssi);
+        o["channel"] = k->n.ch;
+      }
+      if (v.size() > a.size()) d["more"] = v.size() - a.size();
+      d["setUp"] = tuned;
+      d["note"] = net::scanning() ? "ask again in 3 seconds" : "a rough guess from the signal. Walls make things look farther";
+      cmd::reply(d);
     } else if (verb == "channels") {
       if (net::foundAt() != readAt && !net::foundOn()) absorb();
       if (near_.empty()) { if (!net::scanning()) net::scan(); cmd::error("nothing heard yet, ask again in 3 seconds"); return true; }
@@ -1163,9 +1354,11 @@ struct WifiApp : App {
       const Row* r = named(args);
       if (!r) { cmd::error("no network of that name was heard. Ask for networks first, then use a name from there"); return true; }
       if (!isOpen(this)) { cmd::error("open wifi first"); return true; }
+      from = LIST;
       find(r->best);
       d["finding"] = ui::ascii(target.ssid);
       d["dbm"] = target.rssi;
+      d["away"] = away(target.rssi);
       cmd::reply(d);
     } else if (verb == "join") {
       int t = args.indexOf('\t');
@@ -1173,8 +1366,9 @@ struct WifiApp : App {
       if (!name.length() || name.length() > 32 || pass.length() > 63 || (pass.length() && pass.length() < 8)) { cmd::error("join <name><TAB><password>. A password has 8 to 63 characters, leave it out for an open network"); return true; }
       if (!isOpen(this)) { cmd::error("open wifi first"); return true; }
       const Row* r = named(name);
-      tryAuth = r ? r->best.auth : pass.length() ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+      if (!pass.length() && !(r && r->best.open)) pass = net::passOf(r ? r->ssid : name);
       if (r && !r->best.open && !pass.length()) { cmd::error("that one has a password: join <name><TAB><password>"); return true; }
+      tryAuth = r ? r->best.auth : pass.length() ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
       cmd::ok();
       startJoin(r ? r->ssid : name, pass, true);
     } else if (verb == "speed" || verb == "lag") {
@@ -1239,7 +1433,7 @@ struct WifiApp : App {
     leds::off();
   }
   bool demoPage(int n) {
-    static const Page P[] = {MENU, LIST, FINDER, CHANNELS, CHANNELS, MINE_, MINE_, MINE_, SPEED, SPEED, SPEED, SPEED, LAG, LAG, LAG, JOIN, JOIN, SHARE, FORGET};
+    static const Page P[] = {MENU, LIST, FINDER, CHANNELS, CHANNELS, MINE_, MINE_, MINE_, SPEED, SPEED, SPEED, SPEED, LAG, LAG, LAG, JOIN, JOIN, SHARE, FORGET, HOWFAR, TUNE};
     const int N = sizeof P / sizeof *P;
     if (n < 1 || n > N) { cmd::error("demo 1 to " + String(N)); return true; }
     if (!isOpen(this)) { cmd::error("open wifi first"); return true; }
@@ -1251,7 +1445,7 @@ struct WifiApp : App {
     askName = askPass = false;
     demo = n;
     near_.clear();  // nothing real in these pictures
-    if (menu.items.size() < 6) menuRows();
+    if (menu.items.size() < 7) menuRows();
     menu.sel = list.sel = sure.sel = 0;
     me.saved = me.on = true;
     me.name = "Home";
@@ -1263,7 +1457,7 @@ struct WifiApp : App {
     int i = 0;
     for (auto& e : NET) {
       net::Network x{e.s, e.r, e.ch, e.a == 0, e.a, {2, 0, 0, 0, 0, (uint8_t)i++}};
-      near_.push_back({x, 0});
+      near_.push_back({x});
     }
     makeRows();
     past = {{0, 6.2f, 21, 80}, {0, 8.9f, 19, 77}, {0, 4.1f, 25, 160}, {0, 9.3f, 18, 71}, {0, 10.8f, 18, 66}, {0, 9.7f, 18, 64}};
@@ -1272,7 +1466,9 @@ struct WifiApp : App {
       t.clear();
       for (int i = 0; i < k; i++) t.push(spike && i % spike == spike - 3 ? high : base + amp * (0.5f + 0.3f * sinf(i * 1.7f) + 0.2f * sinf(i * 0.61f)));
     };
-    if (n == 3) { target = near_[2].n; dbm = -55; wave(trace, 140, -72, 14, 0, 0); for (int k = 0; k < 40; k++) trace.push(-66 + k * 0.28f + 2 * sinf(k)); }
+    choose(3);
+    from = LIST;
+    if (n == 3) { target = near_[2].n; dbm = calmDbm = -55; wave(trace, 140, -72, 14, 0, 0); for (int k = 0; k < 40; k++) trace.push(-66 + k * 0.28f + 2 * sinf(k)); }
     if (n == 5) { cur = 6; curAt = millis(); }
     if (n == 7) { me.on = false; waitFrom = millis(); }
     if (n == 8) { me = Mine(); }
@@ -1285,6 +1481,8 @@ struct WifiApp : App {
     if (n == 15) { wave(router, 110, 2, 5, 0, 0); wave(inet, 110, 130, 90, 7, 380); inet.push(NAN); inet.push(NAN); }
     if (n >= 16 && n <= 17) { tryName = "Guest"; tryAuth = 3; tryAt = millis(); oldName = "Home"; }
     if (n == 17) failed = "The password looks wrong";
+    if (n == 20) near_[10].missed = 2;
+    if (n == 21) { router1 = near_[0].n; router1.rssi = -34; heardN = 5; }
     page = P[n - 1];
     noteActivity();
     JsonDocument d;

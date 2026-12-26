@@ -29,6 +29,14 @@ void send(const Packet& p, uint32_t forMs = 0);    // change what is in the air.
 bool sending();
 bool takeNote(String& out);      // text that somebody wrote to your own device
 
+// The joke device of Pranks: a name in the Bluetooth lists and nothing behind it. It has no keys, keeps no pairings and hangs up
+// by itself. running() stays false and stop() leaves it alone, so Create can be opened and closed next to it; start() ends it.
+bool startJoke(const String& name);
+void renameJoke(const String& name);
+void stopJoke();
+bool joking();
+bool jokeCaught();               // true once for everybody who taps it
+
 // Building the packets
 bool put(Bytes& b, uint8_t type, const void* d, size_t n);  // false = no room
 Packet forKeys(Kind k, const String& name);                 // remote, slides, wheel, gamepad, MIDI

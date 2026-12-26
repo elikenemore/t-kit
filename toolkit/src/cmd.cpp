@@ -6,6 +6,8 @@
 #include <mbedtls/base64.h>
 #include <sys/time.h>
 #include "core_internal.h"
+#include "extender.h"
+#include "guest.h"
 
 namespace cmd {
 static std::vector<Client*> clients;
@@ -17,9 +19,21 @@ void remove(Client* c) {
   free(c->seen);
   c->seen = nullptr;
 }
+static void onlyUtf8(String& text) {  // a browser hangs up on a text with a broken letter, and the name of a network can have any bytes
+  uint8_t* s = (uint8_t*)text.begin();
+  for (size_t i = 0, all = text.length(); i < all;) {
+    const uint8_t a = s[i], b = i + 1 < all ? s[i + 1] : 0;
+    size_t n = a < 0x80 ? 1 : a >= 0xC2 && a < 0xE0 ? 2 : (a & 0xF0) == 0xE0 ? 3 : a >= 0xF0 && a < 0xF5 ? 4 : 0;
+    if ((a == 0xE0 && b < 0xA0) || (a == 0xED && b > 0x9F) || (a == 0xF0 && b < 0x90) || (a == 0xF4 && b > 0x8F) || i + n > all) n = 0;
+    for (size_t k = 1; k < n; k++) if ((s[i + k] & 0xC0) != 0x80) n = 0;
+    if (n) i += n;
+    else s[i++] = '?';
+  }
+}
 static String pack(char mark, const JsonDocument& doc) {
   String body, s;
   serializeJson(doc, body);
+  onlyUtf8(body);
   s.reserve(body.length() + 1);
   s += mark;
   s += body;
@@ -104,6 +118,7 @@ static void sendInfo() {
   d["app"] = currentApp() ? currentApp()->id : "home";
   d["title"] = currentApp() ? currentApp()->title : "Home";
   d["fps"] = roundf(currentFps() * 10) / 10;
+  d["idle"] = idleMs() / 1000;  // seconds since somebody touched it
   d["heap"] = ESP.getFreeHeap();
   d["heapMin"] = ESP.getMinFreeHeap();
   d["heapBlock"] = ESP.getMaxAllocHeap();
@@ -119,6 +134,18 @@ static void sendInfo() {
   d["link"] = (int)remote::mode();
   d["url"] = remote::host();
   d["phones"] = remote::clients();
+  if (guest::on()) {
+    JsonObject g = d["guests"].to<JsonObject>();
+    g["on"] = true;
+    g["phones"] = guest::phones();
+    g["internet"] = guest::internet();
+  }
+  if (extender::on()) {
+    JsonObject e = d["extender"].to<JsonObject>();
+    e["on"] = true;
+    e["devices"] = extender::count();
+    e["internet"] = extender::net() == extender::GOOD;
+  }
   JsonObject b = d["battery"].to<JsonObject>();
   b["ok"] = power.ok;
   b["percent"] = power.percent;
@@ -169,6 +196,7 @@ static void fileCommand(const String& args) {
   if (a < 0 || !goodPath(path)) return error("file read|write|remove </path> ...");
   if (what == "remove") return LittleFS.remove(path) ? ok() : error("no file " + path);
   if (what == "read") {
+    if (path == "/tuya.json" || path == "/smart.json") return error("that file has keys in it, so it stays here");
     File f = LittleFS.exists(path) ? LittleFS.open(path, "r") : File();
     if (!f || f.isDirectory()) return error("no file " + path);
     size_t from = max(0L, rest.toInt()), size = f.size();
@@ -292,7 +320,7 @@ static void handle(String line) {
     if (args == "new") { ok(); remote::newCode(); return; }
     if (args == "off") { ok(); remote::setMode(remote::OFF); return; }
     if (args == "home") { ok(); remote::setMode(remote::HOME); return; }
-    if (args == "hotspot") { ok(); remote::setMode(remote::HOTSPOT); return; }
+    if (args == "hotspot") { if (net::guestsOn()) return error(remote::NO_HOTSPOT); ok(); remote::setMode(remote::HOTSPOT); return; }
     if (args == "bluetooth") { ok(); remote::setMode(remote::BLUETOOTH); return; }
     return error("link status, off, home, hotspot, bluetooth or new");
   }

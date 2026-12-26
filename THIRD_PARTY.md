@@ -18,6 +18,7 @@ T-Kit's own code is under the [MIT license](LICENSE). The finished firmware also
 | [Lua](https://www.lua.org) | 5.4 | Apps you write yourself (copy in `toolkit/lib`) | MIT |
 | [QR Code generator](https://www.nayuki.io/page/qr-code-generator-library) | C version | QR codes (copy in `toolkit/lib`) | MIT |
 | [ESP Audio Codec](https://components.espressif.com/components/espressif/esp_audio_codec) | 2.7.0 | Internet radio (copy in `toolkit/lib`) | Espressif Modified MIT: only for Espressif chips |
+| [Anthropic SDK for TypeScript](https://github.com/anthropics/anthropic-sdk-typescript) | 1.25.0 | Claude on the phone page (built into `web/claude.js`) | Apache-2.0 |
 
 The full texts of the longer licenses are in [LICENSES](LICENSES).
 

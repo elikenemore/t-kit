@@ -22,6 +22,7 @@ button{background:none;border:0;padding:0;cursor:pointer;text-align:inherit;touc
 :focus-visible{outline:2px solid var(--c);outline-offset:2px}
 h2{font-size:1.02rem;font-weight:650;margin:26px 0 10px}
 h2:first-child{margin-top:4px}
+#guests>h2,#extender>h2{margin-top:26px}
 #remotes>div:not(:empty)~div>h2:first-child{margin-top:26px}
 p{color:var(--dim);text-wrap:pretty}
 svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
@@ -160,6 +161,37 @@ dialog .seg{background:var(--bg)}
 .say textarea{resize:none;max-height:130px;min-height:46px;height:46px;border-radius:23px;padding:11px 18px}
 .send{width:46px;height:46px;border-radius:50%;background:var(--c);color:#14090a;display:grid;place-items:center;flex:none}
 .send:disabled{background:var(--panel2);color:var(--dim)}
+#mic{width:46px;height:46px;border-radius:50%;background:var(--panel2);display:grid;place-items:center;flex:none}
+#mic.on{background:var(--bad);color:#14090a}
+#who{font-size:.84rem;padding:2px 18px 8px;display:flex;align-items:center;gap:8px}
+#who i{flex:none}
+.cost{display:block;color:var(--dim);font-size:.82rem;margin-top:4px}
+.hello .list{width:100%;max-width:440px;text-align:left;margin-top:6px}
+.hello .note{margin-top:2px}
+.steps{list-style:none;padding:0;counter-reset:s;display:grid;gap:12px;margin:14px 0}
+.steps li{counter-increment:s;position:relative;padding-left:36px;color:var(--dim)}
+.steps li:before{content:counter(s);position:absolute;left:0;top:-1px;width:25px;height:25px;border-radius:50%;background:var(--panel2);color:var(--text);font-size:.85rem;font-weight:650;display:grid;place-items:center}
+.steps b{color:var(--text);font-weight:600}
+.steps small{display:block;margin-top:2px}
+.connect{width:100%;max-width:440px;text-align:left;background:var(--panel);border-radius:16px;padding:4px 16px 14px;margin-top:4px}
+.connect .btn{margin-top:10px}
+.connect input{margin-top:8px}
+.connect a.btn{display:inline-flex;align-items:center;gap:8px;text-decoration:none}
+.connect details{border-top:1px solid var(--line);padding:10px 0 0;margin-top:10px;color:var(--dim)}
+.connect summary{cursor:pointer;color:var(--text)}
+.hello .connect details p{max-width:none;margin-top:8px}
+.hello .connect details b{font-size:inherit;color:var(--text)}
+.hello .other{margin:14px 0 0;width:100%;max-width:440px;text-align:left}
+a{color:var(--c)}
+a.btn{display:block;text-decoration:none;color:var(--text)}
+a.btn.main{color:#14090a}
+a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
+.wide{width:100%}
+dialog textarea{background:var(--bg);resize:vertical;display:block}
+dialog input[type=text],dialog input[type=password],dialog select{background:var(--bg)}
+.list .radio{width:22px;height:22px;border-radius:50%;border:2px solid var(--dim);flex:none}
+.list .on .radio{border:7px solid var(--c)}
+.oops{color:var(--bad);margin-top:10px}
 
 /* connect, sheets, toasts */
 #gate{position:fixed;inset:0;background:var(--bg);display:grid;place-items:center;padding:24px;z-index:5;overflow:auto}
@@ -172,7 +204,8 @@ dialog::backdrop{background:#0009}
 dialog .list{background:var(--panel2)}
 dialog h2{margin-top:0}
 dialog textarea.code{font:13px/1.5 ui-monospace,Consolas,monospace;height:52dvh;white-space:pre;tab-size:2;margin-bottom:10px;background:var(--bg)}
-#toast{position:fixed;left:50%;bottom:calc(var(--bar) + 22px + env(safe-area-inset-bottom));translate:-50% 0;background:#f1f4fb;color:#10131c;border-radius:12px;padding:10px 16px;font-weight:550;opacity:0;pointer-events:none;transition:opacity .2s;z-index:9;max-width:88vw}
+#toast{position:fixed;left:50%;bottom:calc(var(--bar) + 22px + env(safe-area-inset-bottom));translate:-50% 0;background:#f1f4fb;color:#10131c;border-radius:12px;padding:10px 16px;font-weight:550;opacity:0;pointer-events:none;transition:opacity .2s;z-index:9;width:max-content;max-width:88vw}
+body:has(#claude.on) #toast{bottom:calc(var(--bar) + 84px + env(safe-area-inset-bottom))}
 #toast.on{opacity:1}
 
 @media (min-width:920px){
@@ -226,8 +259,8 @@ dialog textarea.code{font:13px/1.5 ui-monospace,Consolas,monospace;height:52dvh;
     </section>
     <section id="remotes"></section>
     <section id="apps"></section>
-    <section id="claude"><div id="log"></div><div><div class="ideas" id="ideas"></div><form class="row say" id="say"><textarea id="q" rows="1" maxlength="900" placeholder="Ask for an app or a change" aria-label="Your question"></textarea><button class="send" aria-label="Send"></button></form></div></section>
-        <section id="setup"></section>
+    <section id="claude"><div id="log"></div><div><div class="ideas" id="ideas"></div><p id="who" hidden></p><form class="row say" id="say"><textarea id="q" rows="1" maxlength="900" placeholder="Ask for an app or a change" aria-label="Your question"></textarea><button type="button" id="mic" aria-label="Talk" hidden></button><button class="send" aria-label="Send"></button></form></div></section>
+    <section id="setup"></section>
   </main>
   <nav role="tablist" id="nav"></nav>
 </div>
@@ -237,7 +270,8 @@ dialog textarea.code{font:13px/1.5 ui-monospace,Consolas,monospace;height:52dvh;
 <script>
 'use strict'
 const $ = s => document.querySelector(s), PC = !!window.TKIT_PC, Q = new URLSearchParams(location.search)
-const store = { get: k => { try { return localStorage.getItem('tkit.' + k) } catch { return null } }, set(k, v) { try { localStorage.setItem('tkit.' + k, v) } catch {} } }
+const mem = {} // for browsers that refuse storage: good until the page is closed
+const store = { get: k => { try { return localStorage.getItem('tkit.' + k) } catch { return mem[k] ?? null } }, set(k, v) { try { v == null ? localStorage.removeItem('tkit.' + k) : localStorage.setItem('tkit.' + k, v) } catch { mem[k] = v == null ? null : String(v) } } }
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt()};`)
 
@@ -262,13 +296,14 @@ const PATHS = {
   back: 'M15 5l-7 7 7 7', send: 'M12 19V5M6 11l6-6 6 6', more: 'M12 6v.01M12 12v.01M12 18v.01', camera: 'M4 8h3.5L9 5.5h6L16.5 8H20v11H4zM12 16.5a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z',
   plug: 'M9 3v5M15 3v5M6.5 8h11v3a5.5 5.5 0 0 1-11 0zM12 16.5V21', snow: 'M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9M9.5 4.5L12 7l2.5-2.5M9.5 19.5L12 17l2.5 2.5', power: 'M12 3.5v8M7 6.8a7.5 7.5 0 1 0 10 0', play: 'M8 5l11 7-11 7z', pause: 'M8.5 5v14M15.5 5v14', rev: 'M12 6v12l-8-6zM20 6v12l-8-6z', fwd: 'M12 6v12l8-6zM4 6v12l8-6z',
   up: 'M5 15l7-7 7 7', down: 'M5 9l7 7 7-7', left: 'M15 5l-7 7 7 7', right: 'M9 5l7 7-7 7', mute: 'M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16 9.5l5 5M21 9.5l-5 5', quieter: 'M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16 12h5', louder: 'M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16 12h5M18.5 9.5v5',
+  mic: 'M12 14.5a3 3 0 0 0 3-3v-5a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3', people: 'M9 11.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20a6.5 6.5 0 0 1 13 0M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.5a6.5 6.5 0 0 1 3.5 5.5',
   trash: 'M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13',
 }
 const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[typeof n === 'number' ? NAMES[n] : n] || PATHS.star}"/></svg>`
 
 // ------------------------------------------------ connections. Each has: name, open(), write(line), close(), and calls got(kind, text|head, bytes) and gone(why)
 const dec = new TextDecoder(), enc = new TextEncoder()
-const HOST = Q.get('host') || location.host
+const HOST = Q.get('host') || location.host, IP = HOST.split(':')[0]
 class WebSock {
   name = 'Wi-Fi'
   async open() {
@@ -371,6 +406,7 @@ function gone(l) {
 }
 // One line to the device. The answer is an object, with .error if it went wrong, or {head, bytes}.
 async function send(line, wait = 12) {
+  line = line.replace(/[\r\n]+/g, ' ') // the T-Embed would take the rest for another command
   if (PC) {
     try {
       const r = await fetch('/', { method: 'POST', headers: { 'X-TKit': '1' }, body: JSON.stringify({ cmds: [line], wait }) })
@@ -452,6 +488,7 @@ function choose() {
 function gate(html) { $('#gate').hidden = !html; $('#gatein').innerHTML = html || '' }
 
 async function started() {
+  spotNet()
   gate('')
   await refresh()
   loadApps()
@@ -552,10 +589,10 @@ let toastTimer
 function toast(s) { const t = $('#toast'); t.textContent = s; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 3200) }
 const sheet = $('#sheet')
 sheet.onclick = e => { if (e.target === sheet) sheet.close() }
-function openSheet(html) { sheet.innerHTML = html; sheet.open || sheet.showModal(); return sheet }
+function openSheet(html) { sheet.innerHTML = html; sheet.open || sheet.showModal(); if (document.activeElement?.tagName === 'A') document.activeElement.blur(); return sheet }
 
 // ------------------------------------------------ the knob
-$('#back').innerHTML = icon('back'); $('#home').innerHTML = icon('home'); $('#snap').innerHTML = icon('camera'); $('.send').innerHTML = icon('send')
+$('#back').innerHTML = icon('back'); $('#home').innerHTML = icon('home'); $('#snap').innerHTML = icon('camera'); $('.send').innerHTML = icon('send'); $('#mic').innerHTML = icon('mic')
 const COLORS = ['#ff4040', '#ffc83c', '#a8ff3c', '#3cff78', '#3cf6ff', '#3c78ff', '#a03cff', '#ff3cd2'], dial = $('#dial')
 COLORS.forEach((c, i) => dial.insertAdjacentHTML('afterbegin', `<div class="led" style="rotate:${i * 45}deg;--l:${c}"></div>`))
 let owed = 0, turning = false, angle = 0
@@ -671,28 +708,32 @@ $('#apps').onclick = async e => {
 }
 async function open_(id) { const r = await tell('open ' + id); if (!r.error) { go('screen'); setTimeout(refresh, 250) } }
 function newSheet() {
-  const s = openSheet(`<h2>New app</h2><div class="list"><button data-a="ask">${icon('spark')}<span class="grow">Ask Claude for it<small>Say what it should do. It is on the device a minute later.</small></span></button><button data-a="own">${icon('code')}<span class="grow">Write it yourself<small>In Lua, starting from a small example.</small></span></button></div>`)
-  s.querySelector('[data-a=ask]').onclick = () => { s.close(); go('claude'); $('#q').value = 'Make an app that '; $('#q').focus() }
+  const s = openSheet(`<h2>New app</h2><div class="list"><button data-a="ask">${icon('spark')}<span class="grow">Ask Claude for it<small>${chat.connected ? 'Say what it should do. It is on the device a few minutes later.' : 'Say what it should do. The Claude app on your phone writes it.'}</small></span></button><button data-a="own">${icon('code')}<span class="grow">Write it yourself<small>In Lua, starting from a small example.</small></span></button></div>`)
+  s.querySelector('[data-a=ask]').onclick = () => { if (!chat.connected) return waySheet(way.id ? {} : null); s.close(); go('claude'); $('#q').value = 'Make an app that '; $('#q').focus() }
   s.querySelector('[data-a=own]').onclick = () => editor('', EXAMPLE)
 }
 const EXAMPLE = `-- title: My app
--- blurb: Turn the knob
+-- about: Turn the knob
 -- icon: star
 -- color: #ffb43c
 
 local n = 50
 
-function turn(d) n = math.max(0, math.min(100, n + d)) end
-function click() beep(880, 60) end
+function loop(input)
+  n = math.max(0, math.min(100, n + input.turn))
+  if input.click then sound.tone(880, 60) end
+end
 
 function draw()
-  screen.gauge(160, 88, 54, n / 100)
-  screen.text(n, 160, 88, 4, "white", "center")
+  screen.clear()
+  screen.header()
+  screen.gauge(160, 88, 54, n / 100, "accent", n, "%")
+  screen.footer("Change", "Beep")
 end
 `
 function appSheet(a) {
   const s = openSheet(`<h2>${esc(a.title)}</h2><div class="list"><button data-a="ask">${icon('spark')}<span class="grow">Ask Claude to change it</span></button><button data-a="code">${icon('code')}<span class="grow">See and edit the code</span></button><button data-a="del" style="color:var(--bad)">${icon('trash')}<span class="grow">Remove it</span></button></div>`)
-  s.querySelector('[data-a=ask]').onclick = () => { s.close(); go('claude'); $('#q').value = `Change my app "${a.title}": `; $('#q').focus() }
+  s.querySelector('[data-a=ask]').onclick = () => { if (!chat.connected) return waySheet({ id: a.id }); s.close(); go('claude'); $('#q').value = `Change my app "${a.title}": `; $('#q').focus() }
   s.querySelector('[data-a=code]').onclick = async () => { const t = await readFile(`/apps/${a.id}.lua`); if (t !== null) editor(a.id, t) }
   s.querySelector('[data-a=del]').onclick = async e => {
     const b = e.currentTarget
@@ -730,15 +771,19 @@ function editor(id, text) {
     const name = id || $('#aid').value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '')
     const bad = m => { const p = $('#err'); p.hidden = false; p.textContent = m }
     if (!/^[a-z]/.test(name)) return bad('Give it a short name that starts with a letter')
-    await send('home')
-    scriptError = ''
-    let r = await saveApp(name, t.value)
-    if (r.error) return bad(r.error)
-    r = await send('open ' + name)
-    await sleep(700)
-    if (scriptError) return bad(scriptError)
+    const problem = await putApp(name, t.value)
+    if (problem) return bad(problem)
     s.close(); toast('Saved'); await loadApps(); go('screen')
   }
+}
+async function putApp(id, text) { // saves it and starts it. What is wrong with it, or ''
+  await send('home')
+  scriptError = ''
+  let r = await saveApp(id, text)
+  if (!r.error) r = await send('open ' + id)
+  if (r.error) return r.error
+  await sleep(1200)
+  return scriptError
 }
 
 // ------------------------------------------------ Claude
@@ -752,41 +797,69 @@ async function chatLog() {
   if (!r.messages) return
   if (r.working && !chat.working) workingSince = Date.now()
   chat = r
+  if (chat.connected && parked && !chat.working) return sendParked() // whoever answers
   drawChat()
 }
+let parked = store.get('parked') || '' // asked before Claude was connected. The phone may throw this page away while the key is made
+const setParked = t => { parked = t; store.set('parked', t || null) }
 async function ask(text) {
+  if (!chat.connected && store.get('claude-key')) await relayNow()
+  if (!chat.connected) {
+    if (PC) { waySheet({ wish: text }); return true } // nobody is there: the Claude app can still write it
+    setParked(text)
+    drawChat()
+    const l = $('#log')
+    l.scrollTop = chat.messages.length ? [...l.querySelectorAll('.me')].pop().offsetTop - l.offsetTop - 12 : 0
+    return true
+  }
   const r = await tell('ask ' + text.replace(/\s*\n\s*/g, ' '))
   if (r.error) return false
   chat.working || (workingSince = Date.now())
   await chatLog()
   return true
 }
+const SPARK = icon('spark').replace('class="i"', 'class="i spark"')
+function nobody() { // Claude does not answer: what to do about it, right here in the chat
+  if (PC) return `<div class="hello">${SPARK}<b>${esc(helper?.claude?.problem || 'Claude is switched off here')}</b><p>${helper?.claude?.problem ? 'There is another way:' : 'Switch it on in Set up, or:'}</p><div class="list"><button data-way="app">${icon('chat')}<span class="grow">Copy and paste with your Claude app<small>Free with your plan</small></span></button></div></div>`
+  if (offlineSpot()) return `<div class="hello">${SPARK}<b>Claude needs internet</b><p>This phone is on the T-Embed's own Wi-Fi, which has none right now.</p><div class="list"><button data-way="net">${icon('wifi')}<span class="grow">Give it internet<small>Join your home Wi-Fi in Set up</small></span></button></div></div>`
+  if (store.get('claude-key')) return `<div class="hello">${SPARK}<b>Connecting</b></div>`
+  return connectCard()
+}
 function drawChat() {
   const l = $('#log'), low = l.scrollHeight - l.scrollTop - l.clientHeight < 80, off = !chat.connected
   let h = ''
-  if (!chat.messages.length && !chat.working && !chat.confirm) {
-    const why = PC && helper?.claude?.problem
-    h = `<div class="hello ${off ? 'off' : ''}">${icon('spark').replace('class="i"', 'class="i spark"')}<b>${off ? 'Claude lives on your computer' : 'What should I make?'}</b><p>${off ? (why ? esc(why) + '.' : 'Start T-Kit there and leave it open. Then you can ask from here or from the device.') : 'I can write a new app for the T-Embed, change one, or tell you what its sensors see.'}</p></div>`
-  }
+  if (off && parked && !chat.messages.length) h = `<div class="me">${esc(parked)}</div>` + nobody()
+  else if (!chat.messages.length && !chat.working && !chat.confirm) h = off ? nobody() : `<div class="hello">${SPARK}<b>What should I make?</b><p>I can write a new app for the T-Embed, change one, or tell you what its sensors see.</p>${!Speech && matchMedia('(pointer:coarse)').matches ? '<p class="note">You can also talk: tap the microphone on your phone\'s keyboard.</p>' : ''}</div>`
   for (const m of chat.messages) {
-    const a = m.app && apps.find(a => a.id === m.app)
-    h += m.mine ? `<div class="me">${esc(m.text)}</div>` : `<div class="it">${esc(m.text)}${m.app ? `<br><button class="btn" data-open="${esc(m.app)}">${icon(a ? a.icon : 'code')}Open ${esc(a ? a.title : m.app)}</button>` : ''}</div>`
+    const a = m.app && apps.find(a => a.id === m.app), c = !m.mine && costs.find(c => c.text === m.text)
+    h += m.mine ? `<div class="me">${esc(m.text)}</div>` : `<div class="it">${esc(m.text)}${c ? `<small class="cost">${money(c.dollars)}</small>` : ''}${m.app ? `<button class="btn" data-open="${esc(m.app)}">${icon(a ? a.icon : 'code')}Open ${esc(a ? a.title : m.app)}</button>` : ''}</div>`
   }
-  if (chat.confirm) h += `<div class="askbox"><span>Claude wants to <b>${esc(chat.confirm.text)}</b></span><code>${esc(chat.confirm.cmd)}</code><div class="row"><button class="btn" data-no="${chat.confirm.id}">No</button><button class="btn main" data-yes="${chat.confirm.id}">Allow</button></div></div>`
-  if (chat.working) h += `<div class="busy">${icon('spark').replace('class="i"', 'class="i spark"')}<span class="grow">${esc(chat.doing || 'Thinking')} <span id="secs"></span></span><button class="btn" data-stop>Stop</button></div>`
-  else if (chat.messages.length) h += `<div class="busy"><button class="btn" data-clear>New conversation</button>${off ? '<span>Your computer is not connected</span>' : ''}</div>`
-  l.innerHTML = h
-  if (low) l.scrollTop = 1e9
-  $('#ideas').hidden = off || chat.messages.length > 0 || chat.working
-  $('.send').disabled = off || chat.working
+  if (chat.confirm) h += `<div class="askbox"><span>Claude wants to <b>${esc(chat.confirm.text)}</b></span>${chat.confirm.cmd === 'ping' ? '' : `<code>${esc(chat.confirm.cmd)}</code>`}<div class="row"><button class="btn" data-no="${chat.confirm.id}">No</button><button class="btn main" data-yes="${chat.confirm.id}">Allow</button></div></div>`
+  if (chat.working) h += `<div class="busy">${SPARK}<span class="grow">${esc(chat.doing || 'Thinking')} <span id="secs"></span></span><button class="btn" data-stop>Stop</button></div>`
+  else if (chat.messages.length) h += `<div class="busy"><button class="btn" data-clear>New conversation</button></div>${off ? (parked ? `<div class="me">${esc(parked)}</div>` : '') + nobody() : ''}`
+  if (way.asked && !chat.working) h += `<div class="askbox" style="background:var(--panel);border-color:var(--line)"><span>Did your Claude app answer?</span><div class="row"><button class="btn" data-drop>Forget it</button><button class="btn main" data-way="app">Paste the answer</button></div></div>`
+  if (h !== l.was) {
+    l.innerHTML = l.was = h
+    if (off && !chat.messages.length) l.scrollTop = 0 // the card starts at its title
+    else if (low) l.scrollTop = 1e9
+  }
+  $('#ideas').hidden = off && (!!parked || PC || offlineSpot()) || chat.messages.length > 0 || chat.working
+  $('.send').disabled = chat.working
+  const who = off ? '' : chat.by === 'phone' ? mine ? `This phone answers with ${esc(modelName())}. Keep this page open.` : 'Another phone answers' : 'Your computer answers'
+  $('#who').hidden = !who
+  $('#who').innerHTML = `<i class="dot on"></i>${who}`
   seconds()
 }
 function seconds() { const s = $('#secs'); if (s) { const n = Math.round((Date.now() - workingSince) / 1000); s.textContent = n > 2 ? `${n} s` : '' } }
 setInterval(seconds, 1000)
+$('#log').onsubmit = e => { e.preventDefault(); connectClaude() }
+$('#log').oninput = e => { if (e.target.id === 'key' && /^sk-ant-[\w-]{80,}$/.test(e.target.value.trim())) connectClaude() } // pasted: no need to press anything
 $('#log').onclick = async e => {
   const d = e.target.closest('button')?.dataset
   if (!d) return
   if (d.open) return open_(d.open)
+  if (d.way) return useWay(d.way)
+  if ('drop' in d) { setWay({}); return drawChat() }
   if (d.yes) await tell('claude yes ' + d.yes)
   if (d.no) await tell('claude no ' + d.no)
   if ('stop' in d) await tell('claude stop')
@@ -796,7 +869,341 @@ $('#log').onclick = async e => {
 const q = $('#q')
 q.oninput = () => { q.style.height = '46px'; q.style.height = Math.min(130, q.scrollHeight + 2) + 'px' }
 q.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#say').requestSubmit() } }
-$('#say').onsubmit = async e => { e.preventDefault(); const t = q.value.trim(); if (t && !$('.send').disabled && await ask(t)) { q.value = ''; q.oninput() } }
+$('#say').onsubmit = async e => {
+  e.preventDefault()
+  const t = q.value.trim(), secret = t.match(/sk-ant-[\w-]{10,}/)?.[0], k = $('#key')
+  if (secret) { // the key belongs in the card, never in a question
+    q.value = ''; q.oninput()
+    if (k) { k.value = secret; connectClaude() } else toast('That is a key, so it was not sent')
+    return
+  }
+  if (t && !$('.send').disabled && await ask(t)) { q.value = ''; q.oninput() }
+}
+const Speech = window.isSecureContext && (window.SpeechRecognition || window.webkitSpeechRecognition) // only on the https copy and on the computer
+$('#mic').hidden = !Speech
+let ear = null
+$('#mic').onclick = () => {
+  if (ear) return ear.stop()
+  const r = ear = new Speech(), before = q.value.trim()
+  r.lang = navigator.language; r.interimResults = true
+  r.onresult = e => { q.value = [before, ...[...e.results].map(r => r[0].transcript.trim())].filter(Boolean).join(' '); q.oninput() }
+  r.onerror = e => { if (!/no-speech|aborted/.test(e.error)) toast('The microphone is not allowed here') }
+  r.onend = () => { ear = null; $('#mic').classList.remove('on'); q.focus() }
+  $('#mic').classList.add('on')
+  r.start()
+}
+
+// ------------------------------------------------ Claude on this phone: the page itself asks Claude, with the owner's own key
+const ME = Math.random().toString(36).slice(2, 8), MODEL = 'claude-opus-5-6'
+let mine = false, talk = null, job = null, done = 0, heard = [], heardNo = 0, costs = []
+try { costs = JSON.parse(store.get('costs')) || [] } catch {}
+const modelId = () => store.get('claude-model') || MODEL, modelName = () => modelId().replace(/^claude-(\w)(\w*).*/, (_, a, b) => a.toUpperCase() + b)
+const money = d => d >= 1 ? `$${d.toFixed(2)}` : d >= .1 ? `${Math.round(d * 100)} cents` : d >= .001 ? `${(d * 100).toFixed(1)} cents` : 'Less than 0.1 cents'
+const offlineSpot = () => IP === '192.168.44.1' && !(guests?.on && guests.share && guests.internet) && ext?.internet !== 'internet on' // on its own Wi-Fi, without internet
+const TEST = /^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(store.get('test-api')) ? store.get('test-api') : undefined // for tests, only ever this computer
+let lib = null
+const claudeLib = () => lib ??= new Promise((ok, no) => {
+  const s = document.createElement('script')
+  s.src = 'claude.js'
+  s.onload = () => window.TKitClaude ? ok(TKitClaude) : no()
+  s.onerror = no
+  document.head.append(s)
+}).catch(() => { lib = null; toast('A part of this page did not load. Try again'); return null })
+const device = {
+  async send(line, wait) { for (let i = 0; i < 80 && !(link && info && $('#gate').hidden); i++) await sleep(300); return send(line, wait) }, // the phone may just be coming back
+  async picture() {
+    const r = await this.send('shot')
+    if (!r.head || !paint(r)) return ''
+    const c = Object.assign(document.createElement('canvas'), { width: 640, height: 340 }), g = c.getContext('2d')
+    g.imageSmoothingEnabled = false
+    g.drawImage($('#cv'), 0, 0, 640, 340)
+    return c.toDataURL('image/png').split(',')[1]
+  },
+  read: p => readFile(p), last: () => heardNo, since: n => heard.filter(e => e.n > n),
+}
+async function answerLoop() { // tells the device every few seconds that this phone can answer
+  for (;; await sleep(4000)) {
+    if (PC || !link || !info || !('by' in chat) || !store.get('claude-key') || offlineSpot()) { mine = false; continue }
+    const r = await send(`claude relay phone ${ME}`), was = mine
+    mine = !!r.yours
+    if (r.id < done) done = 0 // it restarted and counts from the start
+    if (mine !== was) await chatLog()
+    if (mine && parked && !r.working) await sendParked()
+    if (!mine || !r.working || job || r.id === done) continue
+    await sleep(600) // asked while this page was away
+    await chatLog()
+    const m = chat.messages.at(-1)
+    if (chat.working && m?.mine) answer(r.id, m.text)
+  }
+}
+async function answer(id, text) {
+  if (job || id === done) return
+  const me = job = { id, stop: new AbortController() }, { signal } = me.stop
+  let said = '', at = 0
+  const doing = (t, often) => { const n = Date.now(); if (signal.aborted || n - at < (t === said ? 20000 : often ? 2500 : 0)) return; said = t; at = n; send(`claude doing ${id} ${t}`) }
+  const alive = setInterval(() => said && doing(said), 5000)
+  const r = { text: '' }
+  let good = false
+  try {
+    const l = await claudeLib()
+    if (!l) throw Error('part missing')
+    if (!talk) {
+      const before = chat.messages.slice(0, chat.messages.at(-1)?.mine ? -1 : undefined)
+      if (before.length) text = `Earlier in this conversation:\n${before.map(m => `${m.mine ? 'Owner' : 'You'}: ${m.text}${m.app ? ` (app ${m.app})` : ''}`).join('\n')}\n\nNow the owner says:\n${text}`
+      talk = new l.Talk({ key: store.get('claude-key'), model: modelId(), device, base: TEST })
+    }
+    Object.assign(r, await talk.ask(text, signal, doing))
+    good = true
+  } catch (e) {
+    r.text = window.TKitClaude ? TKitClaude.plain(e) : 'This page could not load its Claude part. Load the page again.'
+    r.dollars = e.dollars
+  }
+  clearInterval(alive)
+  job = null
+  done = id
+  const d = { text: r.text.replace(/\r/g, '').slice(0, 1500), ...(good && r.app && { app: r.app }) }
+  while (enc.encode(JSON.stringify(d)).length > 2900) d.text = d.text.slice(0, -100)
+  if (r.dollars) {
+    costs = [...costs, { text: signal.aborted ? 'Stopped.' : d.text, dollars: r.dollars }].slice(-12)
+    store.set('costs', JSON.stringify(costs))
+    store.set('spent', +(store.get('spent') || 0) + r.dollars)
+    store.get('spent-since') || store.set('spent-since', Date.now())
+  }
+  if (!signal.aborted) for (let i = 0; i < 5; i++) { // the link may drop right now: again once it is back
+    const a = await device.send(`claude ${good ? 'answer' : 'failed'} ${id} ${JSON.stringify(d)}`)
+    if (!a.error || /question is over/.test(a.error)) break
+    await sleep(1000)
+  }
+  loadApps()
+  chatLog()
+}
+addEventListener('pagehide', () => { if (mine && link) try { link.write(`claude relay phone ${ME} off`) } catch {} })
+function forgetKey() {
+  store.set('claude-key', null)
+  talk = null
+  if (mine) send(`claude relay phone ${ME} off`).then(chatLog)
+  mine = false
+}
+async function useWay(k) {
+  if (k === 'app') {
+    if (way.asked) return waySheet() // an open round first, the question keeps waiting
+    const wish = parked
+    setParked('')
+    return waySheet(wish ? { wish } : way.id ? {} : null) // the question moves along
+  }
+  if (k === 'key') return go('claude')
+  if (k === 'net') return go('setup')
+  if (k === 'pc') return openSheet(`<h2>With a computer</h2><ol class="steps"><li>Install <b>Claude Code</b> on a Windows, Mac or Linux computer and sign in with your Claude plan.</li><li>Get T-Kit from <b>github.com/elikenemore/t-kit</b> and start it there.</li><li>Leave it open. Ask on this page, or on the T-Embed itself, also by voice.</li></ol>`)
+}
+function connectCard() { // in the chat, until Claude is there: one key, once
+  return `<div class="hello">${SPARK}<b>${parked ? 'One step, then Claude answers' : 'Connect Claude once'}</b><p>${parked ? 'Your question is sent as soon as it is connected.' : 'After that you just talk to it here. It writes apps, puts them on the T-Embed and tries them out.'}</p>
+  <form id="connect" class="connect"><ol class="steps"><li><b>Make a key</b><small>Sign in, tap Create key (if it asks what for: Somewhere else), copy it.</small><a class="btn" id="keypage" href="https://platform.claude.com/keys/api-keys" target="_blank" rel="noopener">${icon('key')}Open the key page</a></li>
+  <li><b>Paste it here</b><input type="password" id="key" placeholder="sk-ant-" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Your key"><p class="oops" hidden></p><button class="btn main wide">Connect</button></li></ol>
+  <details><summary>What does it cost?</summary><p><b>Claude Max or Ultra:</b> nothing extra. Your plan includes 100 dollars a month or more for this. Claim it once on <a href="https://claude.ai" target="_blank" rel="noopener">claude.ai</a> in a browser, not in the app: Settings, Billing, API credits. No card needed, and when it is used up it stops until the next month.</p><p><b>Any other plan, or none:</b> a few cents for each question. Put 5 dollars on your account under <a href="https://platform.claude.com/spending/billing" target="_blank" rel="noopener">Billing</a>. It stops when they are used up, as long as you leave automatic reload off.</p></details>
+  <details><summary>Where does the key go?</summary><p>It stays in this browser and only goes to Claude, never to the T-Embed. This page comes from the T-Embed without encryption, so do this only in a Wi-Fi you trust. If the T-Embed gets a new address in your Wi-Fi, you paste the key once more.</p></details></form>
+  <h2 class="other">Without a key</h2><div class="list"><button data-way="app">${icon('chat')}<span class="grow">Copy and paste with your Claude app<small>Free with your plan. You carry the text back and forth</small></span></button><button data-way="pc">${icon('laptop')}<span class="grow">Use a computer<small>Free with your plan. T-Kit has to be open there</small></span></button></div></div>`
+}
+async function connectClaude() {
+  const f = $('#connect'), key = $('#key').value.trim(), b = f.querySelector('.main'), oops = f.querySelector('.oops')
+  if (b.disabled) return
+  const bad = t => { oops.hidden = !t; oops.textContent = t; b.disabled = false; b.textContent = 'Connect' }
+  if (!/^sk-ant-[\w-]{10,}$/.test(key)) return bad(key ? 'This does not look like a key. It starts with sk-ant-' : 'Paste your key first.')
+  bad(''); b.disabled = true; b.textContent = 'Checking'
+  if (!('by' in chat)) await chatLog()
+  if (!('by' in chat)) return bad('Your T-Embed needs the newest T-Kit for this. Update it first.')
+  const l = await claudeLib()
+  if (!l) return bad('A part of this page did not load. Try again.')
+  const problem = await l.check(key, modelId(), TEST)
+  if (problem) return bad(problem.replace('Check it in Set up', 'Copy it again, all of it'))
+  store.set('claude-key', key)
+  talk = null
+  await relayNow()
+  toast(mine ? 'Claude is connected' : chat.by === 'pc' ? 'Saved. Your computer answers while T-Kit is open there' : 'Saved')
+  await sendParked()
+}
+async function relayNow() { // says right away that this phone can answer
+  if (PC || !store.get('claude-key') || offlineSpot()) return
+  const r = await send(`claude relay phone ${ME}`)
+  mine = !!r.yours
+  if (r.id < done) done = 0
+  await chatLog()
+}
+async function sendParked() {
+  const t = parked
+  if (!t || !chat.connected) return drawChat()
+  setParked('')
+  if (!await ask(t)) { q.value = t; q.oninput(); drawChat() }
+}
+const claudeCard = () => { // in Set up
+  const key = store.get('claude-key'), spent = +(store.get('spent') || 0)
+  const app = `<button data-way="app">${icon('chat')}<span class="grow">With your Claude app<small>Free with your plan. For new apps and changes</small></span></button>`
+  if (PC) return `<div class="list" style="margin-top:10px">${app}</div>`
+  if (offlineSpot()) return `<h2>Claude</h2><p>Claude needs internet. Join your home Wi-Fi above, then open this page there.</p>`
+  return `<h2>Claude</h2><div class="list">${key ? `<div>${icon('key')}<span class="grow">Claude is connected<small>Your key ends in ${esc(key.slice(-4))}</small></span><button class="btn" data-do="forgetkey">Forget key</button></div>
+  <div><label class="grow" style="flex:1" for="k-model">Model</label><select id="k-model" style="width:auto">${[['claude-opus-5-6', 'Opus, best'], ['claude-sonnet-5-6', 'Sonnet, half the price'], ['claude-haiku-5-5', 'Haiku, cheapest']].map(([k, n]) => `<option value="${k}" ${modelId() === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+  <div><span class="grow">Spent here: ${spent ? money(spent) : 'nothing yet'}<small>${spent ? `Since ${new Date(+store.get('spent-since')).toLocaleDateString()}. ` : ''}The exact bill is on platform.claude.com</small></span>${spent ? '<button class="btn" data-do="zero">Start over</button>' : ''}</div>`
+  : `<button data-way="key">${icon('spark')}<span class="grow">Connect Claude<small>Once, then you talk to it on this page</small></span></button>`}${app}</div>${key && chat.by === 'pc' ? '<p class="note">Your computer answers right now. This phone takes over when T-Kit is closed there.</p>' : ''}`
+}
+
+// ------------------------------------------------ with the Claude app: a text goes there, the answer comes back here
+let way = {}
+try { way = JSON.parse(store.get('way')) || {} } catch {}
+const setWay = w => { way = w; store.set('way', Object.keys(w).length ? JSON.stringify(w) : null) } // the phone may throw this page away while the Claude app is open
+function wayText(guide, code) { // everything Claude has to know, in one text. No names of networks or devices
+  const own = apps.filter(a => a.shelf === 'mine'), fix = way.error
+  return `${fix ? 'The app you wrote for my T-Embed does not run yet.' : way.id ? 'Please change an app on my T-Embed.' : 'Please write an app for my T-Embed.'} It is a small handheld (LilyGO T-Embed CC1101 with the firmware T-Kit): a 320x170 color screen, a knob that turns and clicks, one side button, eight lights in a ring, a small speaker. Apps are one Lua file each.
+
+${fix ? `What it says:\n${way.error}\n\nWhat I wanted:` : way.id ? 'What should change:' : 'What I want:'}
+${way.wish.trim() || (fix ? 'See the code.' : '')}
+
+Your answer:
+- The complete file in ONE lua code block, from the first line to the last. Never shorten it and never write "the rest stays the same". I paste your whole answer into the T-Embed's page.
+- It starts with the comment lines title, about, icon and color, as in the guide.
+- Use only the functions in the guide. You cannot try it out, so check positions and text widths by calculating.
+- Make it look good and feel alive: one big thing in the middle, motion, color, matching lights and sounds, short texts.
+- Around the code only one or two short sentences in plain words. I am not a programmer.
+${code ? `\nThe app as it is now:\n\`\`\`lua\n${code.trim()}\n\`\`\`\n` : ''}
+About my T-Embed: T-Kit ${info?.version || ''}, ${info?.wifi ? 'with' : 'without'} internet${own.length ? `, my own apps: ${own.map(a => a.title).join(', ')}` : ''}.
+
+The guide for apps:
+
+${guide}`
+}
+function copy(text) { // works on http pages too, where the browser gives no clipboard
+  const t = Object.assign(document.createElement('textarea'), { value: text, readOnly: true })
+  t.style.cssText = 'position:fixed;top:0;left:0;height:1px;opacity:0'
+  ;(sheet.open ? sheet : document.body).append(t)
+  t.focus({ preventScroll: true }); t.select(); t.setSelectionRange(0, text.length)
+  let ok = false
+  try { ok = document.execCommand('copy') } catch {}
+  t.remove()
+  return ok
+}
+function luaIn(s) { // the app in Claude's answer
+  s = s.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ')
+  const l = [...s.matchAll(/```[ \t]*(\w*)[^\n]*\n([\s\S]*?)(?:\n[ \t]*```|$)/g)]
+  const best = (l.some(m => /lua/i.test(m[1])) ? l.filter(m => /lua/i.test(m[1])) : l).sort((a, b) => b[2].length - a[2].length)[0]?.[2]
+  if (best) return best.trim() + '\n'
+  const at = s.search(/^--[ \t]*title:/m)
+  return /function\s+draw\b/.test(s) ? s.slice(Math.max(0, at)).trim() + '\n' : ''
+}
+function wayId(code) { // a free short name, made from the title
+  const t = (code.match(/^--[ \t]*title:[ \t]*(.+)$/m)?.[1] || 'my app').normalize('NFD').toLowerCase().replace(/[^a-z0-9]+/g, '').replace(/^\d+/, '').slice(0, 17) || 'myapp'
+  let id = t
+  for (let i = 2; apps.some(a => a.id === id); i++) id = t + i
+  return id
+}
+async function waySheet(set) {
+  if (set) setWay({ wish: set.wish ?? '', id: set.id || '' })
+  way.wish ??= ''
+  const l = await claudeLib()
+  if (!l) return
+  const a = way.id && apps.find(a => a.id === way.id), fix = way.error
+  let code = way.code || ''
+  if (way.id && !code) { code = await readFile(`/apps/${way.id}.lua`); if (code === null) return }
+  const s = openSheet(`<h2>With your Claude app</h2>${fix ? `<p>The app is not right yet. The T-Embed says:</p><p class="oops">${esc(fix)}</p>` : ''}
+  <ol class="steps"><li><b>${fix ? 'Send the error to Claude' : a ? `What should change in ${esc(a.title)}?` : 'What do you want?'}</b>${fix ? '' : `<textarea id="wish" rows="3" maxlength="2000" style="margin:8px 0" placeholder="${a ? 'Make the numbers bigger' : 'An app that rolls two dice when I press the knob'}">${esc(way.wish)}</textarea>`}
+  <a class="btn main" id="over" style="margin-top:8px" target="_blank" rel="noopener" href="https://claude.ai/new">Copy the text and open Claude</a><p class="note" id="copied">Paste it there and send it.</p></li>
+  <li><b>Copy Claude's whole answer and paste it here</b><textarea id="reply" rows="3" style="margin:8px 0" placeholder="Paste the answer" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+  <button class="btn main wide" id="put">Put it on my T-Embed</button><p class="oops" id="wrong" hidden></p><div id="may"></div></li></ol>`)
+  const over = s.querySelector('#over'), wish = s.querySelector('#wish'), back = s.querySelector('#reply'), put = s.querySelector('#put')
+  const look = () => { over.setAttribute('aria-disabled', !fix && !way.wish.trim()); over.classList.toggle('main', !back.value.trim()); put.disabled = !back.value.trim() }
+  if (wish) wish.oninput = () => { setWay({ ...way, wish: wish.value }); look() }
+  back.oninput = () => { s.querySelector('#may').innerHTML = ''; look() }
+  look()
+  over.onclick = e => {
+    const text = wayText(l.guide, code)
+    setWay({ ...way, asked: true })
+    if (copy(text)) { s.querySelector('#copied').textContent = 'Copied. Paste it there and send it.'; return }
+    e.preventDefault()
+    const m = s.querySelector('#copied')
+    m.innerHTML = 'This browser does not copy by itself. Copy this text, then <a href="https://claude.ai/new" target="_blank" rel="noopener">open Claude</a>:<textarea rows="4" readonly style="margin-top:8px"></textarea>'
+    const t = m.querySelector('textarea'); t.value = text; t.focus(); t.select()
+  }
+  const bad = t => { const p = s.querySelector('#wrong'); p.hidden = !t; p.textContent = t }
+  const go_ = async lua => {
+    put.disabled = true; put.textContent = 'One moment'
+    let id = way.id || wayId(lua), problem = await putApp(id, lua)
+    if (/^that id/.test(problem)) problem = await putApp(id = 'my-' + id.slice(0, 17), lua)
+    if (!sheet.open) return
+    if (problem) { setWay({ ...way, id, code: lua, error: problem, asked: true }); loadApps(); return waySheet() }
+    setWay({})
+    s.close(); toast('It is on your T-Embed'); await loadApps(); drawChat(); go('screen')
+  }
+  put.onclick = () => {
+    const lua = luaIn(back.value)
+    if (!lua) return bad('There is no app in this text. Copy Claude\'s whole answer, with the code.')
+    bad('')
+    if (!l.sends(lua)) return go_(lua)
+    s.querySelector('#may').innerHTML = '<div class="askbox" style="margin-top:12px"><span>This app can <b>send something by itself</b>, for example by radio, infrared or to your lights. Put it on anyway?</span><div class="row"><button class="btn" data-m="no">No</button><button class="btn main" data-m="yes">Yes</button></div></div>'
+    s.querySelector('#may').onclick = e => { const m = e.target.dataset.m; if (m) s.querySelector('#may').innerHTML = ''; if (m === 'yes') go_(lua) }
+  }
+}
+
+// ------------------------------------------------ the guest Wi-Fi: a network for visitors, with games
+let guests = null
+const GAMES = [['quiz', 'Quiz'], ['spy', 'Who is the spy?'], ['draw', 'Draw and guess'], ['tug', 'Tug of war'], ['quick', 'Quick tap'], ['buzzer', 'Buzzers'], ['rather', 'Would you rather'], ['likely', 'Most likely to'], ['poll', 'Vote'], ['party', 'Party lights'], ['board', 'Message board'], ['drop', 'Text drop'], ['lobby', 'Lobby']]
+async function loadGuests() {
+  const r = await send('guests status')
+  guests = r.error || !('on' in r) ? null : r
+  if (tab === 'remotes') part('guests', guests?.on ? guestCard() : '')
+  const el = $('#guests')
+  if (el && tab === 'setup' && !holds(el)) { const h = guestCard(); if (el.was !== h) el.innerHTML = el.was = h }
+}
+function guestCard() {
+  if (!guests) return ''
+  const g = guests, l = [...g.people || []].sort((a, b) => b.score - a.score), one = (t, m, b = '') => `<div><span class="grow">${t}<small>${m}</small></span>${b}</div>`
+  return `<h2>Guest Wi-Fi</h2><div class="list"><div>${icon('people')}<label class="grow" style="flex:1" for="g-on">${g.on ? 'On' : 'Off'}<small>${g.on ? `${g.phones || 'No'} phone${g.phones === 1 ? '' : 's'} on it` : 'A network for visitors, with games you play together'}</small></label><input type="checkbox" id="g-on" data-g="on" ${g.on ? 'checked' : ''}></div>
+  ${g.on ? one(`<b>${esc(g.name)}</b>`, g.password ? `Password ${esc(g.password)}` : 'No password') + `<div><label class="grow" style="flex:1" for="g-share">Give them internet<small>${g.share ? g.internet ? 'They use your home Wi-Fi through the T-Embed' : 'Not working yet. Is the T-Embed on your home Wi-Fi?' : 'Off. They only get the games'}</small></label><input type="checkbox" id="g-share" data-g="share" ${g.share ? 'checked' : ''}></div>` + (l.length ? one(l.map(p => `${esc(p.name)}${p.score ? ` ${p.score}` : ''}`).join(', '), l.some(p => p.score) ? 'Who is here, with points' : 'Who is here') : '') : ''}</div>
+  ${g.on ? `<div class="chips">${GAMES.map(([k, n]) => `<button data-game="${k}" class="${g.act === k ? 'on' : ''}">${n}</button>`).join('')}</div>${/lobby|board|drop|party/.test(g.act) ? '' : `<button class="btn main wide" style="margin-top:10px" data-game="press">${esc(g.does || 'Start or go on')}</button>`}` : ''}`
+}
+async function guestDo(e) { // the taps and switches of that card. true = it was one
+  const t = e.target.closest('[data-game],[data-g]')
+  if (!t || e.type === 'click' && t.dataset.g) return false
+  const { g, game } = t.dataset
+  if (g === 'on' && !t.checked && IP === '192.168.44.1') toast('This phone was on that Wi-Fi')
+  const r = await tell('guests ' + (g === 'on' ? t.checked ? 'on' : 'off' : g === 'share' ? `share ${t.checked ? 'on' : 'off'}` : game === 'press' ? 'press' : `open ${game}`))
+  if (g && r.error) t.checked = !t.checked
+  await sleep(300)
+  await loadGuests()
+  return true
+}
+setInterval(() => (tab === 'setup' || tab === 'remotes') && guests?.on && ready() && loadGuests(), 4000)
+
+// ------------------------------------------------ the Extender: one Wi-Fi login for all of your own devices
+let ext = null
+async function loadExtender() {
+  const r = await send('extend status')
+  ext = r.error || !('on' in r) ? null : r
+  const el = $('#extender')
+  if (el && tab === 'setup' && !holds(el) && !el.contains(document.activeElement)) { const h = extendCard(); if (el.was !== h) el.innerHTML = el.was = h }
+}
+const mbit = b => b * 8 < 5e4 ? '0' : (b * 8 / 1e6).toFixed(1)
+function extendCard() {
+  if (!ext) return ''
+  const x = ext, l = x.devices || []
+  return `<h2>Extender</h2><div class="list"><div>${icon('laptop')}<label class="grow" style="flex:1" for="x-on">${x.on ? 'On' : 'Off'}<small>${x.on ? `${esc(x.internet[0].toUpperCase() + x.internet.slice(1))}${x.from ? ', from ' + esc(x.from) : ''}` : 'Passes the Wi-Fi above on to your phone, laptop and more. That Wi-Fi sees one device'}</small></label><input type="checkbox" id="x-on" ${x.on ? 'checked' : ''}></div>
+  ${x.on ? `<div><span class="grow"><b>${esc(x.name)}</b><small>Password ${esc(x.password)}</small></span><button class="btn" data-ext>Change</button></div>${l.map(d => `<div>${bars(d.rssi)}<span class="grow">${esc(d.name)}<small>${Math.round(d.total / 1e5) / 10} MB used</small></span><small>${mbit(d.down + d.up)} Mbit/s</small></div>`).join('')}` : ''}</div>`
+}
+function extendSheet() {
+  const s = openSheet(`<h2>Its own Wi-Fi</h2><p>What your devices join. After a change they have to join again.</p><form><label for="x-name">Name</label><input type="text" id="x-name" maxlength="31" value="${esc(ext.name)}" autocomplete="off"><label for="x-pass">Password</label><input type="text" id="x-pass" maxlength="63" value="${esc(ext.password)}" autocomplete="off" autocapitalize="off" spellcheck="false"><p class="oops" hidden></p><button class="btn main wide" style="margin-top:14px">Save</button></form>`)
+  s.querySelector('form').onsubmit = async e => {
+    e.preventDefault()
+    const n = $('#x-name').value.trim(), p = $('#x-pass').value, oops = s.querySelector('.oops')
+    let r = {}
+    if (n !== ext.name || p !== ext.password) r = await send(`extend setup ${n}\t${p}`)
+    if (r.error) { oops.hidden = false; oops.textContent = r.error; return }
+    s.close(); loadExtender()
+  }
+}
+setInterval(() => tab === 'setup' && ext?.on && ready() && loadExtender(), 4000)
+async function spotNet() { // this phone is on the T-Embed's own Wi-Fi: does that have internet by now?
+  if (IP !== '192.168.44.1' || !offlineSpot()) return
+  await loadGuests()
+  await loadExtender()
+  if (!offlineSpot() && tab === 'claude') { await relayNow(); drawChat() }
+}
+setInterval(() => tab === 'claude' && ready() && spotNet(), 4000)
 
 // ------------------------------------------------ what it picked up
 let seen = [], scriptError = '', chatTimer
@@ -810,19 +1217,27 @@ const SAY = { // event → [icon, title, details], or nothing if it is not worth
   radio: e => e.title ? ['music', e.title, e.station] : null,
   clock: e => e.ringing ? ['clock', e.ringing === 'timer' ? 'The timer is done' : 'The alarm rings', ''] : null,
   create: e => ['chat', e.text || e.what, e.who],
+  extender: e => ['laptop', `${e.device || 'A device'} ${e.what === 'left' ? 'left' : 'is on'} the Extender`, ''],
+  guests: e => ({ join: ['chat', `${e.who} joined your guest Wi-Fi`, ''], note: ['chat', e.text, e.who], text: ['chat', e.text, e.who], buzz: ['star', `${e.who} was first`, 'Buzzers'], win: ['star', e.who ? `${e.who} won` : 'The game is over', e.text] })[e.what],
   ble: e => null, smart: e => null, wifi: e => null, clap: e => null,
 }
 const line = e => { try { return e.event in SAY ? SAY[e.event](e) : ['star', String(e.title || e.text || e.what || e.event), apps.find(a => a.id === e.event)?.title] } catch { return null } }
 function happened(e, old) {
+  heard = [...heard, { ...e, n: ++heardNo }].slice(-200)
   if (e.event === 'claude') {
     if (e.what === 'answer') { badge('claude'); loadApps() }
+    if (e.what === 'relay' && e.by !== 'phone') mine = false
+    if (e.what === 'ask' && mine) answer(e.id, e.text)
+    if (e.what === 'stop') job?.stop.abort()
+    if (e.what === 'clear') talk = null
     if (e.what === 'confirm') { go('claude'); buzz(60) }
     clearTimeout(chatTimer)
     chatTimer = setTimeout(chatLog, 60)
     return
   }
-  if (e.event === 'script' && e.error) { scriptError = e.error; if (!old) toast(e.error) }
+  if (e.event === 'script' && e.error) { scriptError = e.error; if (!old && !job) toast(e.error) } // while Claude tries things out here, the errors are its own
   if (e.event === 'joined') return joined(e)
+  if (e.event === 'wifi' && e.connected && joining && state?.mode !== 'hotspot') return joined({ ip: e.ip })
   if (['script', 'log', 'boot'].includes(e.event)) return
   if (e.event === 'smart') { if (e.apps) appsTo?.(e.apps); else if (e.ok === false && !old) toast(list(e.name, e.text)) }
   if (tab === 'remotes' && !old && ASK[e.event]) later(e.event)
@@ -853,12 +1268,12 @@ async function loadRemotes(...only) {
   asking = true
   for (const k in ASK) if (!only.length || only.includes(k)) { R[k] = await send(ASK[k]); if (tab === 'remotes') drawRemotes(k) }
   asking = false
-  if (!only.length && tab === 'remotes') drawRemotes()
+  if (!only.length && tab === 'remotes') { drawRemotes(); loadGuests() }
 }
 const holds = el => el.contains(document.activeElement) && document.activeElement.type === 'range' || el.querySelector(':active')
 function part(id, html) { // only what changed is drawn again, and never under a finger
   let el = $('#r-' + id)
-  if (!el) { drawn = {}; $('#remotes').innerHTML = ['none', 'smart', 'ir', 'rf', 'music', 'sensors'].map(k => `<div id="r-${k}"></div>`).join(''); el = $('#r-' + id) }
+  if (!el) { drawn = {}; $('#remotes').innerHTML = ['none', 'guests', 'smart', 'ir', 'rf', 'music', 'sensors'].map(k => `<div id="r-${k}"></div>`).join(''); el = $('#r-' + id) }
   if (drawn[id] === html || holds(el)) return
   drawn[id] = html
   el.innerHTML = html
@@ -880,7 +1295,7 @@ function reading(s, u) { // the one value that matters most, and the rest in wor
 const passed = s => s == null ? '' : s < 5 ? 'now' : s < 60 ? s + ' s ago' : s < 3600 ? Math.round(s / 60) + ' min ago' : Math.round(s / 3600) + ' h ago'
 function drawRemotes(k) {
   const smart = R.smart?.devices || [], ir = R.ir?.remotes || [], rf = R.rf?.saved || [], sen = R.sensors?.sensors || [], favs = R.favs?.stations || [], ra = R.radio
-  if (!k || k === 'smart') part('smart', !info?.wifi || R.smart?.error && !smart.length ? '' : `<h2>Smart home</h2><div class="list">${smart.map(d => `<div><button class="pick" data-smart="${esc(d.id)}">${icon(LOOKS[d.kind] || 'light')}<span class="grow">${esc(d.name)}<small>${esc(smartLine(d))}</small></span></button>${d.on != null && d.online ? `<input type="checkbox" data-smart-on="${esc(d.id)}" ${d.on ? 'checked' : ''} aria-label="${esc(d.name)}">` : ''}</div>`).join('')}<button data-look>${icon('plus')}<span class="grow">${R.smart?.looking ? 'Looking for devices' : smart.length ? 'Look for more' : 'Find Roku, speakers, lights and plugs'}</span></button></div>`)
+  if (!k || k === 'smart') part('smart', !info?.wifi || R.smart?.error && !smart.length ? '' : `<h2>Smart home</h2><div class="list">${smart.map(d => `<div><button class="pick" data-smart="${esc(d.id)}">${icon(LOOKS[d.kind] || 'light')}<span class="grow">${esc(d.name)}<small>${esc(smartLine(d))}</small></span></button>${d.on != null && d.online ? `<input type="checkbox" data-smart-on="${esc(d.id)}" ${d.on ? 'checked' : ''} aria-label="${esc(d.name)}">` : ''}</div>`).join('')}<button data-look>${icon('plus')}<span class="grow">${R.smart?.looking ? 'Looking for devices' : smart.length ? 'Look for more' : 'Find Roku, speakers, lights and plugs'}</span></button>${/tuya/.test(apps.find(a => a.id === 'smart')?.commands) ? `<button data-tuya>${icon('light')}<span class="grow">Add Smart Life lights<small>Wi-Fi lights, plugs and fireplaces of many brands</small></span></button>` : ''}</div>`)
   if (!k || k === 'ir') part('ir', !ir.length ? '' : `<h2>Infrared remotes</h2><div class="list">${ir.map((m, i) => `<button data-ir="${i}">${icon(m.kind === 'ac' ? 'snow' : m.kind === 'tv' ? 'tv' : 'ir')}<span class="grow">${esc(m.name)}<small>${m.kind === 'ac' ? (m.on ? `${m.degrees} °${m.unit}, ${esc(m.mode).toLowerCase()}` : 'Off') : m.kind === 'tv' ? 'TV' : `${m.buttons?.length || 0} button${m.buttons?.length === 1 ? '' : 's'}`}</small></span></button>`).join('')}</div>`)
   if (!k || k === 'rf') part('rf', !rf.length ? '' : `<h2>Radio remotes</h2><div class="list">${rf.map(c => `<div>${icon(/fire/i.test(c.name) ? 'flame' : 'radio')}<span class="grow">${esc(c.name)}<small>${c.mhz} MHz${c.what ? ', ' + esc(c.what) : ''}</small></span><button class="btn" data-rf="${c.n}">Send</button></div>`).join('')}</div>`)
   if (!k || k === 'radio' || k === 'favs') {
@@ -905,6 +1320,7 @@ function smartLine(d) {
 const later = (...k) => { clearTimeout(later.t); later.t = setTimeout(() => tab === 'remotes' && loadRemotes(...k), 900) }
 $('#remotes').oninput = $('#setup').oninput = e => slid(e)
 $('#remotes').onchange = async e => {
+  if (await guestDo(e)) return
   const t = e.target, id = t.dataset.smartOn
   if (!id) return
   const r = await tell(`smart ${t.checked ? 'on' : 'off'} "${id}"`)
@@ -917,6 +1333,8 @@ $('#remotes').onclick = async e => {
   const b = e.target.closest('button'), d = b?.dataset
   if (!d) return
   buzz(10)
+  if (d.game) return guestDo(e)
+  if ('tuya' in d) return tuyaSheet()
   if (d.app) return open_(d.app)
   if ('look' in d) { await tell('smart look'); for (let i = 0; i < 6 && tab === 'remotes'; i++) { await loadRemotes('smart'); await sleep(1500) } return }
   if (d.smart) return smartSheet(d.smart)
@@ -981,6 +1399,7 @@ async function smartSheet(id) {
   if (d.error) return
   const can = k => d.can.includes(k), say = a => tell(a.replace(/^(\S+)/, `smart $1 "${id}"`))
   let h = `<h2>${esc(d.name)}</h2>`
+  const more = d.settings || []
   if (d.trouble) h += `<p style="margin-bottom:12px">It ${esc(d.trouble)}.</p>`
   if (can('key')) h += padHtml(k => ROKU[k]) + `<div class="row" style="margin-top:14px"><button class="btn grow" data-a="apps">Apps and inputs</button><button class="btn grow" data-a="find">Find its remote</button></div><form class="row" style="margin-top:8px"><input type="text" placeholder="Type on the TV" maxlength="70" autocomplete="off"><button class="btn">Send</button></form><div id="chans"></div>`
   else {
@@ -994,6 +1413,7 @@ async function smartSheet(id) {
     if (can('play')) l.push(['prev', 'rev'], [d.playing ? 'pause' : 'play', d.playing ? 'pause' : 'play'], ['next', 'fwd'])
     if (can('level') && !can('on/off')) l.push([d.muted ? 'unmute' : 'mute', 'mute'])
     if (can('effect')) l.push(['effect next', 'spark'])
+    if (more.length) h += `${/<div class="list"><\/div>$/.test(h) ? '' : '<h2 style="margin:20px 0 10px">Everything it can do</h2>'}<div class="list" id="more">${more.map(settingRow).join('')}</div>`
     if (l.length) h += `<div class="row" style="justify-content:center;margin-top:14px">${l.map(([a, i]) => `<button class="round" data-do="${a}" aria-label="${a}">${icon(i)}</button>`).join('')}</div>`
   }
   const s = openSheet(h + `<p class="note">${esc([d.kind, d.model, d.address?.split(':')[0]].filter(Boolean).join(', '))}</p>`)
@@ -1004,6 +1424,12 @@ async function smartSheet(id) {
     s.querySelector('form').onsubmit = async e => { e.preventDefault(); const i = e.target.firstChild; if (i.value && !(await say('type ' + i.value)).error) i.value = '' }
     s.querySelector('#chans').onclick = e => { const i = e.target.closest('button')?.dataset.id; if (i) say('launch ' + i) }
   }
+  if (more.length) s.querySelector('#more').onchange = async e => {
+    const i = e.target, r = await say(`set ${more[i.dataset.s].code} ${i.type === 'checkbox' ? i.checked ? 'on' : 'off' : i.value}`)
+    if (r.error && i.type === 'checkbox') i.checked = !i.checked
+    later('smart')
+  }
+  if (more.length) s.querySelector('#more').oninput = e => { const i = e.target; if (i.type === 'range') i.nextElementSibling.textContent = i.value }
   const slow = {}
   let busy = false
   s.querySelectorAll('[data-w]').forEach(i => { i.oninput = async () => {
@@ -1022,6 +1448,38 @@ async function smartSheet(id) {
   if (own) own.onchange = () => say('color ' + own.value)
   s.querySelectorAll('[data-do]').forEach(b => { b.onclick = async () => { await say(b.dataset.do); later('smart'); if (!/next|prev/.test(b.dataset.do)) setTimeout(() => sheet.open && smartSheet(id), 700) } })
 }
+function settingRow(p, i) { // one thing a Smart Life device can be set to
+  const id = `x-${i}`, name = `<label class="grow" ${/number/.test(p.kind) ? '' : 'style="flex:1"'} for="${id}">${esc(p.name)}</label>`, v = p.value
+  if (p.kind === 'switch') return `<div>${name}<input type="checkbox" id="${id}" data-s="${i}" ${v === true || v === 'on' || v === 1 || v === 'true' ? 'checked' : ''}></div>`
+  if (p.kind === 'number') return `<div>${name}<input type="range" id="${id}" data-s="${i}" min="${+p.min || 0}" max="${+(p.max ?? 100)}" step="${+p.step || 1}" value="${+v || 0}"><output>${esc(v ?? '')}</output></div>`
+  if (p.kind === 'choice') return `<div>${name}<select id="${id}" data-s="${i}" style="width:auto;max-width:55%">${(p.values || []).map(x => `<option value="${esc(x)}" ${x === v ? 'selected' : ''}>${esc(String(x).replace(/_/g, ' '))}</option>`).join('')}</select></div>`
+  if (p.kind === 'color') return `<div>${name}<input type="color" id="${id}" data-s="${i}" value="${/^#[0-9a-f]{6}$/i.test(v) ? v : '#ff9500'}" style="width:52px;height:34px;border:0;background:none;padding:0"></div>`
+  return `<div><span class="grow">${esc(p.name)}<small>${esc(v ?? '')}</small></span></div>`
+}
+function tuyaSheet() {
+  const s = openSheet(`<h2>Add Smart Life lights</h2><p>For lights, plugs and fireplaces that you use in the app Smart Life or Tuya Smart. It takes about ten minutes, once, and is easiest on a computer.</p>
+  <ol class="steps"><li>Open <a href="https://iot.tuya.com" target="_blank" rel="noopener">iot.tuya.com</a> and make a free account. If it asks for an account type, choose <b>Skip</b>.</li><li>Choose <b>Cloud</b>, then <b>Create Cloud Project</b>. Pick <b>Smart Home</b> and the data center for where you live, and leave <b>IoT Core</b> and <b>Authorization</b> on.</li><li>In the project open <b>Devices</b>, then <b>Link App Account</b> and <b>Add App Account</b>. A square code shows up: scan it with the Smart Life app, under Me, with the scan button at the top. Then choose <b>Automatic</b> and <b>Read Only</b>. If no devices show up there, the data center is the wrong one: pick another.</li><li>Under <b>Overview</b> copy the two texts into here.</li></ol>
+  <form style="display:grid;gap:10px"><input type="text" id="t-id" placeholder="Access ID" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Access ID"><input type="password" id="t-secret" placeholder="Access Secret" autocomplete="off" aria-label="Access Secret">
+  <select id="t-where" aria-label="Data center">${[['us', 'Western America'], ['us-e', 'Eastern America'], ['eu', 'Central Europe'], ['eu-w', 'Western Europe'], ['in', 'India'], ['cn', 'China'], ['sg', 'Singapore']].map(([k, n]) => `<option value="${k}" ${/Europe|Africa/.test(Intl.DateTimeFormat().resolvedOptions().timeZone) && k === 'eu' ? 'selected' : ''}>${n} data center</option>`).join('')}</select>
+  <button class="btn main" style="white-space:normal">Find my lights</button><p class="oops" style="margin:0" hidden></p></form><p class="note">The T-Embed keeps these two texts to talk to your lights. After this it works in your home Wi-Fi, without Tuya. You only need the site again for new lights, and if its free time has run out by then, it can be extended there for free.</p>`)
+  s.querySelector('form').onsubmit = async e => {
+    e.preventDefault()
+    const b = s.querySelector('.btn.main'), oops = s.querySelector('.oops'), id = $('#t-id').value.trim(), secret = $('#t-secret').value.trim()
+    const bad = t => { oops.hidden = !t; oops.textContent = t; b.disabled = false; b.textContent = 'Find my lights' }
+    if (!/^\w+$/.test(id) || !/^\w+$/.test(secret)) return bad('Both texts are needed, only letters and numbers.')
+    bad(''); b.disabled = true; b.textContent = 'Looking'
+    let r = await send(`smart tuya key ${id} ${secret} ${$('#t-where').value}`)
+    if (!r.error) r = await send('smart tuya fetch', 30)
+    if (!r.error) do { // whether the texts were right only turns out after a while
+      await sleep(1500)
+      if (!b.isConnected) return
+      r = await send('smart tuya status')
+      if (r.busy) b.textContent = r.now
+    } while (r.busy)
+    if (r.error || r.trouble) return bad(r.error || r.now)
+    s.close(); toast(r.now); await loadRemotes('smart'); later('smart')
+  }
+}
 setInterval(() => tab === 'remotes' && ready() && loadRemotes('smart', 'radio', 'sensors'), 5000)
 
 // ------------------------------------------------ set up
@@ -1030,14 +1488,20 @@ const bars = r => { const n = r > -55 ? 4 : r > -67 ? 3 : r > -78 ? 2 : 1; retur
 async function drawSetup() {
   if (!info) return
   state = await send('link status')
+  if (!chat.by) await chatLog()
+  await loadGuests()
+  await loadExtender()
   const s = info.settings, el = $('#setup'), phone = !PC && !WEB
   const slide = (k, n, lo, hi, unit = '') => `<div><label class="grow" for="s-${k}">${n}</label><input type="range" id="s-${k}" data-set="${k}" min="${lo}" max="${hi}" value="${s[k]}"><output>${unit === 'min' ? (s[k] ? s[k] + ' min' : 'never') : s[k]}</output></div>`
   const flip = (k, n) => `<div><label class="grow" style="flex:1" for="s-${k}">${n}</label><input type="checkbox" id="s-${k}" data-set="${k}" ${s[k] ? 'checked' : ''}></div>`
   el.innerHTML = `<h2>Wi-Fi</h2><div class="list" id="nets">${netRows()}</div>
+  <div id="guests">${guestCard()}</div>
+  <div id="extender">${extendCard()}</div>
   <h2>Reach it from a phone</h2><div class="seg" id="mode">${[['home', 'Wi-Fi'], ['hotspot', 'Hotspot'], ['bluetooth', 'Bluetooth'], ['off', 'Off']].map(([k, n]) => `<button data-mode="${k}" class="${state.mode === k ? 'on' : ''}">${n}</button>`).join('')}</div>${modeText()}
   <h2>Device</h2><div class="list">${slide('bright', 'Screen', 1, 16)}${slide('leds', 'Lights', 0, 255)}${slide('volume', 'Volume', 0, 10)}${slide('sleep', 'Sleeps after', 0, 60, 'min')}${flip('clicks', 'Knob sounds')}${flip('flip', 'Turn the screen around')}</div>
   ${PC ? `<h2>Claude on this computer</h2><div class="list"><div><label class="grow" style="flex:1" for="c-on">Answer questions from the device<small>${esc(helper?.claude?.problem || 'Uses your own Claude sign-in')}</small></label><input type="checkbox" id="c-on" ${helper?.claude?.on ? 'checked' : ''}></div><div><label class="grow" style="flex:1" for="c-model">Model</label><select id="c-model" style="width:auto">${[['haiku', 'Haiku, fastest'], ['sonnet', 'Sonnet'], ['opus', 'Opus, most capable']].map(([k, n]) => `<option value="${k}" ${helper?.claude?.model === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div></div>` : ''}
-  ${phone && !navigator.standalone ? `<h2>Keep it on your home screen</h2><p>Open the browser's share or ⋮ menu and choose Add to Home Screen. It then starts like an app.</p>` : ''}
+  ${claudeCard()}
+  ${phone && !navigator.standalone ? `<h2>Keep it on your home screen</h2><p>Open the browser's share or ⋮ menu and choose Add to Home Screen. It then starts like an app. On an iPhone, do this first and set up Claude there: what you saved in Safari stays in Safari.</p>` : ''}
   <h2>Firmware</h2><div class="list"><div><span class="grow">T-Kit ${esc(info.version)}<small>${Math.round((info.fsTotal - info.fsUsed) / 1024 / 102.4) / 10} MB free for your apps</small></span>${phone ? '<label class="btn">Update<input type="file" accept=".bin" id="fw" hidden></label>' : ''}</div><button data-do="restart">${icon('knob')}<span class="grow">Restart</span></button><button data-do="sleep">${icon('clock')}<span class="grow">Switch off<small>The side button wakes it</small></span></button></div>`
 }
 function modeText() {
@@ -1050,7 +1514,7 @@ function modeText() {
 function netRows() {
   const on = info.wifi, here = info.url
   let h = `<div>${icon('wifi')}<span class="grow">${on ? esc(on) : 'No network saved'}<small>${on ? (nets?.connected || here ? 'Connected' : 'Not connected right now') : 'The T-Embed only knows 2.4 GHz networks'}</small></span>${on ? '<button class="btn" data-do="forget">Forget</button>' : ''}</div>`
-  if (nets?.networks) h += nets.networks.filter(n => n.ssid && n.ssid !== on).map(n => `<button data-join="${esc(n.ssid)}" data-open="${n.open ? 1 : ''}">${bars(n.rssi)}<span class="grow">${esc(n.ssid)}${n.known ? '<small>This computer knows the password</small>' : n.open ? '<small>No password</small>' : ''}</span></button>`).join('')
+  if (nets?.networks) h += nets.networks.filter(n => n.ssid && n.ssid !== on).map(n => `<button data-join="${esc(n.ssid)}" data-open="${n.open ? 1 : ''}">${bars(n.rssi)}<span class="grow">${esc(n.ssid)}${n.kept ? '<small>Saved</small>' : n.known ? '<small>This computer knows the password</small>' : n.open ? '<small>No password</small>' : ''}</span></button>`).join('')
   return h + `<button data-do="scan">${icon('plus')}<span class="grow">${nets?.scanning ? 'Looking for networks' : nets ? 'Look again' : 'Find networks'}</span></button>`
 }
 async function scan() {
@@ -1059,32 +1523,41 @@ async function scan() {
   let r = await tell('wifi scan')
   for (let i = 0; i < 20 && !r.error; i++) { await sleep(600); r = await send('wifi list'); if (r.networks && !r.scanning) break }
   nets = r.networks ? r : null
-  if (nets) { const m = {}; for (const n of nets.networks) if (n.ssid && !(m[n.ssid]?.rssi > n.rssi)) m[n.ssid] = n; nets.networks = Object.values(m).sort((a, b) => b.rssi - a.rssi) }
+  if (nets) { for (const n of nets.networks) { n.kept = n.known; n.known = false } const m = {}; for (const n of nets.networks) if (n.ssid && !(m[n.ssid]?.rssi > n.rssi)) m[n.ssid] = n; nets.networks = Object.values(m).sort((a, b) => b.rssi - a.rssi) }
   if (PC && nets) { const k = (await pc('/networks')).networks || []; for (const n of nets.networks) n.known = k.includes(n.ssid) }
   if ($('#nets')) $('#nets').innerHTML = netRows()
 }
 function join(ssid, open) {
   const n = nets.networks.find(n => n.ssid === ssid)
-  if (open) return joinNow(`wifi ${ssid}\t`, ssid)
+  if (open || n.kept) return joinNow(`wifi ${ssid}\t`, ssid) // the T-Embed fills in the password it has
   const s = openSheet(`<h2>Join ${esc(ssid)}</h2>${n.known ? '<button class="btn main" style="width:100%" id="hand">Use the password this computer has</button><p class="note" style="margin-bottom:10px">Or type it:</p>' : ''}<form><input type="password" id="pw" placeholder="Password" autocomplete="off" aria-label="Password"><div class="row" style="margin-top:10px"><label class="row" style="flex:1"><input type="checkbox" id="seepw">Show it</label><button class="btn ${n.known ? '' : 'main'}">Join</button></div></form>`)
   s.querySelector('#seepw').onchange = e => { $('#pw').type = e.target.checked ? 'text' : 'password' }
   s.querySelector('form').onsubmit = e => { e.preventDefault(); joinNow(`wifi ${ssid}\t${$('#pw').value}`, ssid) }
   if (n.known) s.querySelector('#hand').onclick = () => joinNow(null, ssid)
 }
-let joining = ''
+let joining = '', joinTimer
 async function joinNow(line, ssid) {
+  clearTimeout(joinTimer)
   joining = ssid
   openSheet(`<h2>Joining ${esc(ssid)}</h2><p>This takes up to 20 seconds.</p>`)
   const r = line ? await send(line) : await pc('/network', { ssid })
   if (r.error) return joined({ error: r.error })
-  setTimeout(() => joining === ssid && joined({ error: 'No answer. If this phone is on the T-Embed\'s own hotspot, look at its screen: it shows the new address.' }), 40000)
+  joinTimer = setTimeout(async () => { // only the hotspot reports 'joined', so ask before calling it a failure
+    const r = await send('wifi list')
+    if (joining === ssid) joined(r.connected && r.saved === ssid ? { ip: r.ip } : { error: 'No answer. If this phone is on the T-Embed\'s own hotspot, look at its screen: it shows the new address.' })
+  }, 40000)
 }
 function joined(e) {
   if (!joining) return
   const n = joining
   joining = ''
-  if (e.error) { openSheet(`<h2>Could not join ${esc(n)}</h2><p>${esc(e.error)}</p>`); return }
-  const move = !PC && !WEB && e.url && !HOST.startsWith(e.ip)
+  if (e.error) {
+    const k = nets?.networks?.find(k => k.ssid === n && k.kept)
+    if (k) k.kept = false // the saved password may be old: the next tap asks for it
+    openSheet(`<h2>Could not join ${esc(n)}</h2><p>${esc(e.error)}</p>${k ? '<p>Tap it again to type the password.</p>' : ''}`)
+    return
+  }
+  const move = !PC && !WEB && e.url && IP !== e.ip
   openSheet(`<h2>On ${esc(n)}</h2><p>${move ? 'Put this phone on the same Wi-Fi, then open the new address.' : 'The T-Embed is connected.'}</p>${move ? `<p style="margin-top:12px"><a class="btn main" style="display:block;text-decoration:none" href="${esc(e.url)}">${esc(e.url)}</a></p>` : ''}`)
   nets = null
   setTimeout(async () => { await refresh(); drawSetup() }, 600)
@@ -1105,7 +1578,17 @@ async function push() { // sliders: only the newest value goes out
   pushing = false
 }
 $('#setup').onchange = async e => {
+  if (await guestDo(e)) return loadExtender() // only one of the two can be on
   const t = e.target
+  if (t.id === 'x-on') {
+    if (!t.checked && IP === '192.168.44.1') toast('This phone was on that Wi-Fi')
+    t.blur()
+    const r = await tell('extend ' + (t.checked ? 'on' : 'off'))
+    if (r.error) t.checked = !t.checked
+    await loadExtender()
+    return loadGuests()
+  }
+  if (t.id === 'k-model') { store.set('claude-model', t.value); talk = null; return drawChat() }
   if (t.id === 'c-on' || t.id === 'c-model') { helper.claude = await pc('/claude', t.id === 'c-on' ? { on: t.checked } : { model: t.value }); return drawSetup() }
   if (t.id === 'fw') return update(t.files[0])
   if (t.type === 'checkbox') { info.settings[t.dataset.set] = t.checked; tell(`set ${t.dataset.set} ${+t.checked}`) }
@@ -1113,6 +1596,11 @@ $('#setup').onchange = async e => {
 $('#setup').onclick = async e => {
   const d = e.target.closest('button')?.dataset
   if (!d) return
+  if (d.game) return guestDo(e)
+  if ('ext' in d) { document.activeElement?.blur(); return extendSheet() } // closing gives the focus back, and a card with the focus is not drawn again
+  if (d.way) return useWay(d.way)
+  if (d.do === 'forgetkey') { if (sure(e, 'Tap again to forget the key')) { forgetKey(); drawSetup() } return }
+  if (d.do === 'zero') { store.set('spent', null); store.set('spent-since', null); return drawSetup() }
   if ('join' in d) return join(d.join, d.open)
   if (d.do === 'scan') return scan()
   if (d.do === 'forget') { if (sure(e, 'Tap again')) { await tell('wifi forget'); nets = null; await sleep(300); await refresh(); drawSetup() } return }
@@ -1152,12 +1640,13 @@ function update(file) {
   code = h.match(/\d{6}/)?.[0] || store.get('code') || ''
   if (WEB) { const l = document.createElement('link'); l.rel = 'manifest'; l.href = 'manifest.webmanifest'; document.head.append(l) }
   addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(); tab === 'claude' && chatLog() } })
-  go(matchMedia('(min-width:920px)').matches ? 'remotes' : 'screen')
+  go(/claude/.test(h) ? 'claude' : matchMedia('(min-width:920px)').matches ? 'remotes' : 'screen')
   if (PC) helperLoop()
   else if (WEB) choose()
   else connect(new WebSock())
   pictures()
   heartbeat()
+  answerLoop()
 }
 </script>
 </body>

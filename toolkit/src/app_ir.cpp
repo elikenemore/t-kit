@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <type_traits>
 #include "apps.h"
+#include "ir_light.h"
 
 namespace {
 // Learned pulse lists can be long, so they live in the big slow memory.
@@ -296,7 +297,7 @@ String acMaker(int type) {
 class IrSender : public IRsend {
  public:
   IrSender() : IRsend(PIN_IR_TX) {}
-  ~IrSender() { if (installed) rmt_driver_uninstall(CH); }
+  ~IrSender() { if (installed) { irlight::sideJoin(false); rmt_driver_uninstall(CH); } }
   uint16_t mark(uint16_t us) override { add(us, true); return us / 26; }
   void space(uint32_t us) override {
     // Some codes repeat at a fixed pace, and the library subtracts the time it thinks it spent sending.
@@ -304,9 +305,12 @@ class IrSender : public IRsend {
     add(us, false);
     if (us >= GAP) sinceGap = 0;
   }
-  bool code(decode_type_t t, uint64_t value, uint16_t bits) {
+  // again: the whole code that many times more, at the pace of a held button. held: how it looks then, if not the same.
+  bool code(decode_type_t t, uint64_t value, uint16_t bits, int again = 0, uint64_t held = 0) {
     begin(t);
-    return send(t, value, bits, minRepeats(t)) && play(carrier(t));
+    if (!send(t, value, bits, minRepeats(t) + (held ? 0 : again))) return false;
+    for (int i = 0; held && i < again; i++) send(t, held, bits);
+    return play(carrier(t));
   }
   bool state(decode_type_t t, const uint8_t* s, uint16_t n) {
     begin(t);
@@ -319,6 +323,9 @@ class IrSender : public IRsend {
   }
   bool idle() const { return jobs.empty(); }
   bool full() const { return jobs.size() >= 4; }
+  bool rested() const { return jobs.empty() && !(endedAt && millis() - endedAt < 40); }
+  bool live() const { return installed; }
+  bool wake() { return install(); }  // setting the sender up makes its pin output only, so a meter on that pin comes after
   void poll() {  // every pass
     if (playing) {
       if (rmt_wait_tx_done(CH, 0) != ESP_OK) return;
@@ -327,14 +334,17 @@ class IrSender : public IRsend {
       jobs.erase(jobs.begin());
     }
     if (jobs.empty() || (endedAt && millis() - endedAt < 40)) return;  // a receiver needs a pause to tell two presses apart
+    // These counts are ticks of the 80 MHz bus clock, not of the 1 us steps of the pulses: the IDF 4.4 driver works out its own
+    // carrier the same way (rmt_config: source clock / carrier). On for half of each swing is the most light the receiver's
+    // filter can use, a third gives 13 % less. The light would stand its 45 mA (of 70 allowed) even without a pause.
     uint32_t period = APB_CLK_FREQ / jobs[0].hz;
-    rmt_set_tx_carrier(CH, true, period / 3, period - period / 3, RMT_CARRIER_LEVEL_HIGH);
+    rmt_set_tx_carrier(CH, true, period / 2, period - period / 2, RMT_CARRIER_LEVEL_HIGH);
     if (rmt_write_items(CH, jobs[0].items.data(), jobs[0].items.size(), false) == ESP_OK) playing = true;
     else jobs.erase(jobs.begin());
   }
 
  private:
-  static constexpr rmt_channel_t CH = RMT_CHANNEL_3;  // the light ring takes the first free one
+  static constexpr rmt_channel_t CH = irlight::CH;
   static constexpr uint32_t GAP = 10000;
   struct Pulse { uint32_t us; bool on; };
   struct Job { std::vector<rmt_item32_t> items; uint32_t hz; };
@@ -347,12 +357,14 @@ class IrSender : public IRsend {
     if (installed) return true;
     rmt_config_t c = RMT_DEFAULT_CONFIG_TX((gpio_num_t)PIN_IR_TX, CH);
     c.tx_config.carrier_en = true;
-    return installed = rmt_config(&c) == ESP_OK && rmt_driver_install(CH, 0, 0) == ESP_OK;
+    installed = rmt_config(&c) == ESP_OK && rmt_driver_install(CH, 0, 0) == ESP_OK;
+    if (installed) irlight::sideJoin(true);
+    return installed;
   }
   void begin(decode_type_t t) {
     pulses.clear();
     sinceGap = 0;
-    paced = t == SONY || t == SONY_38K || t == MITSUBISHI || t == EPSON || t == PIONEER || t == GICABLE;
+    paced = t == SONY || t == SONY_38K || t == MITSUBISHI || t == EPSON || t == PIONEER || t == GICABLE || t == NEC || t == SAMSUNG || t == PANASONIC;
   }
   void add(uint32_t us, bool on) {
     if (!us) return;
@@ -440,7 +452,7 @@ bool sameCode(const Key& a, const Key& b) {
 
 struct IrApp : App {
   IrApp() : App("ir", "Infrared", "Remotes for TV, fan and cooling", Icon::Ir, rgb(248, 113, 113)) {}
-  enum Page : uint8_t { MAIN, PAD, BRANDS, TRY, CAPS, LEARN, CHOICE, NAMES, DEST, NEWNAME, THERMO, WHAT, TIMERS, PICK, DIAL, OPTS, KEYOPTS, SURE } page = MAIN;
+  enum Page : uint8_t { MAIN, PAD, BRANDS, TRY, CAPS, LEARN, CHOICE, NAMES, DEST, NEWNAME, THERMO, WHAT, TIMERS, PICK, DIAL, OPTS, KEYOPTS, SURE, REACH, AIM, SIDE } page = MAIN;
   enum Mode : uint8_t { BUTTONS, VOLUME, UPDOWN, SIDEWAYS, CHANNEL } mode = BUTTONS;
   IRrecv* rx = nullptr;
   IrSender* tx = nullptr;
@@ -472,6 +484,16 @@ struct IrApp : App {
   int minutes = 30;
   String pickRemote, pickButton;
   Page dialFrom = TIMERS;
+  // reaching further
+  Key aimKey[2];            // volume down, volume up
+  int aimFam = -1, tip = 0;
+  uint32_t aimAt = 0, aimNext = 0;
+  float aimBar = 0.5f;
+  bool aimUp = false, fakeSide = false, sideRead = false;
+  Page aimFrom = MAIN;
+  irlight::Meter meter;     // for ir check
+  int checkStep = 0, checkHz = 0, checkShare = 0;
+  uint32_t checkAt = 0;
 
   // ------------------------------------------------------------ files
   static String hex(uint64_t v) { return uint64ToString(v, 16); }
@@ -629,17 +651,27 @@ struct IrApp : App {
   }
 
   // ------------------------------------------------------------ sending
-  bool send(const Key& k) {
+  // fam: the code comes from FAMS. Those go out twice when there is time, for a weak spot in the light, but only where the
+  // maker's own remote sends the whole code again while a button is held: the TV still sees one press. Sony gets four, not three.
+  // The other NEC sets (LG, Vizio, Fire TV ...) get one: there a held button sends a short "still held" that carries no code and
+  // cannot help, and a second whole code would be a second press, so power would go on and off again.
+  bool send(const Key& k, int fam = -1) {
+    bool calm = millis() - sentAt > 400 && (!tx || tx->idle());  // not while the knob is turning: it would fall behind
     sentAt = millis();
-    if (demo) return true;
+    if (demo || checkStep) return true;
     if (!tx) tx = new IrSender;
     if (tx->full()) return true;  // the knob is faster than the TV: drop it
+    int again = calm && fam >= 0 && (k.type != NEC || isRoku(fam));
     if (k.raw.size()) return tx->rawCode(k.raw.data(), k.raw.size());
     if (k.type == RCA) {
-      uint16_t p[52] = {4000, 4000};
-      int n = 2;
-      for (int i = 23; i >= 0; i--) { p[n++] = 500; p[n++] = k.value >> i & 1 ? 2000 : 1000; }
-      p[n++] = 500;
+      uint16_t p[104];
+      int n = 0;
+      for (int turn = 0; turn <= again; turn++) {
+        if (turn) p[n++] = 8000;
+        p[n++] = 4000; p[n++] = 4000;
+        for (int i = 23; i >= 0; i--) { p[n++] = 500; p[n++] = k.value >> i & 1 ? 2000 : 1000; }
+        p[n++] = 500;
+      }
       return tx->rawCode(p, n, 56000);
     }
     decode_type_t t = (decode_type_t)k.type;
@@ -647,13 +679,13 @@ struct IrApp : App {
     uint64_t v = k.value;
     static bool flip = false;  // these take two equal messages as one long press, so every press flips a bit
     if (t == RC5 || t == RC5X || t == RC6) if ((flip = !flip)) v = t == RC6 ? tx->toggleRC6(v, k.bits) : tx->toggleRC5(v);
-    return tx->code(t, v, k.bits);
+    return tx->code(t, v, k.bits, again, again && t == NEC ? v ^ 0x0101 : 0);  // a held Roku button sets a mark in the code
   }
-  bool ready() const { return demo || !tx || !tx->full(); }
+  bool ready() const { return demo || (!checkStep && (!tx || !tx->full())); }
   bool sendBtn(int fam, int b) {
     if (!FAMS[fam].code[b]) return false;
     btnSent = b;
-    return send(tvKey(fam, b));
+    return send(tvKey(fam, b), fam);
   }
   bool sendAc(Ac& a, bool was) { return send(acKey(a, was)); }
   // Asked for on or off by name: say it in full, even if it should be so already. But never switch over by mistake.
@@ -680,6 +712,72 @@ struct IrApp : App {
     int k = findKey(m, button);
     if (k < 0) return "no button " + button + " on this remote. ir list shows them";
     return send(m.keys[k]) ? "" : "could not send this kind of code";
+  }
+
+  // ------------------------------------------------------------ reaching further
+  static bool canAim(const Remote& m) {
+    if (m.kind == TV) return FAMS[m.fam].code[VOL_UP] && FAMS[m.fam].code[VOL_DN];
+    return m.kind == LEARNED && findKey(m, BTN[VOL_UP]) >= 0 && findKey(m, BTN[VOL_DN]) >= 0;
+  }
+  void openAim(int i, Page from) {
+    const Remote& m = remotes[cur = i];
+    aimFam = m.kind == TV ? m.fam : -1;
+    for (int up = 0; up < 2; up++) aimKey[up] = m.kind == TV ? tvKey(m.fam, up ? VOL_UP : VOL_DN) : m.keys[findKey(m, BTN[up ? VOL_UP : VOL_DN])];
+    aimFrom = from;
+    aimAt = tip = 0;
+    go(AIM);
+  }
+  void aimSend(bool up) {
+    aimUp = up;
+    send(aimKey[up], aimFam);
+    aimNext = millis() + 1000;
+  }
+  void aimStop() {  // every up gets its down, so the volume ends where it began
+    if (aimAt && aimUp) aimSend(false);
+    aimAt = 0;
+    aimUp = false;
+  }
+  bool sideOn() const { return demo ? fakeSide : irlight::side; }
+  bool setSide(bool on) {
+    if (demo) { fakeSide = on; return true; }
+    irlight::sideSet(on, tx && tx->live());
+    JsonDocument d;
+    d["side"] = on;
+    return store::save("/ir_light.json", d);
+  }
+  // One long flash to count and weigh, then five short ones for the receiver, which goes half blind in a long one.
+  void checkLight() {
+    static constexpr int LONG = 30000, FLASHES = 5;
+    if (!checkStep) return;
+    uint32_t now = millis();
+    bool late = now - checkAt > 2000;
+    auto next = [&] { checkStep++; sentAt = now; };
+    if (checkStep == 1 && tx->rested()) {
+      const uint16_t p[] = {LONG};
+      late |= !tx->wake() || !meter.start() || !tx->rawCode(p, 1);
+      if (!late) checkShare = meter.share();
+      next();
+    } else if (checkStep == 2 && tx->idle() && now - sentAt > 250) {
+      checkHz = lroundf(meter.count(0) * 1e6f / LONG);
+      pcnt_counter_clear(PCNT_UNIT_1);
+      const uint16_t p[] = {900, 1500, 900, 1500, 900, 1500, 900, 1500, 900};
+      late |= !tx->rawCode(p, 2 * FLASHES - 1);
+      next();
+    } else if (checkStep == 3 && tx->idle() && now - sentAt > 60) next();
+    if (!late && checkStep < 4) return;
+    int seen = meter.count(1);
+    meter.stop();
+    checkStep = 0;
+    JsonDocument d;
+    d["event"] = "ir"; d["check"] = late ? "failed" : "done";
+    if (late) d["error"] = "the light did not start";
+    else {
+      d["hz"] = checkHz; d["on_percent"] = checkShare;
+      d["light_fine"] = abs(checkHz - 38000) < 400 && abs(checkShare - 50) < 5;
+      d["heard_itself"] = seen >= FLASHES - 1 && seen <= FLASHES + 3; d["flashes"] = FLASHES; d["seen"] = seen;
+    }
+    d["extra_light"] = irlight::side;
+    cmd::event(d);
   }
 
   // ------------------------------------------------------------ receiving
@@ -800,6 +898,11 @@ struct IrApp : App {
 
   // ------------------------------------------------------------ always running
   void background() override {
+    if (!sideRead) {
+      sideRead = true;
+      JsonDocument d;
+      irlight::sideSet(store::load("/ir_light.json", d) && (d["side"] | false), false);
+    }
     receive();
     if (rxUntil && (int32_t)(millis() - rxUntil) >= 0) {
       rxUntil = 0;
@@ -810,7 +913,8 @@ struct IrApp : App {
     }
     if (tx) {
       tx->poll();
-      if (tx->idle() && !isOpen(this) && millis() - sentAt > 500) { delete tx; tx = nullptr; }
+      checkLight();
+      if (tx->idle() && !checkStep && !isOpen(this) && millis() - sentAt > 500) { delete tx; tx = nullptr; }
     }
     for (size_t i = 0; i < timers.size(); i++) {
       if ((int32_t)(millis() - timers[i].at) < 0 || !ready()) continue;
@@ -831,8 +935,8 @@ struct IrApp : App {
     flush();
     if (loaded && !isOpen(this) && !dirty) { std::vector<Remote>().swap(remotes); loaded = false; }
   }
-  bool busy() override { return timers.size() || dirty || rxUntil || (tx && !tx->idle()); }
-  bool keepAwake() override { return (page == LEARN || page == WHAT) && millis() - max(openedAt, got.at) < 300000; }
+  bool busy() override { return timers.size() || dirty || rxUntil || checkStep || (tx && !tx->idle()); }
+  bool keepAwake() override { return (page == AIM && aimAt) || ((page == LEARN || page == WHAT) && millis() - max(openedAt, got.at) < 300000); }
 
   // ------------------------------------------------------------ pages
   void row(int a, const String& label, const String& value = "", Icon i = Icon::COUNT, uint16_t c = col::text) {
@@ -848,6 +952,7 @@ struct IrApp : App {
   void go(Page p) {
     if (page == MAIN) mainSel = list.sel;
     if (page == THERMO && p != THERMO) leaveThermo();
+    if (page == AIM) aimStop();
     page = p;
     openedAt = millis();
     list.clear();
@@ -863,7 +968,8 @@ struct IrApp : App {
         row(2, "Air conditioner", "", Icon::Plus);
         row(3, "Learn a button", "", Icon::Spark);
         row(4, "What is this remote?", "", Icon::Chart);
-        row(5, "Timers", nextTimer(), Icon::Clock);
+        row(6, "Reach further", "aim helper", Icon::Light);
+        row(5, "Timers", nextTimer(), Icon::Clock);  // the last one: loop() keeps its time fresh
         list.sel = constrain(mainSel, 0, (int)list.items.size() - 1);
         break;
       case BRANDS:
@@ -872,6 +978,17 @@ struct IrApp : App {
         break;
       case LEARN: forget(); break;
       case WHAT: forget(); break;
+      case REACH: {
+        bool roku = false, any = false;
+        for (size_t i = 0; i < remotes.size(); i++) {
+          roku |= remotes[i].kind == TV && isRoku(remotes[i].fam);
+          if (canAim(remotes[i])) { row(100 + i, remotes[i].name, "aim helper", remotes[i].kind == TV ? Icon::Tv : Icon::Ir); any = true; }
+        }
+        if (!any) row(3, "Aim helper", "add a TV first", Icon::Tv);
+        row(1, "Extra light on the side socket", sideOn() ? "on" : "off", Icon::Light);
+        if (roku) row(2, "Roku over Wi-Fi", "no aiming", Icon::Wifi);
+        break;
+      }
       case CHOICE:
         if (got.isAc) row(1, "Make a thermostat page", acMaker(got.key.type), Icon::Sensor);
         else row(2, String("Add the whole ") + FAMS[got.fam].name, "all buttons", Icon::Tv);
@@ -906,6 +1023,7 @@ struct IrApp : App {
         row(1, "Open", kindWords(m), m.kind == TV ? Icon::Tv : m.kind == COOLER ? Icon::Sensor : Icon::Ir);
         if (m.kind != LEARNED) row(2, "Turn off in ...", "timer", Icon::Clock);
         row(3, "Opens first", cur == fav ? "yes" : "no", Icon::Star);
+        if (canAim(m)) row(8, "Aim helper", "", Icon::Light);
         if (m.kind == COOLER) row(4, "Degrees", m.ac.f ? "Fahrenheit" : "Celsius", Icon::Sensor);
         if (m.kind == COOLER) row(7, "Right now it is", m.ac.on ? "on" : "off", Icon::Gear);
         row(5, "Rename", "", Icon::Keyboard);
@@ -945,6 +1063,7 @@ struct IrApp : App {
   void exit() override {
     if (demo) endDemo(false);
     if (page == THERMO) leaveThermo();
+    aimStop();
     entry = ui::TextEntry();  // or a text from the PC would still finish it
     page = MAIN;
     flush();  // the T-Kit may go to sleep right after this
@@ -955,10 +1074,11 @@ struct IrApp : App {
 
   // the TV pad: what the knob can reach
   std::vector<int8_t> reach;
-  enum { ARROWS = 50, VOL = 51, CHAN = 52 };
+  enum { ARROWS = 50, VOL = 51, CHAN = 52, AIMING = 53 };
   void padButtons() {
     const uint64_t* c = FAMS[remotes[cur].fam].code;
     reach.clear();
+    if (canAim(remotes[cur])) reach.push_back(AIMING);
     reach.push_back(ARROWS);
     if (c[VOL_UP]) reach.push_back(VOL);
     if (c[CH_UP]) reach.push_back(CHAN);
@@ -1061,6 +1181,8 @@ struct IrApp : App {
       case NEWNAME: go(NAMES); break;
       case PICK: go(TIMERS); break;
       case DIAL: go(dialFrom); break;
+      case AIM: go(aimFrom); if (aimFrom == REACH) for (size_t i = 0; i < act.size(); i++) if (act[i] == 100 + cur) list.sel = i; break;
+      case SIDE: go(REACH); for (size_t i = 0; i < act.size(); i++) if (act[i] == 1) list.sel = i; break;
       case KEYOPTS: go(CAPS); break;
       case SURE: go(kcur < 0 ? OPTS : KEYOPTS); break;
       default: go(MAIN);
@@ -1080,7 +1202,7 @@ struct IrApp : App {
         c = act[c];
         if (c >= 100) open(c - 100);
         else if (c <= 2) { cooling = c == 2; go(BRANDS); }
-        else go(c == 3 ? LEARN : c == 4 ? WHAT : TIMERS);
+        else go(c == 3 ? LEARN : c == 4 ? WHAT : c == 6 ? REACH : TIMERS);
         break;
       case BRANDS:
         if ((c = list.handle(in)) >= 0) { if (act[c] < 0) go(LEARN); else startTry(cooling, act[c]); }
@@ -1096,6 +1218,31 @@ struct IrApp : App {
         else { attempt = 0; tested = false; ui::toast("That was the last one. Learn it instead?", col::warn, 2600); }
         break;
       case PAD: pad(in); break;
+      case REACH:
+        if ((c = list.handle(in)) < 0) break;
+        c = act[c];
+        if (c >= 100) openAim(c - 100, REACH);
+        else if (c == 1) { tip = 0; go(SIDE); }
+        else if (c == 2) openApp("smart");
+        else { cooling = false; go(BRANDS); }
+        break;
+      case SIDE:
+        if (in.turn) { tip = constrain(tip + in.turn, 0, 2); sfx::tick(); }
+        if (!in.click) break;
+        if (!setSide(!sideOn())) ui::toast("Could not save: storage full?", col::bad);
+        sfx::tone(sideOn() ? 1600 : 900, 60, 0.5f);
+        break;
+      case AIM:
+        if (aimAt) {
+          if (in.click || in.hold) { aimStop(); sfx::tick(); }
+          else if (millis() - aimAt >= 60000) { aimStop(); sfx::ok(); ui::toast("One minute is over"); }
+          else if ((int32_t)(millis() - aimNext) >= 0 && ready()) aimSend(!aimUp);
+          break;
+        }
+        if (in.turn) { tip = constrain(tip + in.turn, 0, aimRoku() ? 3 : 2); sfx::tick(); }
+        if (in.click && ready()) { aimAt = millis(); aimSend(true); }
+        if (in.hold && aimRoku()) openApp("smart");
+        break;
       case CAPS: {
         auto& m = remotes[cur];
         int n = m.keys.size() + 1;
@@ -1198,6 +1345,7 @@ struct IrApp : App {
           case 7: remotes[cur].ac.on = !remotes[cur].ac.on; save(); list.setValue(c, remotes[cur].ac.on ? "on" : "off"); sfx::tick(); break;  // only corrects the picture
           case 5: entry.open("Rename", remotes[cur].name, 20, [this](const String& s) { rename(cur, s); go(OPTS); }); break;
           case 6: kcur = -1; go(SURE); break;
+          case 8: openAim(cur, OPTS); break;
         }
         break;
       case KEYOPTS:
@@ -1249,6 +1397,7 @@ struct IrApp : App {
           if (b == ARROWS) grab(UPDOWN);
           else if (b == VOL) grab(VOLUME);
           else if (b == CHAN) grab(CHANNEL);
+          else if (b == AIMING) { sfx::tick(); openAim(cur, PAD); break; }
           else { sendBtn(fam, b); sfx::tick(); }
         }
         if (in.hold) grab(vol ? VOLUME : UPDOWN);
@@ -1396,6 +1545,15 @@ struct IrApp : App {
     ui::text(g, "OK", cx + 1, cy - 8, col::text, 1, ui::C);
     if (on == ARROWS) for (int k = 0; k < 2; k++) g.drawCircle(cx, cy, R + 1 + k, col::text);
     ui::text(g, nextTimer(remotes[cur].name), cx, 140, col::warn, 0, ui::C);
+    if (reach[0] == AIMING) {  // a small target in the corner
+      bool here = on == AIMING;
+      uint16_t t = here ? col::text : col::dim;
+      g.fillSmoothCircle(20, 42, 12, here ? col::text : col::panel2, body);
+      if (here) g.fillSmoothCircle(20, 42, 10, soft, col::text);
+      g.drawCircle(20, 42, 5, t);
+      g.fillCircle(20, 42, 1, t);
+      for (int k : {-8, 6}) { g.drawFastHLine(20 + k, 42, 3, t); g.drawFastVLine(20, 42 + k, 3, t); }
+    }
     // rockers
     int x = 122;
     auto rocker = [&](const char* name, int a, int up, int dn, bool live) {
@@ -1427,8 +1585,8 @@ struct IrApp : App {
     }
     window(g, 160, body);
     static const char* const turn[] = {"Choose", "Volume", "Up, down", "Left, right", "Channel"};
-    bool wheel = mode == BUTTONS && on >= ARROWS;
-    ui::footer(g, turn[mode], mode == BUTTONS ? (wheel ? "Use it" : "Press") : mode == VOLUME ? "Mute" : "OK", mode == BUTTONS ? "Menu" : "Buttons",
+    bool wheel = mode == BUTTONS && on >= ARROWS, aim = on == AIMING;
+    ui::footer(g, turn[mode], mode == BUTTONS ? (aim ? "Aim helper" : wheel ? "Use it" : "Press") : mode == VOLUME ? "Mute" : "OK", mode == BUTTONS ? "Menu" : "Buttons",
                mode == BUTTONS ? (c[VOL_UP] ? "Volume" : "Arrows") : mode == VOLUME ? "Arrows" : mode == UPDOWN ? "Left, right" : mode == SIDEWAYS ? "Up, down" : "Volume");
   }
 
@@ -1494,8 +1652,11 @@ struct IrApp : App {
     int n = tries.size();
     ui::text(g, n > 1 ? "Code " + String(attempt + 1) + " of " + n : String("One code"), 138, 27, col::text, 3);
     String send = String("Send ") + (cooling ? "on, cool, 72 F" : BTN[testBtn()]);
-    if (!tested) ui::paragraph(g, "Point the top edge at the " + String(cooling ? "air conditioner" : testBtn() == B_HOME ? "box" : "TV, switched on") + ".", 138, 58, 174, 3, col::dim);
-    else ui::paragraph(g, cooling ? "Did it beep or start to run?" : testBtn() == B_HOME ? "Did the home screen open?" : "Did the volume change?", 138, 58, 174, 3, col::text);
+    if (!tested) ui::paragraph(g, "Point the top edge right at the " + String(cooling ? "air conditioner" : testBtn() == B_HOME ? "box" : "TV, switched on") + ". The light is narrow.", 138, 58, 174, 3, col::dim);
+    else {
+      int l = ui::paragraph(g, cooling ? "Did it beep or start to run?" : testBtn() == B_HOME ? "Did the home screen open?" : "Did the volume change?", 138, 58, 174, 2, col::text);
+      ui::text(g, "If not, go closer first.", 138, 58 + 17 * l, col::dim, 1);
+    }
     for (int i = 0; i < n && n > 1; i++) g.fillRoundRect(138 + i * min(20, 170 / n), 112, max(4, min(20, 170 / n) - 4), 4, 2, i == attempt ? color : i < attempt ? col::line : col::panel2);
     if (!tested) chips(g, 123, {send.c_str()}, 0);
     else chips(g, 123, {"Again", attempt + 1 < n ? "No, try the next" : "No", "Yes, save it"}, chip);
@@ -1683,7 +1844,7 @@ struct IrApp : App {
       ui::icon(g, Icon::Clock, 160, 58, 44, color, col::bg);
       ui::text(g, "No timer is running", 160, 88, col::text, 2, ui::C);
       ui::text(g, "For example: the TV goes off in 30 minutes.", 160, 112, col::dim, 1, ui::C);
-      ui::text(g, "The T-Kit has to stay in view of it.", 160, 129, col::dim, 1, ui::C);
+      ui::text(g, "Leave its top edge pointed right at the TV.", 160, 129, col::dim, 1, ui::C);
       ui::footer(g, "", "New timer");
       return;
     }
@@ -1713,6 +1874,80 @@ struct IrApp : App {
       else { g.fillRect(x - 4, 134, 9, 2, i == sel ? color : col::line); g.fillRect(x - 1, 131, 2, 9, i == sel ? color : col::line); }
     }
   }
+  void tipDots(TFT_eSprite& g, int y, int n) { for (int i = 0; i < n; i++) g.fillCircle(313, y + i * 9, i == tip ? 3 : 2, i == tip ? color : col::line); }
+  bool aimRoku() const { return aimFam >= 0 && isRoku(aimFam); }
+  // The T-Kit from above, its narrow light, and the eye of the TV.
+  void drawAim(TFT_eSprite& g) {
+    const int cy = 71, from = 48, eye = 264;
+    uint32_t age = millis() - sentAt;
+    bool on = aimAt, flash = on && sentAt && age < 700, hit = flash && age > 230;
+    ui::header(g, on ? remotes[cur].name : String("Aim helper"), color);
+    for (int x = from; x < eye - 12; x++) {
+      int d = x - from, h = 2 + d / 12, v = 70 - d / 5;
+      if (flash) v += max(0, 190 - abs(d - (int)age) * 3);
+      g.drawFastVLine(x, cy - h, 2 * h + 1, ui::blend(col::bg, color, v / 2));
+      g.drawFastVLine(x, cy - h / 2, h | 1, ui::blend(col::bg, color, v));
+    }
+    g.fillRoundRect(12, 42, 34, 58, 7, col::panel2);
+    g.fillRect(19, 49, 20, 27, TFT_BLACK);
+    g.fillSmoothCircle(29, 87, 8, col::line, col::panel2);
+    g.fillRoundRect(44, cy - 8, 4, 16, 1, flash && age < 200 ? col::text : color);
+    ui::text(g, "top edge", 52, 91, col::dim, 0);
+    // the TV
+    g.fillRoundRect(eye - 46, 25, 92, 42, 4, col::panel2);
+    g.fillRect(eye - 42, 29, 84, 34, ui::blend(TFT_BLACK, color, 25));
+    ui::text(g, "volume", eye, 34, col::dim, 0, ui::C);
+    ui::ease(aimBar, on && aimUp == (age > 230) ? 0.62f : 0.5f, 60);
+    ui::bar(g, eye - 32, 48, 64, 7, aimBar, on ? color : col::line);
+    g.fillRoundRect(eye - 12, 67, 24, 10, 3, col::panel2);
+    if (hit) g.fillSmoothCircle(eye, cy, 9, ui::blend(col::bg, color, 150), col::bg);
+    g.fillSmoothCircle(eye, cy, 3, hit ? col::text : col::bad, hit ? ui::blend(col::bg, color, 150) : col::panel2);
+    ui::text(g, "sensor", eye, 82, col::dim, 0, ui::C);
+    if (on) {
+      ui::text(g, aimUp ? "Volume up" : "Volume down", 10, 103, color, 3);
+      ui::text(g, String((60999 - min<uint32_t>(60000, millis() - aimAt)) / 1000) + " s left", 310, 109, col::dim, 1, ui::R);
+      ui::text(g, "Step back until the TV stops reacting.", 10, 132, col::text, 1);
+      ui::footer(g, "", "Stop");
+      return;
+    }
+    static const char* const tips[] = {
+      "Hold it level and point its top edge straight at the TV's sensor. Start, then step back until the TV stops reacting.",
+      "The light is narrow, like a small flashlight. A little to the side, and the TV sees much less of it.",
+      "You can see the light: look at the top edge through the front camera of a phone while it sends.",
+      "Your Roku also listens over Wi-Fi. Smart home can control it from anywhere, with no aiming."};
+    ui::paragraph(g, tips[tip], 10, 101, 292, 3, col::text);
+    tipDots(g, 109, aimRoku() ? 4 : 3);
+    ui::footer(g, "Tips", "Start", "Back", aimRoku() ? "Use Wi-Fi" : "");
+  }
+  void drawSide(TFT_eSprite& g) {
+    static const char* const pins[] = {"44", "43", "3V3", "GND"};
+    const uint16_t wire[] = {col::line, color, rgb(250, 190, 60), rgb(150, 160, 175)};
+    bool on = sideOn();
+    ui::header(g, "Extra light", color);
+    // the plug, its four wires and the module
+    g.fillRoundRect(10, 28, 104, 27, 3, rgb(222, 224, 226));
+    for (int i = 0; i < 4; i++) {
+      int x = 24 + i * 25;
+      g.fillRect(x - 6, 34, 12, 14, rgb(70, 74, 82));
+      g.fillRect(x - 1, 36, 3, 10, rgb(215, 180, 90));
+      if (i) g.fillRect(x - 1, 55, 3, 41, wire[i]);
+      g.fillRect(x - 11, 61, 23, 11, col::bg);
+      ui::text(g, pins[i], x + 1, 63, i ? wire[i] : col::dim, 0, ui::C);
+    }
+    g.fillRoundRect(36, 92, 78, 22, 4, ui::blend(col::panel2, col::good, 60));
+    g.fillRect(44, 99, 12, 9, TFT_BLACK);
+    const int lx = 82, ly = 112;
+    if (on) for (int k = 0; k < 3; k++) g.drawArc(lx, ly, 17 + k * 9, 15 + k * 9, 300, 60, ui::blend(col::bg, color, 230 - k * 60 + 25 * sinf(millis() / 200.0f - k)), col::bg);
+    g.fillSmoothCircle(lx, ly, 6, on ? color : col::line, col::bg);
+    ui::text(g, on ? "It is on" : "It is off", 130, 27, on ? color : col::text, 3);
+    static const char* const tips[] = {
+      "Buy an infrared sender module with its own transistor and a wide beam, for 3.3 volts. Both lights send together.",
+      "Use the side socket farther from the knob. 43 is the signal, 3V3 is power, GND is minus. 44 stays empty.",
+      "Never connect a bare light: the pin is too weak for it and could break. The module's transistor does the work."};
+    ui::paragraph(g, tips[tip], 130, 55, 176, 5, col::dim);
+    tipDots(g, 88, 3);
+    ui::footer(g, "Tips", on ? "Turn off" : "Turn on");
+  }
   void drawDial(TFT_eSprite& g) {
     ui::header(g, pickRemote, color);
     ui::ease(needle, sqrtf((minutes - 1) / 239.0f), 70);
@@ -1720,7 +1955,7 @@ struct IrApp : App {
     ui::text(g, ui::fit(g, pickButton == "Off" ? "Turns off" : pickButton == "On" ? "Turns on" : "Sends " + pickButton, 166, 2), 148, 32, col::text, 2);
     String at = clockAt(minutes * 60000UL);
     ui::text(g, at.length() ? "at " + at : "in " + String(minutes) + " min", 148, 52, color, 3);
-    String s = "Leave the T-Kit where its top edge points at it.";
+    String s = "Leave its top edge pointed right at it. The light is narrow.";
     if (toggles(pickRemote, pickButton)) s = pickButton == "Off" ? "One button does both: if it is off by then, it goes on." : pickButton == "On" ? "One button does both: if it is on by then, it goes off." : "This one button switches it on or off.";
     ui::paragraph(g, s, 148, 86, 166, 3, col::dim);
     ui::footer(g, "Minutes", "Start");
@@ -1755,6 +1990,9 @@ struct IrApp : App {
       case TIMERS: drawTimers(g); break;
       case PICK: rows("Send what?", "Next"); break;
       case DIAL: drawDial(g); break;
+      case REACH: rows("Reach further"); break;
+      case AIM: drawAim(g); break;
+      case SIDE: drawSide(g); break;
       case OPTS: rows(remotes[cur].name, "OK"); break;
       case KEYOPTS: rows(remotes[cur].keys[kcur].name, "OK"); break;
       case SURE: {
@@ -1787,7 +2025,8 @@ struct IrApp : App {
     describe(got);
   }
   void endDemo(bool toMain = true) {
-    demo = acWaiting = false;
+    demo = acWaiting = fakeSide = aimUp = false;
+    aimAt = 0;
     entry = ui::TextEntry();
     page = BRANDS;
     remotes.clear();
@@ -1798,11 +2037,13 @@ struct IrApp : App {
     if (toMain) { mainSel = 0; go(MAIN); }
   }
   bool startDemo(int n) {
-    constexpr int PAGES = 24;
+    constexpr int PAGES = 31;
     if (n < 0 || n >= PAGES) return false;
     listen(false);
     if (dirty) write();
-    dirty = acWaiting = false;
+    if (!demo) aimStop();
+    dirty = acWaiting = fakeSide = aimUp = false;
+    aimAt = 0;
     demo = true;
     loaded = true;
     remotes.clear();
@@ -1849,6 +2090,13 @@ struct IrApp : App {
       case 21: cur = 1; go(OPTS); break;
       case 22: cooling = true; go(BRANDS); break;
       case 23: startTry(true, 0); break;
+      case 24: go(REACH); break;
+      case 25: openAim(0, REACH); break;
+      case 26: openAim(3, REACH); aimAt = millis() - 18000; aimSend(true); break;
+      case 27: tip = 0; go(SIDE); break;
+      case 28: tip = 1; fakeSide = true; go(SIDE); break;
+      case 29: open(0); focus = 0; break;
+      case 30: startTry(false, 7); test(); break;
     }
     if (n == 2 || n == 3) sentAt = millis();
     JsonDocument d;
@@ -1862,7 +2110,8 @@ struct IrApp : App {
   const char* help() override {
     return "list | send <remote>/<button> | ac <remote> [on|off] [degrees] [auto|cool|heat|dry|fan] [fan:auto|low|medium|high] | brands | tv <code set> <button> | "
            "addtv <code set> [name] | addac <type> [name] | listen [seconds] | save <remote>/<button> | rename <remote>[/<button>] = <name> | delete <remote>[/<button>] | "
-           "first <remote>|none | timer <minutes> <remote>/<button> | timers | cancel <n>|all | code <type> <hex> [bits]";
+           "first <remote>|none | timer <minutes> <remote>/<button> | timers | cancel <n>|all | code <type> <hex> [bits] | "
+           "check (flashes the light and measures it; the result is an event) | extra [on|off] (a second light on pin 43 of the side socket)";
   }
   void changed() { if (isOpen(this) && !demo) { entry = ui::TextEntry(); go(MAIN); } }  // the page may show something that is gone
   static void split(const String& s, char at, String& a, String& b) {
@@ -1938,6 +2187,25 @@ struct IrApp : App {
       if (k.state.empty() && (bits < 1 || bits > 64)) cmd::error("bits go from 1 to 64");
       else if (!ready()) cmd::error("still sending the last ones, try again in a second");
       else if (send(k)) cmd::ok(); else cmd::error("could not send this type");
+      return true;
+    }
+
+    if (verb == "check") {
+      if (demo) endDemo();
+      if (checkStep || aimAt || (tx && !tx->idle())) { cmd::error("the light is busy, try again in a second"); return true; }
+      if (!tx) tx = new IrSender;
+      checkStep = 1;
+      checkAt = sentAt = millis();
+      d["ok"] = true; d["note"] = "the result comes as an event in about half a second";
+      cmd::reply(d);
+      return true;
+    }
+    if (verb == "extra") {
+      if (args.length() && args != "on" && args != "off") { cmd::error("usage: ir extra [on|off]"); return true; }
+      if (demo) endDemo();
+      if (args.length() && !setSide(args == "on")) { cmd::error("could not save: storage full?"); return true; }
+      d["ok"] = true; d["extra_light"] = irlight::side; d["pin"] = PIN_EXT_TX;
+      cmd::reply(d);
       return true;
     }
 

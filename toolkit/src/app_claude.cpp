@@ -1,5 +1,6 @@
 // Claude: ask for things in plain words, by voice, with the knob or from the phone page.
-// The thinking happens in Claude on your computer. pc/tkit.py passes the questions on and brings the answers back.
+// The thinking happens somewhere else: in the phone page (web/claude.js) or in Claude on your computer (pc/tkit.py).
+// They say every few seconds that they are there, take the questions and bring the answers back. The computer goes first.
 #include <driver/i2s.h>
 #include "apps.h"
 
@@ -28,7 +29,7 @@ struct Catch : cmd::Client {  // takes the answer of a command that was allowed
 
 struct ClaudeApp : App {
   ClaudeApp() : App("claude", "Claude", "Ask for apps and changes, in plain words", Icon::Spark, rgb(217, 119, 87)) {}
-  enum Page { CHAT, MENU, TALK, CONFIRM } page = CHAT;
+  enum Page { CHAT, MENU, TALK, CONFIRM, SCAN } page = CHAT;
   std::vector<Msg> log;
   std::vector<Line> lines;
   bool dirty = true;
@@ -40,8 +41,12 @@ struct ClaudeApp : App {
   int no = 0;               // counts the questions
   bool working = false;
   String doing;
-  uint32_t askedAt = 0, newsAt = 0, relayAt = 0;
-  bool relaySeen = false;
+  uint32_t askedAt = 0, newsAt = 0, pcAt = 0, phoneAt = 0;
+  bool pcSeen = false, byPhone = false;
+  String phone;             // which phone page may answer: a short word it made up
+  const char* told = "";    // who the pages think is answering
+  String parked;            // asked while nobody was there: goes out as soon as Claude is connected, if this screen is still open
+  bool keepParked = false;  // on the way to the Phone app and back
 
   int16_t* voice = nullptr;
   int voiceN = 0;
@@ -54,7 +59,9 @@ struct ClaudeApp : App {
   String confirmText, confirmCmd;
   uint32_t confirmAt = 0;
 
-  bool relay() const { return relaySeen && millis() - relayAt < 15000; }
+  bool pc() const { return pcSeen && millis() - pcAt < 15000; }
+  bool relay() const { return pc() || (phone.length() && millis() - phoneAt < 15000); }
+  const char* by() const { return pc() ? "pc" : relay() ? "phone" : ""; }
 
   // ---- talking to the computer and the phone page
   JsonDocument news(const char* what, int id) {
@@ -69,13 +76,22 @@ struct ClaudeApp : App {
     log.push_back({mine, text, app});
     dirty = true;
   }
+  void tellBy() {
+    if (!strcmp(told, by())) return;
+    told = by();
+    JsonDocument d = news("relay", no);
+    d["on"] = relay();
+    d["by"] = told;
+    cmd::event(d);
+  }
   bool ready(String& why) {
-    if (!relay()) why = "Claude is not connected. Start T-Kit on your computer and keep it open.";
+    if (!relay()) why = "Claude is not connected. Open Claude on the T-Embed and scan the code there.";
     else if (working) why = "Still busy with the last one";
     return !why.length();
   }
   void begin(const char* first) {
     working = true;
+    byPhone = !pc();
     doing = first;
     askedAt = newsAt = millis();
   }
@@ -159,9 +175,16 @@ struct ClaudeApp : App {
     dcX = dcY = level = 0;
     return true;
   }
+  void scan(const String& ask = "") {  // nobody answers: the code to connect a phone, right here
+    parked = ask;
+    page = SCAN;
+    sfx::tick();
+  }
   void talk() {
     String why;
-    if (!ready(why)) { ui::toast(working ? "Still busy" : "Start T-Kit on your computer first", col::warn, 2500); return; }
+    if (!relay()) { scan(); return; }
+    if (!ready(why)) { ui::toast("Still busy", col::warn, 2500); return; }
+    if (!pc()) { ui::toast("Talk into the phone, its keyboard has a mic", col::warn, 3000); return; }  // a browser cannot turn speech into text
     if (!voice) voice = (int16_t*)ps_malloc(RATE * TALK_SECS * 2);
     sfx::stop();
     if (!voice || !mic(true)) { ui::toast("The microphone did not start", col::bad); return; }
@@ -196,13 +219,15 @@ struct ClaudeApp : App {
 
   // ---- screens
   void enter() override {
-    page = confirming ? CONFIRM : CHAT;
+    page = confirming ? CONFIRM : parked.length() ? SCAN : CHAT;
     dirty = true;
     goal = 1 << 20;  // the end
     scroll = goal;
   }
   void exit() override {
     mic(false);
+    if (!keepParked) parked = "";
+    keepParked = false;
     free(voice);
     voice = nullptr;
     leds::off();
@@ -211,14 +236,17 @@ struct ClaudeApp : App {
   bool busy() override { return working; }
 
   void background() override {
-    if (working && !relay() && millis() - newsAt > 20000) finish("failed", "The computer went away. Is T-Kit still open there?");
+    tellBy();
+    if (working && !relay() && millis() - newsAt > 20000) finish("failed", byPhone ? "The phone went away. Keep its page open and ask again." : "The computer went away. Is T-Kit still open there?");
     else if (working && millis() - newsAt > 300000) finish("failed", "No answer came back.");
     if (confirming && millis() - confirmAt > 60000) decide(false);
   }
 
+  bool canTalk = false;
   void openMenu() {
     menu.clear();
-    menu.add("Say it"); menu.setIcon(Icon::Sound);
+    canTalk = pc();
+    if (canTalk) { menu.add("Say it"); menu.setIcon(Icon::Sound); }
     menu.add("Type it"); menu.setIcon(Icon::Keyboard);
     for (auto& i : IDEAS) { menu.add(i.label); menu.setIcon(Icon::Spark); }
     menu.add("New conversation"); menu.setIcon(Icon::Plus);
@@ -228,6 +256,7 @@ struct ClaudeApp : App {
   void picked(int i) {
     const int n = sizeof IDEAS / sizeof *IDEAS;
     page = CHAT;
+    if (!canTalk) i++;
     if (i == 0) { talk(); return; }
     if (i == 1) { entry.open("Ask Claude", "", 200, [this](const String& s) { say(s); }); return; }
     if (i - 2 < n) { say(IDEAS[i - 2].prompt); return; }
@@ -236,7 +265,8 @@ struct ClaudeApp : App {
   void say(const String& s) {
     String why;
     if (!s.length()) return;
-    if (!ask(s, why)) { ui::toast(working ? "Still busy" : "Start T-Kit on your computer first", col::warn, 2500); return; }
+    if (!relay()) { scan(s); return; }
+    if (!ask(s, why)) { ui::toast("Still busy", col::warn, 2500); return; }
     goal = 1 << 20;
   }
   const String& lastApp() {
@@ -270,6 +300,15 @@ struct ClaudeApp : App {
         if (c >= 0) picked(c);
         return;
       }
+      case SCAN:
+        if (relay()) {
+          page = CHAT;
+          sfx::ok();
+          if (parked.length()) { String s = parked; parked = ""; say(s); }
+          else ui::toast("Claude is connected", col::good);
+        } else if (in.back) { page = CHAT; parked = ""; }
+        else if (in.click) { keepParked = true; openApp("link"); }
+        return;
       case CHAT: break;
     }
     if (in.back) { goHome(); return; }
@@ -331,25 +370,44 @@ struct ClaudeApp : App {
   void dot(TFT_eSprite& g, int x, int y) {
     bool on = relay();
     g.fillCircle(x, y + 8, 4, on ? col::good : col::dim);
-    ui::text(g, on ? "Connected to your computer" : "Waiting for your computer", x + 11, y, on ? col::good : col::dim);
+    ui::text(g, pc() ? "Your computer answers" : on ? "Your phone answers" : "Nobody answers yet", x + 11, y, on ? col::good : col::dim);
   }
   void drawEmpty(TFT_eSprite& g) {
     float beat = 0.5f + 0.5f * sinf(millis() / 700.0f);
-    ui::icon(g, Icon::Spark, 46, 74, 44 + (int)(beat * 8), ui::blend(col::line, color, relay() ? 160 + beat * 95 : 70), col::bg);
-    if (relay()) {
-      ui::text(g, "What should I make?", 92, 38, col::text, 2);
-      ui::paragraph(g, "Say it, type it or pick an idea. I can write new apps, change them, and tell you what the sensors see.", 92, 62, 220, 4, col::dim);
-    } else {
-      ui::text(g, "Claude lives on your PC", 92, 38, col::text, 2);
-      ui::paragraph(g, "Start T-Kit there and keep it open. Then ask me from here or from your phone.", 92, 62, 220, 4, col::dim);
-    }
+    ui::icon(g, Icon::Spark, 46, 74, 44 + (int)(beat * 8), ui::blend(col::line, color, 160 + beat * 95), col::bg);
+    ui::text(g, "What should I make?", 92, 38, col::text, 2);
+    ui::paragraph(g, pc() ? "Say it, type it or pick an idea. I can write new apps, change them, and tell you what the sensors see." : "Type it on the phone or pick an idea here. I can write new apps, change them, and tell you what the sensors see.", 92, 62, 220, 4, col::dim);
     dot(g, 98, 131);
   }
+  void drawScan(TFT_eSprite& g) {
+    const remote::Mode m = remote::mode();
+    const String url = m == remote::HOTSPOT ? String() : remote::url();  // its own hotspot has no internet for Claude
+    if (!url.length()) {
+      const bool joining = m == remote::HOME && settings.ssid.length();
+      ui::icon(g, joining ? Icon::Wifi : Icon::Phone, 46, 82, 48, color, col::bg);
+      ui::text(g, joining ? "Joining the Wi-Fi" : "Connect a phone first", 92, 46, col::text, 2);
+      ui::paragraph(g, joining ? "The code for your phone comes as soon as " + ui::ascii(settings.ssid) + " is there." : String(page == SCAN ? "Claude needs internet. Press the knob and pick Home Wi-Fi." : "Claude needs internet. Open the Phone app and pick Home Wi-Fi."), 92, 70, 220, 4, col::dim);
+      return;
+    }
+    ui::qr(g, url + "-claude", 10, 29, 118);
+    const int pages = remote::clients();
+    ui::text(g, "Scan to talk", 142, 28, col::text, 2);
+    ui::paragraph(g, parked.length() ? "Your question goes out as soon as Claude is connected." : pages ? "A phone is here. Tap Claude there and connect it once." : "It opens right at Claude. Connect it once, then ask here or there.", 142, 50, 172, 4, col::dim);
+    ui::text(g, m == remote::HOME ? "PHONE MUST BE ON THIS WI-FI" : "NEEDS CHROME, NOT IPHONE", 142, 104, col::dim, 0);
+    ui::text(g, m == remote::HOME ? ui::fit(g, ui::ascii(settings.ssid), 172) : String("Then pick T-Kit"), 142, 113, col::text);
+    g.fillCircle(147, 138, 4, pages ? col::good : col::dim);
+    ui::text(g, pages ? "Phone page is open" : "Waiting for a phone", 158, 130, pages ? col::good : col::dim);
+  }
   void drawChat(TFT_eSprite& g) {
-    ui::header(g, title, color);
+    ui::header(g, page == SCAN ? "Connect Claude" : title, color);
+    if (page == SCAN || (log.empty() && !working && !relay())) {
+      drawScan(g);
+      ui::footer(g, "", page == SCAN ? "Phone" : "Ask", "Back");
+      return;
+    }
     if (log.empty() && !working) {
       drawEmpty(g);
-      ui::footer(g, "", "Ask", "Back", relay() ? "Talk" : "");
+      ui::footer(g, "", "Ask", "Back", pc() ? "Talk" : "");
       return;
     }
     if (dirty) layout(g);
@@ -389,8 +447,8 @@ struct ClaudeApp : App {
       g.fillRoundRect(6, 126, 308, 24, 6, ui::blend(col::panel, color, 90));
       ui::icon(g, Icon::Code, 22, 138, 14, color, ui::blend(col::panel, color, 90));
       ui::text(g, ui::fit(g, String("Open ") + name, 250), 38, 130, col::text);
-      ui::footer(g, "Scroll", "Open", "Back", "Talk");
-    } else ui::footer(g, "Scroll", "Ask", "Back", "Talk");
+      ui::footer(g, "Scroll", "Open", "Back", pc() ? "Talk" : "");
+    } else ui::footer(g, "Scroll", "Ask", "Back", pc() ? "Talk" : "");
   }
   void drawTalk(TFT_eSprite& g) {
     ui::header(g, "Talk to Claude", color);
@@ -421,7 +479,7 @@ struct ClaudeApp : App {
     else drawChat(g);
   }
 
-  // ---- commands. The first line is for people and the phone page, the others are for the computer.
+  // ---- commands. The first line is for people and the phone page, the others are for whoever answers.
   const char* help() override { return "ask <text> | log | stop | clear | yes <n> | no <n>"; }
   static int number(const String& args, String& rest) {
     int s = args.indexOf(' ');
@@ -442,6 +500,7 @@ struct ClaudeApp : App {
     if (verb == "log") {
       JsonDocument d;
       d["connected"] = relay();
+      d["by"] = by();
       d["working"] = working;
       d["doing"] = doing;
       d["id"] = no;
@@ -459,15 +518,26 @@ struct ClaudeApp : App {
       decide(verb == "yes");
       return true;
     }
-    if (verb == "relay") {  // the computer is here. Sent every few seconds
-      bool before = relay();
-      relaySeen = args != "off";
-      relayAt = millis();
-      if (relay() != before) { JsonDocument d = news("relay", no); d["on"] = relay(); cmd::event(d); }
+    if (verb == "relay") {  // sent every few seconds. The computer: relay [off]. A phone page: relay phone <its word> [off]
+      bool yours = true;
+      if (args.startsWith("phone ")) {
+        String who = args.substring(6);
+        const bool off = who.endsWith(" off");
+        if (off) who.remove(who.length() - 4);
+        yours = phone == who || !phone.length() || millis() - phoneAt >= 15000;  // the first phone keeps it
+        if (yours) { phone = off ? "" : who.substring(0, 12); phoneAt = millis(); }
+        yours = yours && !off && !pc();
+      } else {
+        pcSeen = args != "off";
+        pcAt = millis();
+      }
+      tellBy();
       JsonDocument d;
       d["ok"] = true;
       d["id"] = no;
       d["working"] = working;
+      d["by"] = by();
+      d["yours"] = yours;
       cmd::reply(d);
       return true;
     }

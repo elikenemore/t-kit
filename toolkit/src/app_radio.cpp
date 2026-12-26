@@ -110,7 +110,7 @@ struct RadioApp : App {
   enum Source : uint8_t { NONE, FAVS, PICKS, ASKED, NEARBY, SURPRISE } source = NONE;
   enum Row : uint8_t { NOW, R_FAVS, R_PICKED, R_GENRE, R_COUNTRY, R_NEAR, R_SEARCH, R_SURPRISE, R_SLEEP, R_DETAILS, R_ABOUT };
 
-  // ---- saved in /radio.json
+  // ---- saved in /stations.json
   Station cur;
   std::vector<Station> favs;
   bool on = false;     // it was playing when the app was left
@@ -151,7 +151,7 @@ struct RadioApp : App {
   bool load() {
     JsonDocument d;
     favs.clear();
-    if (!store::load("/radio.json", d)) return false;
+    if (!store::load("/stations.json", d)) return false;
     for (JsonObjectConst o : d["fav"].as<JsonArrayConst>()) {
       Station s = get(o);
       if (s.url[0] && favs.size() < FAV_MAX) favs.push_back(s);
@@ -171,7 +171,7 @@ struct RadioApp : App {
     d["on"] = on;
     if (place.length() || land.length()) { d["place"] = place; d["land"] = land; }
     if (!isnan(lat)) { d["lat"] = serialized(String(lat, 1)); d["lon"] = serialized(String(lon, 1)); }
-    store::save("/radio.json", d);
+    store::save("/stations.json", d);
     dirty = false;
   }
   bool liked() { return demo ? demo == 1 : favIndex(cur.url) >= 0; }

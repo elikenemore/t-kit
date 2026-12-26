@@ -95,7 +95,7 @@ class Home:
                     return 200, f"""<?xml version="1.0" encoding="UTF-8" ?>\n<device-info>\n<udn>29600000-0000-1000-8000-{port:012d}</udn><serial-number>YN00{port}</serial-number>
 <vendor-name>TCL</vendor-name><model-name>43S455</model-name><is-tv>true</is-tv><is-stick>false</is-stick><wifi-mac>02:00:00:00:{port >> 8:02x}:{port & 255:02x}</wifi-mac>
 <friendly-device-name>{name} (long)</friendly-device-name><user-device-name>{name}</user-device-name><power-mode>{"PowerOn" if st["on"] else "Ready"}</power-mode>
-<supports-find-remote>true</supports-find-remote><supports-audio-volume-control>true</supports-audio-volume-control></device-info>"""
+<supports-find-remote>true</supports-find-remote><supports-audio-volume-control>true</supports-audio-volume-control><ecp-setting-mode>{"limited" if blocked else "enabled"}</ecp-setting-mode></device-info>"""
                 if path == "/query/active-app":
                     return 200, f'<?xml version="1.0"?>\n<active-app>\n\t<app id="{st["app"][0]}" type="appl" version="1">{st["app"][1]}</app>\n</active-app>'
                 if path == "/query/apps":

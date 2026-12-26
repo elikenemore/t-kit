@@ -10,11 +10,11 @@
 [![release](https://img.shields.io/github/v/release/elikenemore/t-kit)](https://github.com/elikenemore/t-kit/releases/latest)
 [![license](https://img.shields.io/github/license/elikenemore/t-kit)](LICENSE)
 
-[**Install from your browser**](https://elikenemore.github.io/t-kit/) · [Apps](#apps) · [Phone](#use-it-from-your-phone) · [Claude](#ask-claude-for-an-app) · [Write an app](docs/SCRIPTING.md) · [Build](#build-it-yourself)
+[**Install from your browser**](https://elikenemore.github.io/t-kit/) · [Apps](#apps) · [Phone](#use-it-from-your-phone) · [Guests](#a-wi-fi-for-your-guests) · [Extender](#one-wi-fi-login-for-all-your-devices) · [Claude](#ask-claude-for-an-app) · [Write an app](docs/SCRIPTING.md) · [Build](#build-it-yourself)
 
 </div>
 
-T-Kit replaces the software on the T-Embed CC1101 with 18 apps that explain what they find in plain words. It tells you what kind of remote you just pressed, which Wi-Fi channel is crowded, what is on a tag and whether a tracker is following you. You can drive all of it from a phone, and you can ask Claude to write a new app and have it on the device a minute later.
+T-Kit replaces the software on the T-Embed CC1101 with 21 apps that explain what they find in plain words. It tells you what kind of remote you just pressed, which Wi-Fi channel is crowded, what is on a tag and whether a tracker is following you. You can drive all of it from a phone, open a guest Wi-Fi with party games, and ask Claude to write a new app that is on the device a minute later.
 
 <table>
 <tr>
@@ -24,7 +24,7 @@ T-Kit replaces the software on the T-Embed CC1101 with 18 apps that explain what
 </tr>
 <tr>
 <td><img src="docs/shots/ble.png" alt="Bluetooth radar"><br><b>Bluetooth</b><br>What is around you, how close, and what it says about itself</td>
-<td><img src="docs/shots/wifi.png" alt="Wi-Fi channels"><br><b>Wi-Fi</b><br>Channels, signal finder, speed and lag tests</td>
+<td><img src="docs/shots/wifi.png" alt="Wi-Fi channels"><br><b>Wi-Fi</b><br>How far each network is, busy channels, speed and lag tests</td>
 <td><img src="docs/shots/smart.png" alt="Roku remote over Wi-Fi"><br><b>Smart home</b><br>Roku, Hue, Sonos, WLED and more over Wi-Fi</td>
 </tr>
 <tr>
@@ -33,9 +33,14 @@ T-Kit replaces the software on the T-Embed CC1101 with 18 apps that explain what
 <td><img src="docs/shots/nfc.png" alt="A Wi-Fi card read from a tag"><br><b>NFC</b><br>Read tags, write stickers that open a page or join Wi-Fi</td>
 </tr>
 <tr>
-<td><img src="docs/shots/create.png" alt="Bluetooth MIDI knob"><br><b>Create</b><br>Become a gamepad, MIDI knob, slide clicker, beacon or guest Wi-Fi</td>
+<td><img src="docs/shots/create.png" alt="Bluetooth MIDI knob"><br><b>Create</b><br>Become a gamepad, MIDI knob, slide clicker or beacon</td>
 <td><img src="docs/shots/claude.png" alt="Claude"><br><b>Claude</b><br>Ask for an app or a change in plain words</td>
 <td><img src="docs/shots/sound.png" alt="Sound wave"><br><b>Sound</b><br>Level meter, spectrum, tuner and recorder</td>
+</tr>
+<tr>
+<td><img src="docs/shots/guests.png" alt="A game on the guest Wi-Fi"><br><b>Guest Wi-Fi</b><br>Friends join, get internet and play games on their phones</td>
+<td><img src="docs/shots/lights.png" alt="Choosing the color of a light"><br><b>Lights at home</b><br>Any color for lamps, strips and smart fireplaces</td>
+<td><img src="docs/shots/prank.png" alt="A joke Bluetooth device"><br><b>Pranks</b><br>A Haunted Toaster in everyone's Bluetooth list, and hidden noises</td>
 </tr>
 </table>
 
@@ -45,7 +50,7 @@ T-Kit replaces the software on the T-Embed CC1101 with 18 apps that explain what
 
 You need a **T-Embed CC1101** (ESP32-S3, 16 MB flash). Other T-Embed models have different wiring and will not work.
 
-**In the browser:** open [the install page](https://elikenemore.github.io/t-kit/) in Chrome or Edge on a computer, connect the T-Embed by USB and press Install. It takes about a minute.
+**In the browser:** open [the install page](https://elikenemore.github.io/t-kit/) in Chrome or Edge on a computer, connect the T-Embed by USB and press Install. It takes about a minute. To update, do the same and leave "Erase device" off, so your networks, remotes and apps stay.
 
 **From a file:** download `tkit-full.bin` from the [latest release](https://github.com/elikenemore/t-kit/releases/latest), then:
 
@@ -72,12 +77,14 @@ If the port does not show up, hold the knob down while you plug the cable in. To
 |---|---|
 | **RF Scanner** | Find a remote's frequency, check a key fob, see the spectrum, follow a signal to its source, save and send simple fixed-code remotes such as lamps and fans |
 | **Sensors** | Read weather stations, door contacts, motion and rain sensors and tire pressure sensors around you, name them, set alarms |
-| **Wi-Fi** | Networks nearby, busy channels, signal finder, speed test, lag test that tells Wi-Fi trouble from internet trouble, share your network as a QR code |
+| **Wi-Fi** | How far away each network is, busy channels, signal finder, speed test, lag test that tells Wi-Fi trouble from internet trouble, share your network as a QR code |
 | **Bluetooth** | Radar of devices nearby, find one by its signal, spot trackers that travel with you, look inside a device, test a mouse, keyboard or gamepad |
-| **Infrared** | Ready-made TV remotes, air conditioners, learn buttons from an old remote, timers |
+| **Infrared** | Ready-made TV remotes, air conditioners, learn buttons from an old remote, timers, help with aiming and [reaching further](#infrared-that-reaches-further) |
 | **NFC** | Read stickers and cards, write web links, Wi-Fi details, contacts and text to stickers |
-| **Smart home** | Roku, Hue, Sonos, Google Cast, WLED, WiZ, LIFX, Govee, Kasa, Shelly and Tasmota, found by themselves on your Wi-Fi |
-| **Create** | Make the T-Embed a phone remote, slide clicker, Windows wheel, gamepad, MIDI knob, smart button, sensor or beacon, or open a guest Wi-Fi with a message board |
+| **Smart home** | Roku, Hue, Sonos, Google Cast, WLED, WiZ, LIFX, Govee, Kasa, Shelly and Tasmota, found by themselves on your Wi-Fi. Smart Life and Tuya lights, plugs and fireplaces [after a one-time setup](docs/SMART-LIFE.md) |
+| **Create** | Make the T-Embed a phone remote, slide clicker, Windows wheel, gamepad, MIDI knob, smart button, sensor, beacon or Bluetooth name tag |
+| **Guest Wi-Fi** | Friends join and get internet, a message board and party games, which stays on while you use other apps |
+| **Extender** | Your phone and laptop share the T-Embed's Wi-Fi connection, for places that allow only one device |
 | **PC Knob** | Volume and media dial for a computer |
 | **Claude** | Ask for an app or a change |
 | **Phone** | Connect a phone by Wi-Fi or Bluetooth |
@@ -86,6 +93,7 @@ If the port does not show up, hold the knob down while you plug the cable in. To
 | **Radio** | Internet radio by genre, country or place |
 | **Lights** | Lamp, flashlight, mood light, dances to sound |
 | **Games** | Six games made for a knob |
+| **Pranks** | A joke Bluetooth device, hidden noises, a TV remote with a mind of its own |
 | **Battery** | Charge, health, use over time |
 | **Settings** | Screen, sound, time, storage |
 
@@ -99,13 +107,41 @@ Open **Phone** on the T-Embed and scan the code on its screen. The page shows th
 
 Every phone needs the 6-digit code from the screen once.
 
+## A Wi-Fi for your guests
+
+Open **Guest Wi-Fi** and switch it on. Friends scan the code on the screen, type a name and are in. Their phones get internet through the T-Embed when it is connected to your home Wi-Fi, but they never see your home network or the devices in it. The network stays on while you use other apps, until you switch it off.
+
+There is a message board, buzzers for quiz nights, votes, and games everyone plays on their own phone: quiz, draw and guess, who is the spy, tug of war and more. Claude can add a few quiz questions of your own: just ask. The internet is good for chatting and browsing, not for videos: everything passes through one small chip.
+
+## One Wi-Fi login for all your devices
+
+<img src="docs/shots/extend.png" width="420" alt="The Extender with a phone and a laptop on it">
+
+Some Wi-Fi lets in only one device. Open **Extender**, let the T-Embed join that Wi-Fi, and connect your phone and laptop to the T-Embed instead. The outer network sees one device. There is no page to fill in and no game, just internet, and it runs in the background while you use other apps. If the Wi-Fi has a login page, it opens on the first phone that joins, and then everyone is online.
+
+All devices together get about 7 Mbit/s, on 2.4 GHz. That is fine for browsing, chats and music. It does not work with a company or school Wi-Fi that asks for a user name before you are connected, and some places do not allow sharing, so check their rules.
+
+## Infrared that reaches further
+
+The T-Embed's infrared light is small and shines in a narrow beam, so it has to point at the TV: the top edge of the T-Embed is the end that sends. **Infrared > Reach further** helps you aim. For more range you can connect an infrared light board (the kind for Arduino, with three pins) to the side socket farther from the knob: signal to 43, plus to 3V3, minus to GND. Then switch on "Extra light on the side socket" there.
+
+A Roku, or any other TV found by **Smart home**, does not need aiming at all. If a Roku refuses, allow it on the TV under Settings > System > Advanced system settings > Control by mobile apps.
+
 ## Ask Claude for an app
 
 > "Make a tea timer: I turn the knob to set the minutes, and the ring of lights fills up."
 
-Claude writes a small Lua app, puts it on the device and starts it. You can type the request on the phone page or say it into the T-Embed.
+Claude writes a small Lua app, puts it on the device and starts it. It can also use the T-Embed for you: "make the lamp warm orange", "what is this remote?". There are three ways:
 
-This runs through a small helper on your computer and uses **your own** [Claude Code](https://claude.com/claude-code) login. Install Claude Code and [uv](https://docs.astral.sh/uv/), then:
+| | You need | It costs |
+|---|---|---|
+| **Right on the phone page** | Your own key from [platform.claude.com](https://platform.claude.com) | A few cents each time. Claude Max and Ultra [include credit for it](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers) |
+| **With the Claude app on your phone** | Nothing else. You copy a text into the app and paste the answer back | Nothing beyond your plan |
+| **With a computer** | [Claude Code](https://claude.com/claude-code) and [uv](https://docs.astral.sh/uv/) on it | Nothing beyond your plan |
+
+The key stays in your phone's browser and goes only to Claude, never to the T-Embed. The page itself comes from the T-Embed without encryption, so use a key only on a Wi-Fi you trust.
+
+For the way with a computer, start the helper. It uses **your own** Claude Code login, and then you can also speak the request into the T-Embed:
 
 ```sh
 git clone https://github.com/elikenemore/t-kit
@@ -147,14 +183,14 @@ The [guide](docs/SCRIPTING.md) covers the screen, lights, sound, sensors, storag
 
 - **No FM or AM.** The CC1101 receives short data signals between 300 and 928 MHz, not music. The Radio app plays stations from the internet.
 - **No reading of connected Bluetooth or 2.4 GHz devices.** A wireless mouse talks to its own receiver in a way this hardware cannot follow. You can see that a Bluetooth device is there, and read everything from one that you pair with the T-Embed yourself.
-- **No opening of cars, garages or doors.** Rolling codes are recognized and explained, never stored or sent. There is no jamming, no Wi-Fi disconnecting and no card copying in T-Kit.
+- **No opening of cars, garages or doors.** Rolling codes are recognized and explained, never stored or sent. There is no jamming, no Wi-Fi disconnecting, no Bluetooth pop-up spam and no card copying in T-Kit.
 - **No 5 GHz Wi-Fi.** The chip only has 2.4 GHz.
 
 Sending by radio is regulated. In the US, FCC Part 15 applies. Only send to devices that are yours.
 
 ## What has been tested
 
-Version 2.0 was tested on one T-Embed CC1101, a Windows PC and a test Wi-Fi network. What nobody has tried yet is listed too. If you try one of those, [tell me how it went](https://github.com/elikenemore/t-kit/issues/new/choose).
+Version 2.1 was tested on one T-Embed CC1101, a Windows PC, an iPhone and a home Wi-Fi network. What nobody has tried yet is listed too. If you try one of those, [tell me how it went](https://github.com/elikenemore/t-kit/issues/new/choose).
 
 | | Worked on the real device | Not tried yet |
 |---|---|---|
@@ -163,11 +199,14 @@ Version 2.0 was tested on one T-Embed CC1101, a Windows PC and a test Wi-Fi netw
 | **Sensors** | Listening on all bands. The decoders passed tests with made-up signals | A real sensor of any brand |
 | **Wi-Fi** | Joining, speed test, lag test, channel map | |
 | **Bluetooth** | Radar, trackers, looking inside a test device on the PC | Testing a real mouse or keyboard, AirPods battery |
-| **Infrared** | Screens and saved remotes | TVs and air conditioners with version 2.0 |
-| **NFC** | The reader answers, and the tag formats pass their self-test | Reading and writing real tags with version 2.0 |
-| **Smart home** | Everything, but only with simulated devices on the PC | Real products |
+| **Infrared** | A Roku TV, from close by. The beam is narrow, so aim the T-Embed well. The light was measured at 38 kHz, as TVs want it | Air conditioners, other brands of TVs |
+| **NFC** | Writing link stickers and opening them with an iPhone | Wi-Fi stickers with an Android phone |
+| **Smart home** | Finding real Roku TVs. Controlling lights, plugs and TVs only with simulated devices on the PC | Controlling real products |
 | **Radio** | MP3 and AAC stations, song titles, search, reconnecting | Hours of listening |
-| **Create** | A PC found the phone remote, clicker, wheel and MIDI knob, and played notes with MIDI | Pairing with phones, Home Assistant, guests on the guest Wi-Fi |
+| **Create** | A PC found the phone remote, clicker, wheel and MIDI knob, and played notes with MIDI | Pairing with phones, Home Assistant |
+| **Guest Wi-Fi** | A phone joined, gave a name, wished for a game and played a whole quiz. A PC used the internet through it at about 7 Mbit/s, also while other apps were opened. It could not reach the home network | Several guests at the same time, a whole evening on battery |
+| **Extender** | A laptop used the internet through it, also after a restart and with a new name and password | Phone and laptop together, hotel networks with a login page |
+| **Pranks** | A PC saw the joke device, also while another app was open | Pairing the joke device with a phone, the ghost remote on a real TV |
 | **Phone page** | Over Wi-Fi in a browser. Over Bluetooth the connection itself, with a test program on the PC | The page over Bluetooth, on the T-Embed's own network, on an iPhone |
 | **Claude** | A focus timer, from the question to the running app in one minute | Speaking the request into the T-Embed |
 
@@ -185,9 +224,9 @@ pio run -t upload
 | `toolkit/src` | The firmware. `app_*.cpp` is one file per app, `core.h` holds everything apps share |
 | `web` | The phone page. The build packs it into the firmware |
 | `pc` | Helper for the computer: page over USB, Claude, speech recognition, MCP server |
-| `docs` | Lua guide and pictures |
+| `docs` | Lua guide, Smart Life setup and pictures |
 | `examples` | A Lua app to start from |
-| `tools` | Check every app on a real device, take the pictures |
+| `tools` | Check every app on a real device, take the pictures, build Claude for the phone page, play the guest games on a computer |
 
 To add an app in C++, copy a small one such as `app_battery.cpp` and add it to `main.cpp`. Every app also answers text commands over USB, Wi-Fi and Bluetooth: send `help`.
 

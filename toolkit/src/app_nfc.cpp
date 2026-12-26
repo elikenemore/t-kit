@@ -595,7 +595,20 @@ struct NfcApp : App {
     if (s.startsWith("www.")) s.remove(0, 4);
     return s;
   }
-  static String fullLink(String s) { s.trim(); return s.indexOf(':') < 0 ? "https://" + s : s; }
+  // Typed with a knob, so "https//a.com" and "https:/a.com" are understood too
+  static String fullLink(String s) {
+    s.trim();
+    String low = s;
+    low.toLowerCase();
+    for (const char* p : {"https", "http"}) {
+      if (!low.startsWith(p)) continue;
+      unsigned i = strlen(p), j = i;
+      while (j < s.length() && strchr(":;/ ", s[j])) j++;
+      if (j > i) return String(p) + "://" + s.substring(j);
+    }
+    int colon = s.indexOf(':'), dot = s.indexOf('.');
+    return colon > 0 && (dot < 0 || dot > colon) ? s : "https://" + s;  // "tel:..." stays, "a.com:8080" is an address
+  }
   void askNow() {
     Ask a = ask;
     ask = NOTHING;

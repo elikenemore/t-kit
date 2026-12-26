@@ -7,15 +7,17 @@ using namespace smart;
 namespace {
 constexpr int WHEEL = 117, GX = 82, GY = 88, GR = 58;  // the round thing on the left of the device pages
 constexpr uint16_t ACCENT = rgb(167, 139, 250);
-enum Page : uint8_t { START, LIGHT, PLUG, SPEAK, REMOTE, APPS, PAIR, MORE, AROUND, AROUND1, OURS, OURS1, HELP };
-enum Mode : uint8_t { BRIGHT, COLOUR, STRONG, WHITE, EFFECT, MODES };
+enum Page : uint8_t { START, LIGHT, PLUG, SPEAK, REMOTE, APPS, EVERY, PICKS, TINT, PAIR, MORE, AROUND, AROUND1, OURS, OURS1, HELP, LIFE };  // LIGHT to PAIR belong to one device
+enum Mode : uint8_t { BRIGHT, COLOUR, STRONG, WHITE, EFFECT, REST, MODES };  // REST: on to all settings of a Smart Life device
 enum Role : uint8_t { UPDOWN, SIDEWAYS, VOLUME };
 enum { B_UPDOWN, B_SIDE, B_VOLUME, B_MUTE, B_POWER, B_BACK, B_HOME, B_OPTIONS, B_REPLAY, B_APPS, B_REWIND, B_PLAY, B_FORWARD, B_TYPE, B_FIND, BUTTONS };
 const char* const BUTTON[BUTTONS] = {"Knob: up and down", "Knob: left and right", "Knob: volume", "Mute", "On / off", "Back", "Home", "Options *", "Replay", "Apps", "Rewind", "Play / pause", "Forward", "Type text", "Find the remote"};
 struct Tip { Icon icon; const char *title, *text; };
 const Tip TIPS[] = {
+    {Icon::Light, "What works", "Lights: Philips Hue, WLED, WiZ, Govee, LIFX, Kasa, Shelly, Tasmota, Smart Life / Tuya. Also Roku, Sonos, Google speakers and many TVs."},
     {Icon::Wifi, "Same Wi-Fi", "T-Kit only sees devices on its own Wi-Fi. A guest Wi-Fi keeps devices apart on purpose."},
-    {Icon::Tv, "Roku", "On the Roku: Settings, System, Advanced system settings, Control by mobile apps, Network access: Enabled."},
+    {Icon::Tv, "Roku", "It refuses? Settings, System, Advanced system settings, Control by mobile apps, Network access: Enabled. The Infrared app works anyway."},
+    {Icon::Flame, "Smart Life, Tuya", "Lamps, plugs and fireplaces from that app need their key once. Open T-Kit's page on a phone: Remotes, Add Smart Life lights."},
     {Icon::Light, "Govee lights", "In the Govee Home app open the light, then its settings, and switch on LAN Control. Some models don't have it."},
     {Icon::Light, "WiZ lights", "In the WiZ app look in the settings for Allow local (older apps: Allow local communication) and switch it on."},
     {Icon::Door, "Philips Hue", "T-Kit talks to the bridge, not to the lamps. Open the bridge here and press its round button once."},
@@ -29,6 +31,7 @@ struct Ui {  // everything big, only while the app is open
   Device list[MAX_DEVICES], cur;
   Heard heard[MAX_HEARD];
   Channel ch[MAX_CHANNELS];
+  Point pts[MAX_POINTS];
   ui::Trace watts;
   uint16_t wheel[WHEEL * WHEEL];
 };
@@ -54,6 +57,11 @@ struct SmartApp : App {
   uint32_t appsAt = 0, freshAt = 0, turnAt = 0, budgetAt = 0, flashAt = 0, songAt = 0, cmdAt = 0, ledAt = 0, wattsAt = 0;
   int flash = 0;  // the arrow that was just sent: 1 up, 2 down, 3 left, 4 right, 5 OK
   uint32_t ledWas = 0;
+  // all settings of a Smart Life device
+  int pn = 0, row = 0, topRow = 0, tint[3] = {};  // tint: hue, strength, brightness
+  uint8_t part = 0;
+  bool turning = false, misfit = false;  // turning: the knob changes the number of this row. misfit: its key is wrong
+  Page allFrom = START, lifeFrom = START;
 
   // ------------------------------------------------------------ life
   void enter() override {
@@ -93,10 +101,12 @@ struct SmartApp : App {
     u = nullptr;
   }
   int fps() override { return 30; }
-  bool keepAwake() override { return page == PAIR || (page == START && looking()); }
+  bool keepAwake() override { return page == PAIR || (page == START && looking()) || (page == LIFE && tuyaBusy()); }
   void background() override {
     if (!running()) return;
     smart::saveIfDue();
+    tuyaLoop();
+    if (tuyaBusy()) cmdAt = millis();
     Note k;
     if (note(k)) {
       Device d;
@@ -111,7 +121,7 @@ struct SmartApp : App {
         if (!k.ok) sfx::err();
         else if (k.asked || have) sfx::ok();
         if (!k.ok || k.asked || (page == PAIR && k.ok)) ui::toast(k.text, k.ok ? col::good : col::warn, 2600);
-        if (page == PAIR && k.ok) go(START);
+        if (k.ok && (page == PAIR || (page == LIFE && !have))) go(START);
       }
     }
     if (appsFor.length()) {
@@ -159,11 +169,13 @@ struct SmartApp : App {
     menu.clear();
     sure = false;
     freshAt = 0;
-    if (p != REMOTE && p != APPS && (p < LIGHT || p > SPEAK)) focus("");
+    if (p < LIGHT || p >= PAIR) focus("");
     if (p == START) { sel = min(sel, n); for (int i = 0; i < n; i++) if (!strcmp(u->list[i].id, u->cur.id)) sel = i; }
   }
+  static bool keyless(const Device& d) { return d.kind == TUYA && (d.trouble == NEEDS_KEY || d.trouble == WRONG_KEY); }
   void open(const Device& d) {
     u->cur = d;
+    if (keyless(d)) { misfit = d.trouble == WRONG_KEY; lifeFrom = START; go(LIFE); return; }
     page = d.kind == BRIDGE ? PAIR : d.kind == ROKU ? REMOTE : d.sounds ? SPEAK : d.light() ? LIGHT : PLUG;
     mode = d.dims ? BRIGHT : d.colours ? COLOUR : WHITE;
     role = UPDOWN;
@@ -174,6 +186,7 @@ struct SmartApp : App {
     if (demo) return;
     focus(d.id);
     if (page == PAIR) smart::pair(d.id);
+    if (page == PLUG && d.kind == TUYA && (!d.switches || (d.watts < 0 && pointsToSet(d) > 1))) openAll(START);  // more than a plug, and no light T-Kit knows
   }
   void act(const std::function<void(Device&, Want&)>& f) {
     Want w;
@@ -239,15 +252,19 @@ struct SmartApp : App {
       case START: start(in); break;
       case LIGHT: {
         if (in.back) { go(START); return; }
-        if (in.click) { sfx::tick(); toggle(d); }
+        if (in.click) { sfx::tick(); if (mode == REST) openAll(LIGHT); else toggle(d); }
         if (in.hold) { for (int i = 0; i < MODES; i++) { mode = (mode + 1) % MODES; if (has(d, mode)) break; } sfx::tick(); roll = d.effect; }
-        if (in.turn) turnLight(in.turn);
+        if (in.turn && mode != REST) turnLight(in.turn);
         break;
       }
       case PLUG:
         if (in.back) { go(START); return; }
         if (in.click) { sfx::tick(); toggle(d); }
+        if (in.hold && d.kind == TUYA) { sfx::tick(); openAll(PLUG); }
         break;
+      case EVERY: every(in); break;
+      case PICKS: picks(in); break;
+      case TINT: tints(in); break;
       case SPEAK: {
         if (in.back) { go(START); return; }
         if (in.click) { sfx::tick(); toggle(d); }
@@ -291,7 +308,7 @@ struct SmartApp : App {
       default: menus(in);
     }
   }
-  bool has(const Device& d, int m) { return m == BRIGHT ? d.dims : m == COLOUR || m == STRONG ? d.colours : m == WHITE ? d.whites : d.effects; }
+  bool has(const Device& d, int m) { return m == BRIGHT ? d.dims : m == COLOUR || m == STRONG ? d.colours : m == WHITE ? d.whites : m == EFFECT ? d.effects : d.kind == TUYA; }
   void turnLight(int turn) {
     Device& d = u->cur;
     auto on = [](Device& x, Want& w) { if (!x.on) { x.on = w.on = true; w.what |= Want::ON; } };
@@ -330,27 +347,122 @@ struct SmartApp : App {
       if (demo == 2 || (!demo && (!ready || looking() || adding()))) return;
       emptyMenu();
       int k = menu.handle(in);
-      if (k >= 0) { sfx::tick(); if (k == 0 && !demo) look(); if (k == 1) typeAddress(); if (k == 2) go(AROUND); if (k == 3) go(HELP); }
+      if (k >= 0) { sfx::tick(); if (k == 0 && !demo) look(); if (k == 1) smartLife(START); if (k == 2) typeAddress(); if (k == 3) go(AROUND); if (k == 4) go(HELP); }
       return;
     }
     if (in.turn || in.click || in.hold) chosen = true;
     if (in.turn) { int was = sel; sel = constrain(sel + in.turn, 0, n); if (was != sel) sfx::tick(); }
     if (in.click) { sfx::tick(); if (sel >= n) go(MORE); else open(u->list[sel]); }
-    if (in.hold && sel < n && u->list[sel].kind != BRIDGE) { sfx::tick(); toggle(u->list[sel]); }
+    if (in.hold && sel < n && u->list[sel].kind != BRIDGE && !keyless(u->list[sel])) { sfx::tick(); toggle(u->list[sel]); }
   }
   void emptyMenu() {
-    if (menu.items.size() == 4) return;
+    if (menu.items.size() == 5) return;
     menu.clear();
     menu.add("Look again"); menu.setIcon(Icon::Home);
+    menu.add("Smart Life lights and fireplaces"); menu.setIcon(Icon::Flame);
     menu.add("Type an address"); menu.setIcon(Icon::Keyboard);
     menu.add("What answers on my Wi-Fi", String(hn)); menu.setIcon(Icon::Wifi);
-    menu.add("Why is something missing?"); menu.setIcon(Icon::Chat);
+    menu.add("What works, and what to try"); menu.setIcon(Icon::Chat);
+  }
+
+  // ------------------------------------------------------------ all settings of a Smart Life device
+  void openAll(Page from) { allFrom = from; page = EVERY; row = topRow = 0; turning = false; if (!demo) pn = 0; readPoints(); }
+  void readPoints() {  // in every round: their choices stay good no longer
+    if (demo || page < EVERY || page > TINT) return;
+    uint8_t id = pn ? u->pts[row].id : 0;
+    pn = points(u->cur, u->pts, MAX_POINTS);
+    for (int i = 0; i < pn && id; i++) if (u->pts[i].id == id) row = i;
+    row = constrain(row, 0, max(0, pn - 1));
+    if (page != EVERY && (!pn || u->pts[row].id != id)) page = EVERY;
+  }
+  void setIt(int value, const char* text = nullptr) {
+    Point& p = u->pts[row];
+    p.value = value;
+    p.known = true;
+    if (text) copy(p.text, text);
+    if (!demo && !setPoint(u->cur, p.id, value, text)) { sfx::err(); ui::toast("It needs its key first", col::warn, 2000); }
+  }
+  void every(const Input& in) {
+    readPoints();
+    Point& p = u->pts[row];
+    if (in.back) { if (turning) turning = false; else if (allFrom == START) go(START); else page = allFrom; return; }
+    if (!pn) return;
+    if (turning) {
+      if (p.kind != P_NUMBER || in.click || in.hold) { turning = false; sfx::tick(); return; }
+      if (!in.turn) return;
+      int all = (p.max - p.min) / max(1, p.step);
+      int to = clampInt(p.value + faster(in.turn, max(1, all / 120), max(2, all / 25)) * max(1, p.step), p.min, p.max);
+      if (to != p.value) { sfx::tick(); setIt(to); }
+      return;
+    }
+    if (in.turn) { int was = row; row = constrain(row + in.turn, 0, pn - 1); if (was != row) sfx::tick(); }
+    if (in.hold && u->cur.switches) { sfx::tick(); toggle(u->cur); }
+    if (!in.click) return;
+    if (!p.writes || p.kind == P_RAW) { ui::toast("It only tells this, it can't be changed", col::dim, 1800); return; }
+    sfx::tick();
+    if (p.kind == P_SWITCH) setIt(!p.value);
+    else if (p.kind == P_NUMBER) turning = true;
+    else if (p.kind == P_CHOICE && *pointChoice(p, 0)) {
+      page = PICKS;
+      menu.clear();
+      for (int i = 0; *pointChoice(p, i); i++) if (!strcmp(pointChoice(p, i), p.text)) menu.sel = i;
+      fillPicks();
+    } else if (p.kind == P_COLOUR) {
+      Rgb c;
+      page = TINT;
+      part = 0;
+      if (!pointColour(p, c, &tint[0], &tint[1], &tint[2])) { tint[0] = 30; tint[1] = tint[2] = 100; }
+    } else entry.open(p.name, p.text, sizeof p.text - 1, [this](const String& s) { readPoints(); if (pn) setIt(0, s.c_str()); });
+  }
+  void fillPicks() {
+    int keep = menu.sel;
+    menu.items.clear();
+    const Point& p = u->pts[row];
+    Point q = p;
+    q.known = true;
+    for (int i = 0; *pointChoice(p, i); i++) {
+      copy(q.text, pointChoice(p, i));
+      bool now = p.known && !strcmp(q.text, p.text);
+      menu.add(pointText(q), now ? "Now" : "", now ? color : col::text);
+    }
+    menu.sel = constrain(keep, 0, max(0, (int)menu.items.size() - 1));
+  }
+  void picks(const Input& in) {
+    readPoints();
+    if (in.back || page != PICKS) { page = EVERY; return; }
+    fillPicks();
+    int k = menu.handle(in);
+    if (k < 0) return;
+    sfx::ok();
+    setIt(0, pointChoice(u->pts[row], k));
+  }
+  void tints(const Input& in) {
+    readPoints();
+    if (in.back || page != TINT) { page = EVERY; return; }
+    if (in.click || in.hold) { part = (part + 1) % 3; sfx::tick(); }
+    if (!in.turn) return;
+    if (!part) { tint[0] = (tint[0] + faster(in.turn, 4, 14) + 720) % 360; if (tint[1] < 10) tint[1] = 100; }
+    else tint[part] = clampInt(tint[part] + faster(in.turn, 3, 9), part == 2 ? 1 : 0, 100);
+    sfx::tick();
+    char digits[sizeof Point::text];
+    colourDigits(u->pts[row], tint[0], tint[1], tint[2], digits, sizeof digits);
+    setIt(0, digits);
+  }
+  void smartLife(Page from) { misfit = false; lifeFrom = from; go(LIFE); }
+  void life(const Input& in) {
+    if (in.back) { go(lifeFrom); return; }
+    if (!in.click || demo) return;
+    if (!tuyaReady()) { openApp("link"); return; }
+    if (tuyaBusy()) return;
+    if (tuyaFetch()) sfx::tick();
+    else { sfx::err(); ui::toast("No Wi-Fi right now", col::warn); }
   }
   void roku(const Input& in) {
     Device& d = u->cur;
     if (in.back) { if (picking) { picking = false; return; } go(START); return; }
     if (d.trouble == BLOCKED) {
       if (in.click && !demo) { again(d.id); d.trouble = FINE; ui::toast("Trying again", color, 1200); }
+      if (in.hold) openApp("ir");
       return;
     }
     if (!d.on && !picking) {
@@ -410,6 +522,7 @@ struct SmartApp : App {
     focus(u->cur.id, true);
   }
   void menus(const Input& in) {
+    if (page == LIFE) { life(in); return; }
     if (in.back) { go(page == AROUND1 ? AROUND : page == OURS1 ? OURS : page == MORE ? START : n ? MORE : START); return; }
     if (page == HELP) { if (in.turn) { tip = constrain(tip + in.turn, 0, TIPS_N - 1); sfx::tick(); } return; }
     if (page == AROUND1) return;
@@ -420,8 +533,9 @@ struct SmartApp : App {
     sfx::tick();
     if (page == MORE) {
       if (k == 0) { if (!demo) look(); go(START); }
-      if (k == 1) typeAddress();
-      if (k > 1) go(k == 2 ? AROUND : k == 3 ? OURS : HELP);
+      if (k == 1) smartLife(MORE);
+      if (k == 2) typeAddress();
+      if (k > 2) go(k == 3 ? AROUND : k == 4 ? OURS : HELP);
     } else if (page == AROUND && k < hn) { sure = false; around = u->heard[k].ip; page = AROUND1; }
     else if (page == OURS && k < n) { u->cur = u->list[k]; go(OURS1); }
     else if (page == OURS1) {
@@ -438,10 +552,11 @@ struct SmartApp : App {
     menu.items.clear();
     if (page == MORE) {
       menu.add("Look again", looking() && !demo ? "Looking" : ""); menu.setIcon(Icon::Home);
+      menu.add("Smart Life lights and fireplaces"); menu.setIcon(Icon::Flame);
       menu.add("Type an address"); menu.setIcon(Icon::Keyboard);
       menu.add("What answers on my Wi-Fi"); menu.setIcon(Icon::Wifi);
       menu.add("My devices", String(n)); menu.setIcon(Icon::Star);
-      menu.add("Why is something missing?"); menu.setIcon(Icon::Chat);
+      menu.add("What works, and what to try"); menu.setIcon(Icon::Chat);
     } else if (page == AROUND) {
       for (int i = 0; i < hn; i++) {
         const Heard& h = u->heard[i];
@@ -466,7 +581,7 @@ struct SmartApp : App {
     const Device& d = u->cur;
     int lit = 0;
     uint16_t c = 0;
-    if (page == LIGHT && d.on) { lit = max(1, (d.level * 8 + 50) / 100); c = d.colour(); }
+    if ((page == LIGHT || (page >= EVERY && page <= TINT)) && d.on) { lit = d.level < 0 ? 8 : max(1, (d.level * 8 + 50) / 100); c = d.colour(); }
     else if (page == PLUG && d.on) { lit = 8; c = d.colour(); }
     else if (page == SPEAK || (page == REMOTE && role == VOLUME && d.on)) { lit = d.level > 0 && !d.muted ? max(1, (d.level * 8 + 50) / 100) : 0; c = d.colour(); }
     else if (page == REMOTE && millis() - flashAt < 150) { lit = 8; c = shade(ACCENT, 50); }
@@ -531,6 +646,7 @@ struct SmartApp : App {
 
   // ------------------------------------------------------------ drawing: pages
   String troubleOf(const Device& d) {
+    if (keyless(d)) return d.trouble == NEEDS_KEY ? "It needs its key once. Go back and open it again to see how." : "It doesn't take its key. Paired it again? Get the keys once more. Close the Smart Life app too.";
     if (d.trouble == NEEDS_KEY) return "It only obeys its own app. In the WiZ app switch on Allow local, then try again.";
     if (d.trouble == NEEDS_LOGIN) return "It is locked with a password in its app. T-Kit can't open that.";
     if (!d.online) return !demo && looking() ? "Looking for it ..." : "It doesn't answer. Is it plugged in and on this Wi-Fi?";
@@ -540,10 +656,12 @@ struct SmartApp : App {
     if (d.kind == BRIDGE) return d.online ? "Click to pair it" : "Away";
     if (!d.online) return !demo && looking() ? "Looking for it" : "Away";
     if (d.trouble == BLOCKED) return "Refuses, see why";
+    if (keyless(d)) return d.trouble == NEEDS_KEY ? "Needs its key once" : "Its key is wrong";
     if (d.trouble == NEEDS_KEY || d.trouble == NEEDS_LOGIN) return "Locked, see why";
     if (d.kind == ROKU) return !d.on ? "Off" : *d.now ? d.now : "On";
     if (d.sounds) return d.playing ? (*d.now ? d.now : "Playing") : d.muted ? "Muted" : d.level >= 0 ? "Volume " + String(d.level) : "Quiet";
     if (!d.known) return "Asking";
+    if (d.kind == TUYA && !d.switches && !d.light()) return "On";
     if (!d.on) return "Off";
     if (!d.light()) return d.watts >= 0.5f ? "On, " + String(d.watts, d.watts < 10 ? 1 : 0) + " W" : "On";
     if (d.effects && d.effect > 0) { const char* e = effectName(d, d.effect); return *e ? e : "Effect"; }
@@ -603,9 +721,10 @@ struct SmartApp : App {
         ui::footer(g, "", "", "Home");
         return;
       }
-      ui::text(g, "No light, speaker or TV answered yet", 160, 28, color, 1, ui::C);
+      ui::text(g, "Nothing answered yet. T-Kit works with", 160, 26, col::text, 1, ui::C);
+      ui::paragraph(g, "Philips Hue, WLED, WiZ, Govee, LIFX, Kasa, Shelly, Tasmota, Smart Life, Roku and Sonos.", 8, 42, 306, 2, col::dim);
       emptyMenu();
-      menu.draw(g, color, 49, 102);
+      menu.draw(g, color, 78, 75);
       ui::footer(g, "Choose", "Open", "Home");
       return;
     }
@@ -623,7 +742,7 @@ struct SmartApp : App {
     g.resetViewport();
     if (rows > 3) for (int i = 0; i < rows - 2; i++) g.fillCircle(318, 88 + (i * 2 - rows + 3) * 5, 1, i == top ? col::text : col::line);
     const Device* d = sel < n ? &u->list[sel] : nullptr;
-    ui::footer(g, "Choose", "Open", "Home", !d || d->kind == BRIDGE ? "" : d->plays && d->kind != ROKU ? "Play / pause" : d->sounds && d->kind != ROKU ? "Mute" : "On / off");
+    ui::footer(g, "Choose", "Open", "Home", !d || d->kind == BRIDGE || keyless(*d) ? "" : d->plays && d->kind != ROKU ? "Play / pause" : d->sounds && d->kind != ROKU ? "Mute" : "On / off");
   }
   void drawHouse(TFT_eSprite& g, bool found) {  // rings run out from the house, what answered lights up on them
     const int cx = 160, cy = 78;
@@ -658,6 +777,16 @@ struct SmartApp : App {
       u->wheel[y * WHEEL + x] = c << 8 | c >> 8;
     }
   }
+  void drawWheel(TFT_eSprite& g, int hue, int sat, bool line) {
+    g.pushImage(GX - WHEEL / 2, GY - WHEEL / 2, WHEEL, WHEEL, u->wheel);
+    float a = hue / 57.29578f, r = sat * (WHEEL / 2 - 7) / 100.0f;
+    int x = GX + lroundf(cosf(a) * r), y = GY - lroundf(sinf(a) * r);
+    if (line) g.drawWideLine(GX, GY, GX + cosf(a) * (WHEEL / 2 - 3), GY - sinf(a) * (WHEEL / 2 - 3), 2, col::text);
+    g.fillSmoothCircle(x, y, 10, TFT_BLACK);
+    g.fillSmoothCircle(x, y, 9, col::text, TFT_BLACK);
+    Rgb k = hsv(hue, sat);
+    g.fillSmoothCircle(x, y, 7, rgb(k.r, k.g, k.b), col::text);
+  }
   static String whiteName(int k) { return k < 2700 ? "Candle" : k < 3300 ? "Warm" : k < 4300 ? "Neutral" : k < 5400 ? "Cool" : "Daylight"; }
   void drawLight(TFT_eSprite& g) {
     const Device& d = u->cur;
@@ -672,15 +801,11 @@ struct SmartApp : App {
       if (level > 0.5f) g.drawSmoothArc(GX, GY, GR, GR - 9, 45, 45 + 2.7f * level, c, col::bg, true);
       if (d.on && d.level >= 0) { ui::text(g, String((int)lroundf(level)), GX, GY - 24, col::text, 4, ui::C); ui::text(g, "%", GX, GY + 22, ui::blend(back, col::text, 200), 1, ui::C); }
       else ui::text(g, d.on ? "On" : "Off", GX, GY - 13, d.on ? col::text : col::dim, 3, ui::C);
-    } else if (mode == COLOUR || mode == STRONG) {
-      g.pushImage(GX - WHEEL / 2, GY - WHEEL / 2, WHEEL, WHEEL, u->wheel);
-      float a = d.hue / 57.29578f, r = d.sat * (WHEEL / 2 - 7) / 100.0f;
-      int x = GX + lroundf(cosf(a) * r), y = GY - lroundf(sinf(a) * r);
-      if (mode == STRONG) g.drawWideLine(GX, GY, GX + cosf(a) * (WHEEL / 2 - 3), GY - sinf(a) * (WHEEL / 2 - 3), 2, col::text);
-      g.fillSmoothCircle(x, y, 10, TFT_BLACK);
-      g.fillSmoothCircle(x, y, 9, col::text, TFT_BLACK);
-      Rgb k = hsv(d.hue, d.sat);
-      g.fillSmoothCircle(x, y, 7, rgb(k.r, k.g, k.b), col::text);
+    } else if (mode == COLOUR || mode == STRONG) drawWheel(g, d.hue, d.sat, mode == STRONG);
+    else if (mode == REST) {
+      g.fillSmoothCircle(GX, GY, 50, ui::blend(col::panel, color, 40));
+      ui::icon(g, Icon::Gear, GX, GY - 10, 44, color, ui::blend(col::panel, color, 40));
+      ui::text(g, "Everything", GX, GY + 16, col::text, 1, ui::C);
     } else if (mode == WHITE) {
       for (int i = 0; i < 54; i++) { Rgb k = kelvinRgb(2200 + i * 4300 / 53); g.drawArc(GX, GY, GR, GR - 12, 45 + i * 5, 51 + i * 5 > 315 ? 315 : 51 + i * 5, rgb(k.r, k.g, k.b), col::bg, false); }
       int k = d.kelvin ? d.kelvin : 2700;
@@ -713,27 +838,28 @@ struct SmartApp : App {
     String wrong = troubleOf(d);
     if (wrong.length()) ui::paragraph(g, wrong, 168, 40, 144, 6, d.trouble ? col::warn : col::dim);
     else {
-      static const char* const NAME[] = {"Brightness", "Color", "Strength", "White", "Effect"};
+      static const char* const NAME[] = {"Brightness", "Color", "Strength", "White", "Effect", "All settings"};
       int count = 0;
       for (int i = 0; i < MODES; i++) count += has(d, i);
-      int y = GY - count * 12;
+      int high = count > 5 ? 20 : 24, y = GY - count * high / 2, in = (high - 18) / 2;
       for (int i = 0; i < MODES; i++) {
         if (!has(d, i)) continue;
         bool on = i == mode;
-        if (on) { g.fillRoundRect(164, y, 150, 22, 6, ui::blend(col::panel, color, 70)); g.fillRoundRect(164, y, 4, 22, 2, color); }
-        ui::text(g, NAME[i], 176, y + 3, on ? col::text : col::dim);
+        if (on) { g.fillRoundRect(164, y, 150, high - 2, 6, ui::blend(col::panel, color, 70)); g.fillRoundRect(164, y, 4, high - 2, 2, color); }
+        ui::text(g, NAME[i], 176, y + in, on ? col::text : col::dim);
         uint16_t vc = on ? col::text : col::dim;
-        if (i == BRIGHT) ui::text(g, !d.on ? String("Off") : d.level < 0 ? String("") : String(d.level) + "%", 308, y + 3, vc, 1, ui::R);
-        if (i == COLOUR) { Rgb k = hsv(d.hue, d.sat); g.fillSmoothCircle(299, y + 11, 7, d.kelvin ? col::panel2 : rgb(k.r, k.g, k.b), on ? ui::blend(col::panel, color, 70) : col::bg); }
-        if (i == STRONG) ui::text(g, d.kelvin ? String("-") : String(d.sat) + "%", 308, y + 3, vc, 1, ui::R);
-        if (i == WHITE) ui::text(g, d.kelvin ? whiteName(d.kelvin) : String("-"), 308, y + 3, vc, 1, ui::R);
-        if (i == EFFECT && d.effect > 0) ui::text(g, ui::fit(g, effectName(d, d.effect), 70), 308, y + 3, vc, 1, ui::R);
-        y += 24;
+        if (i == BRIGHT) ui::text(g, !d.on ? String("Off") : d.level < 0 ? String("") : String(d.level) + "%", 308, y + in, vc, 1, ui::R);
+        if (i == COLOUR) { Rgb k = hsv(d.hue, d.sat); g.fillSmoothCircle(299, y + high / 2 - 1, 7, d.kelvin ? col::panel2 : rgb(k.r, k.g, k.b), on ? ui::blend(col::panel, color, 70) : col::bg); }
+        if (i == STRONG) ui::text(g, d.kelvin ? String("-") : String(d.sat) + "%", 308, y + in, vc, 1, ui::R);
+        if (i == WHITE) ui::text(g, d.kelvin ? whiteName(d.kelvin) : String("-"), 308, y + in, vc, 1, ui::R);
+        if (i == EFFECT && d.effect > 0) ui::text(g, ui::fit(g, effectName(d, d.effect), 70), 308, y + in, vc, 1, ui::R);
+        if (i == REST) tri(g, 303, y + high / 2 - 1, 5, 3, vc);
+        y += high;
       }
     }
     int modes = 0;
     for (int i = 0; i < MODES; i++) modes += has(d, i);
-    ui::footer(g, mode == EFFECT ? "Choose" : "Change", d.on ? "Off" : "On", "Back", modes > 1 ? "Next setting" : "");
+    ui::footer(g, mode == REST ? "" : mode == EFFECT ? "Choose" : "Change", mode == REST ? "Open" : d.on ? "Off" : "On", "Back", modes > 1 ? "Next setting" : "");
   }
   void drawPlug(TFT_eSprite& g) {
     const Device& d = u->cur;
@@ -755,7 +881,107 @@ struct SmartApp : App {
         ui::stat(g, 166, 84, 148, 62, "Power it draws", String(d.watts, d.watts < 100 ? 1 : 0), "W", d.colour(), &u->watts, 0, top);
       }
     }
-    ui::footer(g, "", d.on ? "Switch off" : "Switch on");
+    ui::footer(g, "", d.on ? "Switch off" : "Switch on", "Back", d.kind == TUYA ? "All settings" : "");
+  }
+  void drawEvery(TFT_eSprite& g) {
+    readPoints();
+    const Device& d = u->cur;
+    ui::header(g, d.name, color);
+    String wrong = troubleOf(d);
+    if (wrong.length() || !pn) {
+      if (wrong.length()) ui::paragraph(g, wrong, 30, 60, 260, 4, d.trouble ? col::warn : col::dim);
+      else { ui::spinner(g, 160, 76, 14, color); ui::text(g, "Asking for its settings", 160, 104, col::dim, 1, ui::C); }
+      ui::footer(g, "", "");
+      return;
+    }
+    constexpr int H = 25, ROWS = 5;
+    if (row < topRow) topRow = row;
+    if (row > topRow + ROWS - 1) topRow = row - ROWS + 1;
+    topRow = constrain(topRow, 0, max(0, pn - ROWS));
+    int w = pn > ROWS ? SCREEN_W - 18 : SCREEN_W - 12, right = w - 4;
+    for (int i = topRow; i < min(pn, topRow + ROWS); i++) {
+      const Point& p = u->pts[i];
+      int y = 26 + (i - topRow) * H, m = y + H / 2 - 1, used = 0;
+      bool on = i == row, set = p.writes && p.kind != P_RAW;
+      uint16_t back = on ? ui::blend(col::panel, color, turning ? 110 : 70) : col::bg, c = !set ? col::dim : on ? col::text : ui::blend(col::dim, col::text, 120);
+      if (on) { g.fillRoundRect(6, y, w, H - 2, 5, back); g.fillRoundRect(6, y, 4, H - 2, 2, color); }
+      Rgb k;
+      if (p.kind == P_SWITCH && set) {
+        uint16_t slot = p.value ? ui::blend(back, col::good, 170) : on ? ui::blend(back, col::text, 60) : col::panel2;
+        g.fillRoundRect(right - 28, m - 7, 28, 15, 7, slot);
+        g.fillSmoothCircle(p.value ? right - 8 : right - 21, m, 5, p.known ? col::text : col::dim, slot);
+        used = 36;
+      } else if (p.kind == P_COLOUR && p.known && pointColour(p, k)) { g.fillSmoothCircle(right - 9, m, 8, rgb(k.r, k.g, k.b), back); used = 26; }
+      else {
+        int x = right;
+        if (set && (p.kind == P_CHOICE || (on && turning))) { tri(g, right - 4, m, 5, 3, turning && on ? color : c); x -= 13; }
+        used = ui::text(g, ui::fit(g, pointText(p), 140), x, y + 3, set ? turning && on ? color : c : col::dim, 1, ui::R) + right - x + 8;
+        if (on && turning) { tri(g, right - used - 1, m, 5, 2, color); used += 10; if (p.max > p.min) g.fillRect(14, y + H - 5, max(2, (int)((right - 14L) * (clampInt(p.value, p.min, p.max) - p.min) / (p.max - p.min))), 2, color); }
+      }
+      ui::text(g, ui::fit(g, p.name, right - used - 18), 18, y + 3, set ? col::text : col::dim);
+    }
+    if (pn > ROWS) {
+      int all = ROWS * H - 2, t = max(10, all * ROWS / pn);
+      g.fillRoundRect(SCREEN_W - 7, 26, 3, all, 1, col::panel);
+      g.fillRoundRect(SCREEN_W - 7, 26 + (all - t) * topRow / (pn - ROWS), 3, t, 1, color);
+    }
+    const Point& p = u->pts[row];
+    if (turning) ui::footer(g, "Change", "Done");
+    else ui::footer(g, "Choose", !p.writes || p.kind == P_RAW ? "" : p.kind == P_SWITCH ? (p.value ? "Off" : "On") : p.kind == P_NUMBER ? "Change" : "Open", "Back", !d.switches ? "" : d.on ? "All off" : "All on");
+  }
+  void drawPicks(TFT_eSprite& g) {
+    readPoints();
+    if (page != PICKS) { drawEvery(g); return; }
+    ui::header(g, u->pts[row].name, color);
+    fillPicks();
+    menu.draw(g, color);
+    ui::footer(g, "Choose", "Take it");
+  }
+  void drawTint(TFT_eSprite& g) {
+    static const char* const NAME[] = {"Color", "Strength", "Brightness"};
+    ui::header(g, u->pts[row].name, color);
+    drawWheel(g, tint[0], tint[1], part == 1);
+    Rgb k = hsv(tint[0], tint[1], tint[2]);
+    g.fillRoundRect(164, 34, 150, 26, 8, rgb(k.r, k.g, k.b));
+    g.drawRoundRect(164, 34, 150, 26, 8, col::line);
+    for (int i = 0; i < 3; i++) {
+      int y = 70 + i * 25;
+      bool on = i == part;
+      if (on) { g.fillRoundRect(164, y, 150, 23, 6, ui::blend(col::panel, color, 70)); g.fillRoundRect(164, y, 4, 23, 2, color); }
+      ui::text(g, NAME[i], 176, y + 3, on ? col::text : col::dim);
+      if (i) ui::text(g, String(tint[i]) + "%", 308, y + 3, on ? col::text : col::dim, 1, ui::R);
+      else { Rgb pure = hsv(tint[0], 100); g.fillSmoothCircle(299, y + 11, 7, rgb(pure.r, pure.g, pure.b), on ? ui::blend(col::panel, color, 70) : col::bg); }
+    }
+    ui::footer(g, "Change", "Next");
+  }
+  void step(TFT_eSprite& g, int nr, int y, int h, const char* what, uint16_t c = col::text) {
+    g.fillRoundRect(16, y, 288, h, 6, col::panel);
+    g.fillSmoothCircle(32, y + h / 2, 8, color, col::panel);
+    ui::text(g, String(nr), 32, y + h / 2 - 8, col::bg, 1, ui::C);
+    ui::text(g, what, 50, y + h / 2 - 8, c);
+  }
+  void drawLife(TFT_eSprite& g) {
+    ui::header(g, "Smart Life lights", color);
+    bool ready = !demo && tuyaReady();
+    if (!demo && tuyaBusy()) {
+      ui::spinner(g, 160, 70, 16, color);
+      ui::text(g, ui::fit(g, tuyaSays(), 300), 160, 104, col::text, 1, ui::C);
+      ui::footer(g, "", "");
+      return;
+    }
+    String top = misfit ? String(u->cur.name) + " doesn't take its key. Was it paired again? Then get the keys once more, and close the Smart Life app."
+                        : String("Lamps, plugs and fireplaces from the Smart Life or Tuya app. T-Kit needs their key once.");
+    int lines = ui::paragraph(g, top, 14, 28, 294, 3, misfit ? col::warn : col::dim);
+    if (ready) {
+      String said = tuyaSays();
+      ui::paragraph(g, said.length() ? said : String("Added something new in that app? Get the keys once more."), 14, 38 + lines * 18, 294, 3, col::text);
+      ui::footer(g, "", "Get the keys");
+      return;
+    }
+    static const char* const STEP[] = {"Open T-Kit's page on a phone", "Remotes, Add Smart Life lights", "Follow the steps there, 10 minutes"};
+    int high = misfit && lines > 2 ? 20 : 25, y = 150 - 3 * high;
+    for (int i = 0; i < 3; i++) step(g, i + 1, y + i * high, high - 3, STEP[i]);
+    ui::footer(g, "", "Show the page's code");
   }
   void drawSpeaker(TFT_eSprite& g) {
     const Device& d = u->cur;
@@ -794,16 +1020,11 @@ struct SmartApp : App {
   }
   void drawBlocked(TFT_eSprite& g) {
     static const char* const STEP[] = {"Settings, then System", "Advanced system settings", "Control by mobile apps", "Network access: Enabled"};
-    ui::text(g, "This Roku refuses T-Kit. On the TV, open:", 160, 28, col::warn, 1, ui::C);
-    for (int i = 0; i < 4; i++) {
-      int y = 50 + i * 25;
-      g.fillRoundRect(30, y, 260, 22, 6, col::panel);
-      g.fillSmoothCircle(46, y + 11, 8, color, col::panel);
-      ui::text(g, String(i + 1), 46, y + 3, col::bg, 1, ui::C);
-      ui::text(g, STEP[i], 64, y + 3, i == 3 ? col::good : col::text);
-      if (i < 3) tri(g, 274, y + 11, 4, 1, col::line);
-    }
-    ui::footer(g, "", "Try again");
+    ui::text(g, "This Roku refuses apps. On the TV, open:", 160, 26, col::warn, 1, ui::C);
+    for (int i = 0; i < 4; i++) step(g, i + 1, 44 + i * 22, 20, STEP[i], i == 3 ? col::good : col::text);
+    ui::text(g, "or Permissive", 298, 117, col::dim, 0, ui::R);
+    ui::text(g, "The remote in the Infrared app works anyway.", 160, 133, col::text, 1, ui::C);
+    ui::footer(g, "", "Try again", "Back", "Infrared remote");
   }
   void drawRemote(TFT_eSprite& g) {
     const Device& d = u->cur;
@@ -942,11 +1163,15 @@ struct SmartApp : App {
       case SPEAK: drawSpeaker(g); break;
       case REMOTE: drawRemote(g); break;
       case APPS: drawApps(g); break;
+      case EVERY: drawEvery(g); break;
+      case PICKS: drawPicks(g); break;
+      case TINT: drawTint(g); break;
+      case LIFE: drawLife(g); break;
       case PAIR: drawPair(g); break;
       case AROUND1: drawAround1(g); break;
       case HELP: {
         const Tip& t = TIPS[tip];
-        ui::header(g, "Something missing?", color);
+        ui::header(g, "What works", color);
         g.fillCircle(40, 76, 27, ui::blend(col::panel, color, 50));
         ui::icon(g, t.icon, 40, 76, 32, color, ui::blend(col::panel, color, 50));
         ui::text(g, t.title, 82, 32, col::text, 2);
@@ -986,7 +1211,24 @@ struct SmartApp : App {
       Device& p = add(SHELLY, "Coffee maker", true, -1); p.switches = true; p.watts = 842; copy(p.model, "Shelly Plug");
       Device& o = add(WIZ, "Porch", false, 0); o.switches = o.dims = true; o.online = false;
       Device& b = add(BRIDGE, "Hue Bridge", true, -1); b.trouble = NOT_PAIRED;
+      Device& f = add(TUYA, "Fireplace", true, 80); f.switches = f.dims = f.colours = f.effects = true; f.hue = 24; f.sat = 100; f.effect = 0; if (k == 29) f.trouble = NEEDS_KEY;
     }
+    pn = 0;
+    auto can = [&](PointKind kind, const char* name, int v, int lo, int hi, const char* text = "", const char* range = "", bool writes = true) {
+      Point& p = u->pts[pn++];
+      memset(&p, 0, sizeof p);
+      p.id = pn; p.kind = kind; p.known = true; p.writes = writes; p.value = v; p.min = lo; p.max = hi; p.step = 1; p.range = range;
+      copy(p.name, name); copy(p.text, text);
+    };
+    can(P_SWITCH, "Power", 1, 0, 1);
+    can(P_CHOICE, "Flame color", 0, 0, 0, "blue_orange", "orange\0blue\0blue_orange\0purple\0green\0red\0white\0rainbow\0");
+    can(P_NUMBER, "Flame brightness", 4, 1, 5);
+    can(P_COLOUR, "Ember bed color", 0, 0, 1000, "001803e80320");
+    can(P_NUMBER, "Flame speed", 60, 0, 100); strcpy(u->pts[4].unit, "%");
+    can(P_SWITCH, "Heating", 0, 0, 1);
+    can(P_NUMBER, "Set temperature", 72, 62, 82); strcpy(u->pts[6].unit, "F");
+    can(P_CHOICE, "Timer", 0, 0, 0, "off", "off\0001h\0002h\0004h\0008h\0");
+    can(P_NUMBER, "Temperature now", 69, 0, 99, "", "", false); strcpy(u->pts[8].unit, "F");
     auto hear = [&](const char* name, const char* what, const char* says, const char* maker, Icon ic, int rank) {
       Heard& h = u->heard[hn++];
       h = Heard();
@@ -1004,6 +1246,8 @@ struct SmartApp : App {
     sel = 0;
     entry = ui::TextEntry();
     auto at = [&](int i, int m = BRIGHT) { open(u->list[i]); if (page == LIGHT) mode = m; };
+    Input click;
+    click.click = true;
     switch (k) {
       case 4: at(2); break;
       case 5: at(3, COLOUR); break;
@@ -1018,20 +1262,26 @@ struct SmartApp : App {
       case 16: page = AROUND; break;
       case 17: page = AROUND1; around = u->heard[1].ip; break;
       case 18: page = MORE; break;
-      case 19: page = HELP; tip = 1; break;
+      case 19: page = HELP; tip = 0; break;
       case 21: at(0); button = B_TYPE; pressButton(); break;
       case 22: page = OURS; break;
       case 23: u->cur = u->list[0]; page = OURS1; break;
       case 24: at(0); picking = true; button = B_APPS; break;
+      case 25: at(8, REST); break;
+      case 26: at(8); openAll(LIGHT); row = 2; break;
+      case 27: at(8); openAll(LIGHT); row = 1; every(click); break;
+      case 28: at(8); openAll(LIGHT); row = 3; every(click); break;
+      case 29: open(u->list[8]); break;
       default: break;
     }
   }
-  static constexpr int DEMOS = 24;
+  static constexpr int DEMOS = 29;
 
   // ------------------------------------------------------------ commands
   const char* help() override {
     return "list | look | heard | add <ip[:port]> | show <dev> | page <dev> | on|off|toggle <dev> | level <dev> <0-100|+n|-n> | color <dev> <#rrggbb> | white <dev> <kelvin> | effect <dev> <n|next> | "
-           "play|pause|next|prev|mute|unmute <dev> | key <dev> <Home|Back|Up|Select|...> | apps <dev> | launch <dev> <app id> | type <dev> <text> | fav <dev> | rename <dev> <name> | forget <dev> | pair <dev>. "
+           "play|pause|next|prev|mute|unmute <dev> | key <dev> <Home|Back|Up|Select|...> | apps <dev> | launch <dev> <app id> | type <dev> <text> | fav <dev> | rename <dev> <name> | forget <dev> | pair <dev> | "
+           "tuya status|key|fetch|add|forget (Smart Life devices, see: smart tuya) | set <dev> <setting> <value> (settings are in show). "
            "<dev> = number from list, id, or \"name\"";
   }
   bool awake() {  // the network side also runs for commands while the app is closed
@@ -1043,17 +1293,18 @@ struct SmartApp : App {
     return false;
   }
   static void tellAbout(JsonObject o, const Device& d, bool all) {
-    o["id"] = d.id; o["name"] = d.name; o["kind"] = kindName(d.kind); o["online"] = d.online;
+    o["id"] = (const char*)d.id; o["name"] = (const char*)d.name; o["kind"] = kindName(d.kind); o["online"] = d.online;
     if (!d.sounds || d.kind == ROKU) o["on"] = d.on;
     if (d.level >= 0) o["level"] = d.level;
     if (d.plays) o["playing"] = d.playing;
     if (d.muted) o["muted"] = true;
-    if (*d.now) o["now"] = d.now;
+    if (*d.now) o["now"] = (const char*)d.now;  // a const array would only be pointed at, and the list is freed before the answer is written
     if (d.fav) o["fav"] = true;
-    static const char* const T[] = {"", "refuses apps: on the Roku set Settings > System > Advanced system settings > Control by mobile apps > Network access to Enabled", "needs a key: allow local control in the WiZ app", "locked with a password", "volume is fixed", "not paired: use pair"};
-    if (d.trouble) o["trouble"] = T[d.trouble];
+    static const char* const T[] = {"", "refuses apps: on the TV set Settings > System > Advanced system settings > Control by mobile apps > Network access to Enabled (or Permissive). The infrared remote works anyway", "needs a key: allow local control in the WiZ app", "is locked with a password", "has a fixed volume", "is not paired: use pair", "doesn't take its key: get the keys again, and close the Smart Life app"};
+    if (d.trouble) o["trouble"] = d.kind == TUYA && d.trouble == NEEDS_KEY ? "needs its key once: use Add Smart Life lights" : T[d.trouble];
+    if (d.kind == ROKU) o["control"] = d.trouble == BLOCKED ? (d.sub == 2 ? "limited" : "refused") : d.sub == 3 ? "enabled" : "unknown";
     if (!all) return;
-    o["model"] = d.model; o["address"] = ipText(d.ip) + ":" + String(d.port);
+    o["model"] = (const char*)d.model; o["address"] = ipText(d.ip) + ":" + String(d.port);
     JsonArray can = o["can"].to<JsonArray>();
     if (d.switches || d.kind == ROKU) can.add("on/off");
     if (d.dims || d.sounds) can.add("level");
@@ -1062,13 +1313,14 @@ struct SmartApp : App {
     if (d.effects) can.add("effect");
     if (d.plays) can.add("play");
     if (d.kind == ROKU) { can.add("key"); can.add("apps"); can.add("type"); }
-    if (*d.by) o["by"] = d.by;
+    if (*d.by) o["by"] = (const char*)d.by;
     if (d.pos >= 0) o["pos"] = d.pos;
     if (d.len > 0) o["len"] = d.len;
     if (d.colours && !d.kelvin) { Rgb k = hsv(d.hue, d.sat); char t[8]; snprintf(t, sizeof t, "#%02x%02x%02x", k.r, k.g, k.b); o["color"] = t; }
     if (d.kelvin) o["white"] = d.kelvin;
     if (d.effects && d.effect >= 0) { o["effect"] = d.effect; if (*effectName(d, d.effect)) o["effectName"] = effectName(d, d.effect); }
     if (d.watts >= 0) o["watts"] = serialized(String(d.watts, 1));
+    if (d.kind == TUYA) tellPoints(d, o["settings"].to<JsonArray>());
   }
   static bool pick(const String& args, Device& d, String& rest) {  // number, id or name, with or without quotes
     Device* l = (Device*)ps_malloc(sizeof(Device) * MAX_DEVICES);
@@ -1100,7 +1352,7 @@ struct SmartApp : App {
       cmd::reply(j);
       return true;
     }
-    static const char* const ALL[] = {"list", "look", "heard", "add", "show", "page", "on", "off", "toggle", "level", "color", "white", "effect", "play", "pause", "next", "prev", "mute", "unmute", "key", "apps", "launch", "type", "fav", "rename", "forget", "pair"};
+    static const char* const ALL[] = {"list", "look", "heard", "add", "show", "page", "on", "off", "toggle", "level", "color", "white", "effect", "play", "pause", "next", "prev", "mute", "unmute", "key", "apps", "launch", "type", "fav", "rename", "forget", "pair", "tuya", "set"};
     bool known = false;
     for (const char* v : ALL) known |= verb == v;
     if (!known) return false;
@@ -1126,6 +1378,7 @@ struct SmartApp : App {
       return true;
     }
     if (verb == "look") { look(); cmd::ok(); return true; }
+    if (verb == "tuya") { tuyaCommand(args); return true; }
     if (verb == "add") { if (addAddress(args.c_str())) cmd::reply(j); else cmd::error("give a home address like 192.168.1.20 or 192.168.1.20:8060"); return true; }
     Device d;
     String rest;
@@ -1144,6 +1397,14 @@ struct SmartApp : App {
       appsFor = d.name;
       appsAt = millis();
       j["wait"] = "the list follows as an event";
+      cmd::reply(j);
+      return true;
+    }
+    if (keyless(d)) { cmd::error(d.trouble == NEEDS_KEY ? "it needs its key once, see: smart tuya status" : "it doesn't take its key. Get the keys again: smart tuya fetch"); return true; }
+    if (verb == "set") {
+      String wrong = d.kind == TUYA ? setPointText(d, rest) : String("only Smart Life devices have such settings");
+      if (wrong.length()) { cmd::error(wrong.c_str()); return true; }
+      j["wait"] = "how it went follows as an event";
       cmd::reply(j);
       return true;
     }
