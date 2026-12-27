@@ -161,14 +161,8 @@ struct Caught {
   uint16_t verdictColor() const { return sensor || hops || changes() ? col::good : equal ? col::warn : col::dim; }
   // "" = may be saved. Otherwise the reason in plain words.
   String lock() const {
-    if (sensor) return "That is a sensor, not a remote.";
-    if (hops) return "It hops like a meter, not like a remote.";
-    if (changes()) return "Its code changes each time. A copy never works.";
     if (us.empty()) return "Too short to read. Press again.";
-    if (mod != rf::OOK) return "Not a simple remote, so it stays unsaved.";
-    if (!framed || partial || vague) return "Not read well enough. Hold it closer.";
-    if (!rf::canSend(mhz)) return "This chip can hear " + mhzText(mhz, 0) + " MHz, not send it.";
-    return "";
+    return "";  // whatever was read can be saved and played back, fixed or rolling
   }
   const char* modName() const { return !modSure ? "?" : mod == rf::OOK ? "ook" : "fsk"; }
 };
@@ -417,10 +411,8 @@ struct RfApp : App {
     if (k == 0) { listenTo(last.mhz, last.mod); go(WARMER); }
     else if (k == 1) startFob(last.us.size() ? &last : nullptr);
     else if (k == 2) {
-      String why = last.lock();
-      if (why.length()) { ui::toast(why, col::warn, 2600); sfx::err(); }
-      else if (last.equal) name();
-      else go(SAVE);
+      if (last.us.size() < 7) { ui::toast("Press the remote first", col::warn, 2200); sfx::err(); }
+      else name();  // save whatever was read: one press, fixed, rolling or raw
     } else if (k == 3) {
       listenTo(tune.mhz, tune.mod == rf::OOK ? rf::FSK : rf::OOK);
       clearWave();
@@ -981,8 +973,8 @@ struct RfApp : App {
     float p = millis() % 1500 / 1500.0f;
     for (int i = 0; i < 2; i++) { float q = fmodf(p + i * 0.5f, 1); g.drawCircle(50, 84, 14 + q * 22, ui::blend(color, col::bg, 255 * q)); }
     ui::icon(g, Icon::Star, 50, 84, 24, color, col::bg);
-    ui::text(g, rf::hearing() ? "Hearing it ..." : "Same button once more", 100, 48, col::text, 2);
-    ui::paragraph(g, "Two equal presses show that the code is fixed. Only then can it be saved.", 100, 70, 212, 3, col::dim);
+    ui::text(g, rf::hearing() ? "Hearing it ..." : "Press it once more", 100, 48, col::text, 2);
+    ui::paragraph(g, "A second press catches the repeats, so it plays back more like the real remote.", 100, 70, 212, 3, col::dim);
     ui::text(g, mhzText(last.mhz) + " MHz, " + String(last.bits) + " bits", 100, 126, color);
     ui::footer(g, "", "", "Back");
   }
@@ -1001,23 +993,32 @@ struct RfApp : App {
   }
   // "" = saved. Everything that must never be saved stops here, whoever asks.
   String saveAs(String title) {
-    String why = last.lock();
-    if (why.length()) return why;
-    if (!last.equal) return "Press the same button twice first, that shows the code is fixed.";
+    if (last.us.size() < 7) return "Too short to save. Press it again, closer.";
     if ((int)remotes.size() >= saved::MOST) return "All 40 places are used.";
     std::unique_ptr<decode::Frame> f(new decode::Frame);
-    if (!decode::frame(last.us.data(), last.us.size(), *f) || decode::looksRolling(*f, last.mhz)) return "Its code may change each time, so it is not saved.";
+    bool framed = decode::frame(last.us.data(), last.us.size(), *f);
     saved::Remote r;
     title.trim();
     r.name = title.length() ? saved::shortName(title) : String("Remote");
     r.mhz = last.mhz;
-    r.what = last.known ? last.model + ": " + last.text : String(f->bits) + "-bit code";
-    r.us.assign(f->us, f->us + f->n);
-    r.gapUs = constrain(f->gapUs ? f->gapUs : 10000, 2000, 100000);
-    // As often as the remote did, but short: 0.9 s at most
-    uint32_t one = r.gapUs;
-    for (int32_t x : r.us) one += abs(x);
-    r.times = constrain((int)min<uint32_t>(max(3, f->repeats), 900000 / one), 1, 12);
+    if (framed) {  // a clean frame: store it tidily and repeat it like the remote did
+      r.us.assign(f->us, f->us + f->n);
+      r.gapUs = constrain(f->gapUs ? f->gapUs : 10000, 2000, 100000);
+      r.what = last.known ? last.model + ": " + last.text : last.changes() ? String("rolling: plays, won't unlock") : String(f->bits) + "-bit code";
+      uint32_t one = r.gapUs;
+      for (int32_t x : r.us) one += abs(x);
+      r.times = constrain((int)min<uint32_t>(max(3, f->repeats), 900000 / one), 1, 12);
+    } else {  // did not decode: keep the raw capture and play it back as it came
+      r.us = last.us;
+      r.gapUs = 10000;
+      r.what = "raw capture";
+      r.times = 4;
+    }
+    // The sender and the reloader want on/off in turns, each under 100 ms, starting and ending with on
+    while (r.us.size() && r.us.front() < 0) r.us.erase(r.us.begin());
+    while (r.us.size() && r.us.back() < 0) r.us.pop_back();
+    for (int32_t& x : r.us) x = constrain(x, -99000, 99000);
+    if (r.us.size() < 7) return "Too short to save. Press it again, closer.";
     remotes.push_back(r);
     if (!keep()) { remotes.pop_back(); return "The storage is full."; }
     return "";
@@ -1045,13 +1046,11 @@ struct RfApp : App {
   void send() { if (demo) { ui::toast("Only a demo, nothing sent"); return; } sending = true; }
   // The one place that sends. It only runs after a click on Send, or the send command.
   bool transmit(const saved::Remote& r) {
-    std::unique_ptr<decode::Frame> f(new decode::Frame);
-    bool rolling = decode::frame(r.us.data(), r.us.size(), *f) && decode::looksRolling(*f, r.mhz);
     rf::Tuning t;
     t.mhz = r.mhz;
     t.kbaud = 20;
-    bool ok = !rolling && rf::send(t, r.us.data(), r.us.size(), r.times, r.gapUs);
-    ui::toast(ok ? "Sent: " + ui::ascii(r.name) : rolling ? String("Rolling code: not sent") : String("Not sent: the radio did not take it"), ok ? col::good : col::bad);
+    bool ok = rf::send(t, r.us.data(), r.us.size(), r.times, r.gapUs);
+    ui::toast(ok ? "Sent: " + ui::ascii(r.name) : String("Not sent: can't transmit on this band"), ok ? col::good : col::bad);
     ok ? sfx::ok() : sfx::err();
     return ok;
   }

@@ -80,7 +80,7 @@ If the port does not show up, hold the knob down while you plug the cable in. To
 
 | App | What you can do with it |
 |---|---|
-| **RF Scanner** | Find a remote's frequency, check a key fob, see the spectrum, follow a signal to its source, save and send simple fixed-code remotes such as lamps and fans |
+| **RF Scanner** | Find a remote's frequency, check a key fob, see the spectrum, follow a signal to its source, record and replay any remote it reads, such as lamps, fans and gates |
 | **Sensors** | Read weather stations, door contacts, motion and rain sensors and tire pressure sensors around you, name them, set alarms |
 | **Wi-Fi** | How far away each network and each device on yours is, busy channels, signal finder, speed test, lag test that tells Wi-Fi trouble from internet trouble, who is on it, share your network as a QR code |
 | **Bluetooth** | Radar of devices nearby, find one by its signal, spot trackers that travel with you, look inside a device, test a mouse, keyboard or gamepad |
@@ -219,7 +219,7 @@ The [guide](docs/SCRIPTING.md) covers the screen, lights, sound, sensors, storag
 
 - **No FM or AM.** The CC1101 receives short data signals between 300 and 928 MHz, not music. The Radio app plays stations from the internet.
 - **No reading of connected Bluetooth or 2.4 GHz devices.** A wireless mouse talks to its own receiver in a way this hardware cannot follow. You can see that a Bluetooth device is there, and read everything from one that you pair with the T-Embed yourself.
-- **No opening of cars, garages or doors.** Rolling codes are recognized and explained, never stored or sent. There is no jamming, no Wi-Fi disconnecting, no Bluetooth pop-up spam and no card copying in T-Kit.
+- **No defeating rolling-code security.** T-Kit records and replays any signal it hears, but a captured rolling code (car keys, modern garage doors) is single-use: replaying it does nothing, because the real remote already moved the receiver past that code. The only way around that is to jam the receiver, and T-Kit has no jamming, no Wi-Fi disconnecting, no Bluetooth pop-up spam and no card copying.
 - **No 5 GHz Wi-Fi.** The chip only has 2.4 GHz.
 
 Sending by radio is regulated. In the US, FCC Part 15 applies. Only send to devices that are yours.
@@ -231,7 +231,7 @@ Version 2.5 was tested on one T-Embed CC1101, a Windows PC, an iPhone and a home
 | | Worked on the real device | Not tried yet |
 |---|---|---|
 | **All apps** | Every app opens, shows all its pages and closes again without a restart | Long use on battery |
-| **RF Scanner** | Tuning from 300 to 928 MHz, catching short signals from unknown senders at 903 to 915 MHz | Many brands of remotes and car keys, sending a saved remote |
+| **RF Scanner** | Tuning from 300 to 928 MHz, catching short signals from unknown senders at 903 to 915 MHz, saving a captured signal (fixed, rolling or raw) | Sending a saved remote on real hardware, many brands of remotes and car keys |
 | **Sensors** | Listening on all bands. The decoders passed tests with made-up signals | A real sensor of any brand |
 | **Wi-Fi** | Joining, speed test, lag test, channel map. The list of devices found the same ones as a search from a PC. "Which is it?" only in a simulation and by making the T-Embed ignore one device. The device radar heard 5 of 21 devices, the others were asleep, on a cable or on 5 GHz | Pulling a real plug |
 | **Bluetooth** | Radar, trackers, looking inside a test device on the PC | Testing a real mouse or keyboard, AirPods battery |

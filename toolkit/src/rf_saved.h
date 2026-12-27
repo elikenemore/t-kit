@@ -1,5 +1,5 @@
 #pragma once
-// The remotes that were saved: fixed codes only. Also reads what older versions wrote.
+// The remotes that were saved: any signal it caught, fixed, rolling or raw. Also reads what older versions wrote.
 #include <vector>
 #include "core.h"
 #include "rf.h"
