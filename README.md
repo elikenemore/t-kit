@@ -24,7 +24,7 @@ T-Kit replaces the software on the T-Embed CC1101 with 21 apps that explain what
 </tr>
 <tr>
 <td><img src="docs/shots/ble.png" alt="Bluetooth radar"><br><b>Bluetooth</b><br>What is around you, how close, and what it says about itself</td>
-<td><img src="docs/shots/wifi.png" alt="Wi-Fi channels"><br><b>Wi-Fi</b><br>How far each network is, busy channels, speed and lag tests</td>
+<td><img src="docs/shots/wifi.png" alt="Wi-Fi channels"><br><b>Wi-Fi</b><br>Radar for networks and devices, busy channels, speed and lag tests</td>
 <td><img src="docs/shots/smart.png" alt="Roku remote over Wi-Fi"><br><b>Smart home</b><br>Roku, Hue, Sonos, WLED and more over Wi-Fi</td>
 </tr>
 <tr>
@@ -82,11 +82,11 @@ If the port does not show up, hold the knob down while you plug the cable in. To
 |---|---|
 | **RF Scanner** | Find a remote's frequency, check a key fob, see the spectrum, follow a signal to its source, save and send simple fixed-code remotes such as lamps and fans |
 | **Sensors** | Read weather stations, door contacts, motion and rain sensors and tire pressure sensors around you, name them, set alarms |
-| **Wi-Fi** | How far away each network is, busy channels, signal finder, speed test, lag test that tells Wi-Fi trouble from internet trouble, who is on it, share your network as a QR code |
+| **Wi-Fi** | How far away each network and each device on yours is, busy channels, signal finder, speed test, lag test that tells Wi-Fi trouble from internet trouble, who is on it, share your network as a QR code |
 | **Bluetooth** | Radar of devices nearby, find one by its signal, spot trackers that travel with you, look inside a device, test a mouse, keyboard or gamepad |
 | **Infrared** | Ready-made TV remotes, air conditioners, learn buttons from an old remote, timers, help with aiming and [reaching further](#infrared-that-reaches-further) |
 | **NFC** | Read stickers and cards, write web links, Wi-Fi details, contacts and text to stickers |
-| **Smart home** | Roku, Hue, Sonos, Google Cast, WLED, WiZ, LIFX, Govee, Kasa, Shelly and Tasmota, found by themselves on your Wi-Fi. Smart Life and Tuya lights, plugs and fireplaces [after a one-time setup](docs/SMART-LIFE.md). It also [lists everything else on your Wi-Fi](#who-is-on-my-wi-fi) |
+| **Smart home** | Roku, Hue, Sonos, Google Cast, WLED, WiZ, LIFX, Govee, Kasa, Shelly and Tasmota, found by themselves on your Wi-Fi. Smart Life and Tuya lights, plugs and fireplaces [after a one-time setup](docs/SMART-LIFE.md). It also [lists everything else on your Wi-Fi](#who-is-on-my-wi-fi), helps you find it, and rings [when the washer is done](#is-the-washer-done) |
 | **Create** | Make the T-Embed a phone remote, slide clicker, Windows wheel, gamepad, MIDI knob, smart button, sensor, beacon or Bluetooth name tag |
 | **Guest Wi-Fi** | Friends join and get internet, a message board and party games, which stays on while you use other apps |
 | **Extender** | Your phone and laptop share the T-Embed's Wi-Fi connection, for places that allow only one device |
@@ -142,7 +142,24 @@ A Roku, or any other TV found by **Smart home**, does not need aiming at all. If
 
 Some gadgets don't say what they are. Hold the knob for **Which is it?**, pull the plug of the one you are looking for, and T-Kit tells you which one went quiet. Then give it your own name.
 
-- It shows that a device is there, not what it does or sends.
+### Find a device by its Wi-Fi
+
+<img src="docs/shots/radar.png" width="420" alt="Radar of the devices on the Wi-Fi">
+
+**Wi-Fi > Device radar** shows roughly how near each device is. Click one and walk around: the T-Embed shows and beeps whether you get warmer or colder. It only does this for devices on your own Wi-Fi, and it only measures how strong they are, never what they send.
+
+- It knows the distance, not the direction. Walls make things look farther away.
+- Devices on 5 GHz Wi-Fi or on a cable can't be heard. Sleeping ones show up when they wake.
+
+Click a device in the list, click again for **What now?** and choose **What it can do** to see what T-Kit can do with it. A computer that is in the list but asleep can be woken from there, if Wake on LAN is allowed in its settings.
+
+### Is the washer done?
+
+Washers and dryers only tell their maker's app. A plug that measures power gives it away, though: put the machine on a Shelly plug, open the plug in **Smart home** and hold the knob for **Tell when done**. T-Kit rings when the machine has finished, and the phone page shows it too if it is open. Keep the page of the plug open on the T-Embed until then. Check that the plug is made for the power your machine draws.
+
+### Good to know
+
+- The list shows that a device is there, not what it does or sends.
 - Sleeping phones may be missing for a while. Phones and tablets often hide their maker on purpose.
 - Guest and hotel networks usually keep devices apart. Then only the router shows up.
 
@@ -209,18 +226,18 @@ Sending by radio is regulated. In the US, FCC Part 15 applies. Only send to devi
 
 ## What has been tested
 
-Version 2.4 was tested on one T-Embed CC1101, a Windows PC, an iPhone and a home Wi-Fi network. What nobody has tried yet is listed too. If you try one of those, [tell me how it went](https://github.com/elikenemore/t-kit/issues/new/choose).
+Version 2.5 was tested on one T-Embed CC1101, a Windows PC, an iPhone and a home Wi-Fi network. What nobody has tried yet is listed too. If you try one of those, [tell me how it went](https://github.com/elikenemore/t-kit/issues/new/choose).
 
 | | Worked on the real device | Not tried yet |
 |---|---|---|
 | **All apps** | Every app opens, shows all its pages and closes again without a restart | Long use on battery |
 | **RF Scanner** | Tuning from 300 to 928 MHz, catching short signals from unknown senders at 903 to 915 MHz | Many brands of remotes and car keys, sending a saved remote |
 | **Sensors** | Listening on all bands. The decoders passed tests with made-up signals | A real sensor of any brand |
-| **Wi-Fi** | Joining, speed test, lag test, channel map. The list of devices found the same ones as a search from a PC. "Which is it?" only in a simulation and by making the T-Embed ignore one device | Pulling a real plug |
+| **Wi-Fi** | Joining, speed test, lag test, channel map. The list of devices found the same ones as a search from a PC. "Which is it?" only in a simulation and by making the T-Embed ignore one device. The device radar heard 5 of 21 devices, the others were asleep, on a cable or on 5 GHz | Pulling a real plug |
 | **Bluetooth** | Radar, trackers, looking inside a test device on the PC | Testing a real mouse or keyboard, AirPods battery |
 | **Infrared** | A Roku TV, from close by. The beam is narrow, so aim the T-Embed well. The light was measured at 38 kHz, as TVs want it | Air conditioners, other brands of TVs |
 | **NFC** | Writing link stickers and opening them with an iPhone | Wi-Fi stickers with an Android phone |
-| **Smart home** | Finding real Roku TVs. Controlling lights, plugs and TVs only with simulated devices on the PC | Controlling real products |
+| **Smart home** | Finding real Roku TVs and a Sonos speaker. Controlling lights, plugs and TVs only with simulated devices on the PC. "Tell when done" only with made-up washer readings | Controlling real products, a real washer on a plug |
 | **Radio** | MP3 and AAC stations, song titles, search, reconnecting | Hours of listening |
 | **Create** | A PC found the phone remote, clicker, wheel and MIDI knob, and played notes with MIDI | Pairing with phones, Home Assistant |
 | **Guest Wi-Fi** | A phone joined, gave a name, wished for a game and played a whole quiz. A PC used the internet through it at about 7 Mbit/s, also while other apps were opened. It could not reach the home network | Several guests at the same time, a whole evening on battery |

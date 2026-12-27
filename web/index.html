@@ -1223,7 +1223,7 @@ const SAY = { // event → [icon, title, details], or nothing if it is not worth
   create: e => ['chat', e.text || e.what, e.who],
   extender: e => ['laptop', `${e.device || 'A device'} ${e.what === 'left' ? 'left' : 'is on'} the Extender`, ''],
   guests: e => ({ join: ['chat', `${e.who} joined your guest Wi-Fi`, ''], note: ['chat', e.text, e.who], text: ['chat', e.text, e.who], buzz: ['star', `${e.who} was first`, 'Buzzers'], win: ['star', e.who ? `${e.who} won` : 'The game is over', e.text] })[e.what],
-  ble: e => null, smart: e => null, wifi: e => null, clap: e => null,
+  ble: e => null, smart: e => e.done ? ['clock', `${e.name}: ${e.text}`, 'Smart home'] : null, wifi: e => null, clap: e => null,
 }
 const line = e => { try { return e.event in SAY ? SAY[e.event](e) : ['star', String(e.title || e.text || e.what || e.event), apps.find(a => a.id === e.event)?.title] } catch { return null } }
 function happened(e, old) {
@@ -1243,7 +1243,7 @@ function happened(e, old) {
   if (e.event === 'joined') return joined(e)
   if (e.event === 'wifi' && e.connected && joining && state?.mode !== 'hotspot') return joined({ ip: e.ip })
   if (['script', 'log', 'boot'].includes(e.event)) return
-  if (e.event === 'smart') { if (e.apps) appsTo?.(e.apps); else if (e.ok === false && !old) toast(list(e.name, e.text)) }
+  if (e.event === 'smart') { if (e.apps) appsTo?.(e.apps); else if ((e.done || e.ok === false) && !old) toast(e.done ? `${e.name}: ${e.text}` : list(e.name, e.text)) }
   if (tab === 'remotes' && !old && ASK[e.event]) later(e.event)
   if (!line(e)) return
   e.at ??= Date.now() / 1000
@@ -1483,9 +1483,11 @@ function whoOne(d) {
   const line = (n, v) => v ? `<div><span class="grow">${n}</span><span>${esc(v)}</span></div>` : '', odd = parseInt(d.mac, 16) & 2
   const s = openSheet(`<h2>${esc(d.name)}</h2><div class="list">${line('Looks like', d.what)}${line('Maker', d.maker || (odd ? 'Hidden, phones do that' : 'Not known'))}${line('Address', d.address)}${line('MAC', d.mac)}${line('Now', d.here ? 'Here' : 'Quiet')}</div>
   <form class="row" style="margin-top:12px"><input type="text" placeholder="Your name for it" maxlength="30" autocomplete="off" aria-label="Your name for it"><button class="btn main">Save</button></form>
-  <div class="row" style="margin-top:12px">${/TV|gadget|unknown/.test(d.group) ? '<button class="btn grow" data-try>Try to control it</button>' : ''}<button class="btn grow" data-all>Back to all</button></div>`)
+  <div class="row" style="margin-top:12px">${/TV|gadget|unknown/.test(d.group) ? '<button class="btn grow" data-try>Try to control it</button>' : ''}${d.group === 'network' ? '' : '<button class="btn grow" data-find>Find it</button>'}<button class="btn grow" data-all>Back to all</button></div>`)
   s.querySelector('form').onsubmit = async e => { e.preventDefault(); if (!(await tell(`smart call ${d.mac} ${s.querySelector('input').value.trim()}`)).error) whoSheet() }
   s.querySelector('[data-all]').onclick = () => whoSheet()
+  const f = s.querySelector('[data-find]')
+  if (f) f.onclick = async () => { if (!(await tell('smart find ' + d.mac)).error) { s.close(); toast('Walk around with the T-Embed. Its screen shows whether you get closer') } }
   const t = s.querySelector('[data-try]')
   if (t) t.onclick = async () => { if (!(await tell('smart add ' + d.address)).error) { toast('Asking it. If it can be controlled, it shows up under Smart home'); s.close(); later('smart') } }
 }

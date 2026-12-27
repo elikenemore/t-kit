@@ -317,14 +317,16 @@ struct WifiApp : App {
     menu.setIcon(Icon::Wifi);
     menu.add("Who is on it");
     menu.setIcon(Icon::Friends);
-    menu.add("How far");
+    menu.add("Device radar");
+    menu.setIcon(Icon::Radio);
+    menu.add("Network radar");
     menu.setIcon(Icon::Knob);
     menu.add("Speed test");
     menu.setIcon(Icon::Car);
     menu.add("Lag test");
     menu.setIcon(Icon::Clock);
     menu.add("Networks nearby");
-    menu.setIcon(Icon::Radio);
+    menu.setIcon(Icon::Globe);
     menu.add("Channels");
     menu.setIcon(Icon::Chart);
     if (settings.ssid.length() || demo) {
@@ -334,11 +336,11 @@ struct WifiApp : App {
     menu.sel = min(s, (int)menu.items.size() - 1);
   }
 
-  bool fromDevices = false;  // Back from the list of devices lands on its row
+  int fromDevices = 0;  // Back from the devices lands on the row that led there
   void enter() override {
     demo = 0;
-    menu.sel = fromDevices ? 1 : 0;
-    fromDevices = false;
+    menu.sel = fromDevices;
+    fromDevices = 0;
     sure.clear();
     sure.add("No, keep it");
     sure.add("Yes, forget it", "", col::bad);
@@ -461,12 +463,6 @@ struct WifiApp : App {
     near1m = NAN;
     if (!near_.empty()) makeRows();
     return ok;
-  }
-  static uint32_t angle(const uint8_t* mac) {  // the key for ui::radar: always the same one, and never straight down where the feet are written
-    uint32_t h = 2166136261u;
-    for (int i = 0; i < 6; i++) h = (h ^ mac[i]) * 16777619u;
-    while (fabsf((h * 2654435761u >> 16) / 65536.0f - 0.5f) < 0.09f) h = h * 1664525u + 1013904223u;
-    return h;
   }
   void choose(int i) { pickAt = i; memcpy(pick, near_[i].n.mac, 6); }
   int spot() {  // where the picked one is now. If it is gone, its neighbour takes over
@@ -925,17 +921,17 @@ struct WifiApp : App {
     }
     switch (page) {
       case MENU: {
-        if ((menu.items.size() > 7) != (settings.ssid.length() || demo)) menuRows();  // the PC can save or forget one meanwhile
+        if ((menu.items.size() > 8) != (settings.ssid.length() || demo)) menuRows();  // the PC can save or forget one meanwhile
         if (!demo && !net::scanning() && millis() - net::foundAt() > (near_.empty() ? 1000u : 8000u)) net::scan();
         int c = menu.handle(in);
         if (c == 0) go(MINE_);
-        if (c == 1) { fromDevices = true; return showDevices("wifi"); }
-        if (c == 2) { fromNearest(); go(HOWFAR); }
-        if (c == 3) go(SPEED);
-        if (c == 4) go(LAG);
-        if (c == 5) go(LIST);
-        if (c == 6) { curAt = 0; go(CHANNELS); }
-        if (c == 7) go(FORGET);
+        if (c == 1 || c == 2) { fromDevices = c; return showDevices("wifi", c == 2); }
+        if (c == 3) { fromNearest(); go(HOWFAR); }
+        if (c == 4) go(SPEED);
+        if (c == 5) go(LAG);
+        if (c == 6) go(LIST);
+        if (c == 7) { curAt = 0; go(CHANNELS); }
+        if (c == 8) go(FORGET);
         break;
       }
       case MINE_:
@@ -1092,7 +1088,7 @@ struct WifiApp : App {
     ui::footer(g, "Choose", list.sel < (int)rows.size() ? "Find or join" : "Type its name");
   }
   void farDraw(TFT_eSprite& g) {
-    ui::header(g, "How far", color);
+    ui::header(g, "Network radar", color);
     const int cx = 70, cy = 88, r = 58, x = 142, w = SCREEN_W - 8 - x, at = spot(), n = near_.size();
     std::vector<ui::Blip> b;
     b.reserve(n);
@@ -1100,7 +1096,7 @@ struct WifiApp : App {
       Near& k = near_[i];
       ui::ease(k.calm, k.n.rssi, 700);
       ui::ease(k.fresh, k.missed < 2 ? 1 : k.missed == 2 ? 0.45f : 0, 500);
-      b.push_back({angle(k.n.mac), (0.96f - dist::ring01(feet(k.calm))) / 0.86f, tint(quality(k.calm)), i == at, k.fresh});  // the radar draws from 0.1 to 0.96 of r
+      b.push_back({dist::angle(k.n.mac), (0.96f - dist::ring01(feet(k.calm))) / 0.86f, tint(quality(k.calm)), i == at, k.fresh});  // the radar draws from 0.1 to 0.96 of r
     }
     ui::radar(g, cx, cy, r, b, color);
     for (int k = 0; k < 3; k++) {
@@ -1287,11 +1283,12 @@ struct WifiApp : App {
       case MENU:
         menu.setValue(0, me.saved ? ui::fit(g, me.name, 120) : String("none yet"));
         menu.setValue(1, "Phones, TVs, gadgets");
-        menu.setValue(2, me.on ? "router " + away(me.dbm) : near_.empty() ? String("...") : String(near_.size()) + " heard");
-        menu.setValue(3, past.size() ? String(past.back().mbps, past.back().mbps < 9.95f ? 1 : 0) + " Mbps" : String());
-        menu.setValue(4, "Wi-Fi or internet?");
-        menu.setValue(5, near_.empty() ? String("...") : String(rows.size()));
-        menu.setValue(6, near_.empty() ? String("...") : String(clearest()) + " is clearest");
+        menu.setValue(2, "How near they are");
+        menu.setValue(3, me.on ? "router " + away(me.dbm) : near_.empty() ? String("...") : String(near_.size()) + " heard");
+        menu.setValue(4, past.size() ? String(past.back().mbps, past.back().mbps < 9.95f ? 1 : 0) + " Mbps" : String());
+        menu.setValue(5, "Wi-Fi or internet?");
+        menu.setValue(6, near_.empty() ? String("...") : String(rows.size()));
+        menu.setValue(7, near_.empty() ? String("...") : String(clearest()) + " is clearest");
         ui::header(g, title, color);
         menu.draw(g, color);
         ui::footer(g, "Choose", "Open");
@@ -1505,7 +1502,7 @@ struct WifiApp : App {
     demo = n;
     behind = n == 24 ? net::LOGIN : net::UNKNOWN;
     near_.clear();  // nothing real in these pictures
-    if (menu.items.size() < 8) menuRows();
+    if (menu.items.size() < 9) menuRows();
     menu.sel = list.sel = sure.sel = 0;
     me.saved = me.on = true;
     me.name = "Home";

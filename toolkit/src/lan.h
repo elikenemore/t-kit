@@ -31,6 +31,7 @@ void poll();              // in every round of the main loop
 int progress();           // 0 to 100, of the first look around
 int count();              // how many answer now
 int snapshot(Host* out, int max);  // sorted by group and name
+bool wake(const uint8_t* mac);  // Wake on LAN: the call that some sleeping computers listen for
 bool rename(const uint8_t* mac, const char* name);  // "" = its own name again. Also for one that isn't here
 void describe(Host& h);   // fills in what, kind and maker
 void learn(uint32_t ip, const char* name, const char* what, Icon icon, int rank);  // what Smart home found out about it. rank as in smart::Heard, 10 = sure

@@ -12,7 +12,7 @@
 using fs::File;  // TFT_eSPI hides the global one
 
 #define FW_NAME "T-Kit"
-#define FW_VERSION "2.4.0"
+#define FW_VERSION "2.5.0"
 
 // ---------------------------------------------------------------- input
 struct Input {
@@ -255,7 +255,7 @@ bool refused();        // it did not take the user name and password. The next t
 enum Outside : uint8_t { UNKNOWN, OPEN, LOGIN, NOTHING };
 Outside outside(uint32_t every = 30000);
 void off();            // done with Wi-Fi: call it in exit() if you used it. The phone link stays up
-bool scan(uint8_t channel = 0);  // look for networks, 0 = all channels. false = busy
+bool scan(uint8_t channel = 0, uint16_t ms = 0);  // look for networks, 0 = all channels. ms = how long on each, 0 = as usual. false = busy
 bool scanning();
 struct Network { String ssid; int rssi; uint8_t ch; bool open; uint8_t auth; uint8_t mac[6]; };  // auth is a wifi_auth_mode_t
 const std::vector<Network>& found();  // from the last scan, strongest first

@@ -16,6 +16,7 @@ extern "C" esp_err_t esp_crt_bundle_attach(void* conf);
 namespace net {
 static bool hotWanted = false, held = false, appOn = false, appJoin = false, wantQuick = false;
 static bool busyScan = false, wasConnected = false;
+static bool hopScan = false;  // the device radar looking in on another channel: that is no list of networks
 static bool guestNet = false, needed = false;
 static DNSServer names;
 static uint32_t beganAt = 0, scanAt = 0, awakeUntil = 0, foundMs = 0;
@@ -288,8 +289,9 @@ bool timeValid() { return time(nullptr) > 1760000000; }
 void syncTime() { configTzTime(settings.tz.c_str(), "pool.ntp.org", "time.google.com"); }
 
 // ---------------------------------------------------------------- scanning
-bool scan(uint8_t ch) {
+bool scan(uint8_t ch, uint16_t ms) {
   if (busyScan) return false;
+  hopScan = ms;
   awakeUntil = millis() + 12000;
   apply();
   if (!connected() && beganAt) { WiFi.disconnect(); beganAt = millis(); }  // poll() tries again later
@@ -302,6 +304,7 @@ bool scan(uint8_t ch) {
   c.scan_time.active.max = 120;
   c.scan_time.passive = 120;
   if (guestNet) { c.scan_time.active.min = 50; c.scan_time.active.max = 90; c.home_chan_dwell_time = 120; }  // guests are waiting on our channel
+  if (ms) c.scan_time.active.min = c.scan_time.active.max = c.scan_time.passive = ms;
   scanAt = millis();
   scanCh = ch;
   return busyScan = esp_wifi_scan_start(&c, false) == ESP_OK;
@@ -319,6 +322,7 @@ static void pollScan() {
     n = 0;
   }
   busyScan = false;
+  if (hopScan) { WiFi.scanDelete(); return; }
   nets.clear();
   for (int i = 0; i < n; i++) {
     Network e{WiFi.SSID(i), WiFi.RSSI(i), (uint8_t)WiFi.channel(i), WiFi.encryptionType(i) == WIFI_AUTH_OPEN, (uint8_t)WiFi.encryptionType(i), {}};

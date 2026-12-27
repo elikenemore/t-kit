@@ -479,6 +479,7 @@ struct BleApp : App, NimBLEScanCallbacks {
     else if (ble::battery(f) >= 0) add("Battery", pct(ble::battery(f)));
     if (const char* s = ble::appleDoing(f.appleDoing)) add("Right now", s);
     if (f.pairing) add("Right now", "Waits to be paired");
+    if (f.tuya) add("Smart Life", f.tuya & 4 ? "Set up, but offline now" : f.tuya & 2 ? "Set up in the app" : "Not set up yet");
     if (f.climate.ok && f.climate.co2 >= 0) add("CO2", String(f.climate.co2) + " ppm");
     if (f.climate.ok && f.climate.pm >= 0) add("Fine dust", String(f.climate.pm) + " ug/m3");
     if (f.beacon) add(f.beacon == 3 ? "Link" : "Number", f.says[0] ? String(f.says) : String("Not said"));
@@ -836,6 +837,7 @@ struct BleApp : App, NimBLEScanCallbacks {
     if (f.maker[0]) put("by " + String(f.maker), col::text);
     else if (f.guess) put("That is my guess");
     if (f.pairing) put("Waits to be paired", col::warn);
+    if (f.tuya) put(f.tuya & 4 ? "Smart Life, but offline now" : f.tuya & 2 ? "Smart Life, set up" : "Smart Life, not set up yet", f.tuya & 4 ? col::warn : col::text);
     if (f.pods.ok) put(f.pods.leftEar ? "On a head right now" : "Not worn right now", f.pods.leftEar ? col::good : col::dim);
     if (ble::battery(f) >= 0) { cell(g, 104, y, ble::battery(f), f.pods.ok && f.pods.leftCharge); y += 17; }
     if (const char* s = ble::appleDoing(f.appleDoing)) put(s, col::text);

@@ -63,7 +63,7 @@ inline const Named* service(uint16_t id) {
       {0x1846, "Belongs to a set", OTHER}, {0x1848, "Media control", OTHER}, {0x1849, "Music on it", OTHER}, {0x184B, "Phone calls", OTHER}, {0x184C, "Phone calls", OTHER}, {0x184D, "Microphone", OTHER}, {0x184E, "Audio", HEADPHONES},
       {0x184F, "Shared audio", OTHER}, {0x1850, "Audio abilities", OTHER}, {0x1853, "Audio group", HEADPHONES}, {0x1854, "Hearing aid", HEADPHONES}, {0x1855, "Calls and music", OTHER},
       {0xFE2C, "Google Fast Pair", HEADPHONES}, {0xFEAA, "Google beacon", OTHER}, {0xFCF1, "Google", PHONE}, {0xFEF3, "Google", PHONE}, {0xFE9F, "Google", OTHER}, {0xFEA0, "Google Cast", TV},
-      {0xFD5A, "Samsung SmartTag", OTHER}, {0xFD69, "Samsung", PHONE}, {0xFD59, "Samsung tag", OTHER}, {0xFEED, "Tile", OTHER}, {0xFEEC, "Tile", OTHER}, {0xFD84, "Tile", OTHER},
+      {0xFD5A, "Samsung SmartTag", OTHER}, {0xFD50, "Tuya", HOME}, {0xA201, "Tuya", HOME}, {0xFD69, "Samsung", PHONE}, {0xFD59, "Samsung tag", OTHER}, {0xFEED, "Tile", OTHER}, {0xFEEC, "Tile", OTHER}, {0xFD84, "Tile", OTHER},
       {0xFCB2, "Tracker tag", OTHER}, {0xFD6F, "Exposure notice", PHONE}, {0xFE95, "Xiaomi", OTHER}, {0xFCD2, "BTHome sensor", SENSOR}, {0xFD3D, "SwitchBot", HOME}, {0xFE03, "Amazon", OTHER},
       {0xFE07, "Sonos", SPEAKER}, {0xFEB8, "Meta", OTHER}, {0xFD5F, "Meta", OTHER}, {0xFEBE, "Bose", HEADPHONES}, {0xFE61, "Logitech", OTHER}, {0xFEAF, "Nest", HOME}, {0xFE33, "Chipolo", OTHER},
       {0xFEB2, "Microsoft", OTHER}, {0xFEE0, "Amazfit", WATCH}, {0xFE59, "Nordic update", OTHER}, {0xFEBB, "Adafruit", OTHER}, {0xFA25, "PebbleBee", OTHER}};
@@ -308,6 +308,7 @@ struct Facts {
   int8_t power1m;       // what a beacon says it should measure at 1 m, 0 = not said
   int mv;
   float beaconC;
+  uint8_t tuya;         // Smart Life device: 1 it is one, 2 set up in the app, 4 and it can't reach the internet now
 };
 inline void clearFacts(Facts& f) {
   memset(&f, 0, sizeof f);
@@ -409,6 +410,7 @@ inline void learn(const uint8_t* raw, size_t n, Facts& f) {
         if (c.pm >= 0) f.climate.pm = c.pm;
         f.climate.ok = true;
       }
+      if (u == 0xFD50 && k >= 4 && s[0] >> 4 == 4) f.tuya = 1 | (s[0] & 8 ? 2 : 0) | ((s[0] & 10) == 10 ? 4 : 0);
       if (u == 0xFE2C) {
         f.pairing = k == 3;
         for (size_t i = 1; k > 3 && i < k; i += 1 + (s[i] >> 4)) {  // fields: length and type in one byte, then the data
@@ -456,6 +458,7 @@ inline void learn(const uint8_t* raw, size_t n, Facts& f) {
     if (t.make) f.tag = t;
   }
   if (comp == 0x0006 && makerN >= 3 && maker[2] == 3) f.pairing = true;  // Microsoft Swift Pair
+  if (comp == 0x07D0 && makerN >= 8) for (int i = 0; i < f.svcs; i++) if (f.svc[i] == 0xA201) f.tuya = 1 | (maker[2] & 0x80 ? 2 : 0);  // the older kind
   if (maker && comp != 0x004C) { const Climate c = govee(maker, makerN, f.name); if (c.ok) f.climate = c; }
 
   // Who made it

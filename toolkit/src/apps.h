@@ -17,7 +17,7 @@ App* linkApp();      // app_link.cpp
 App* claudeApp();     // app_claude.cpp
 App* radioApp();     // app_radio.cpp: internet radio
 App* smartApp();      // app_smart.cpp
-void showDevices(const char* backTo);  // app_smart.cpp: everything on the Wi-Fi. Back leads to that app
+void showDevices(const char* backTo, bool radar = false);  // app_smart.cpp: everything on the Wi-Fi, or how near it is. Back leads to that app
 App* createApp();     // app_create.cpp
 App* sensorsApp();    // app_sensors.cpp
 App* guestApp();      // app_guest.cpp

@@ -2,6 +2,7 @@
 // walls and people weaken it too, so everything looks farther than it is. No Arduino in here, so that it can be tested on a PC.
 #pragma once
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 
 namespace dist {
@@ -22,6 +23,14 @@ inline float ble1m(int said, int sends) {
   if (sends == 127) return BLE_1M;
   const float p = BLE_1M + sends;
   return p < -75 ? -75 : p > -47 ? -47 : p;
+}
+
+// The key for ui::radar: always the same one for the same device, and never straight down, where the feet are written.
+inline uint32_t angle(const uint8_t* mac) {
+  uint32_t h = 2166136261u;
+  for (int i = 0; i < 6; i++) h = (h ^ mac[i]) * 16777619u;
+  while (fabsf((h * 2654435761u >> 16) / 65536.0f - 0.5f) < 0.09f) h = h * 1664525u + 1013904223u;
+  return h;
 }
 
 struct Text { char s[12]; operator const char*() const { return s; } };

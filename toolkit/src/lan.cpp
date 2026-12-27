@@ -248,6 +248,16 @@ static void sendTo(uint32_t ip, uint16_t port, const uint8_t* b, size_t k) {
   a.sin_addr.s_addr = ip;
   sendto(sock, b, k, MSG_DONTWAIT, (sockaddr*)&a, sizeof a);
 }
+bool wake(const uint8_t* mac) {
+  if (!on || sock < 0 || !net::connected()) return false;
+  uint8_t b[102];
+  memset(b, 0xFF, 6);
+  for (int i = 1; i < 17; i++) memcpy(b + 6 * i, mac, 6);
+  const int yes = 1;
+  setsockopt(sock, SOL_SOCKET, SO_BROADCAST, &yes, sizeof yes);
+  for (int i = 0; i < 3; i++) for (uint32_t to : {self | ~mask_, 0xFFFFFFFFu}) sendTo(to, 9, b, sizeof b);
+  return true;
+}
 static void askNames(uint32_t now) {
   static const uint16_t AFTER[] = {900, 1500, 2500, 5000, 20000};
   static uint32_t lastAt = 0;
