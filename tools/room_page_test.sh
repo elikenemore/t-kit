@@ -4,7 +4,7 @@
 T=$(mktemp -d)
 HERE=$(cd "$(dirname "$0")" && pwd)
 n=0
-for part in "live old table" "apps" "update" "backup look" "paper math"; do
+for part in "live old table" "apps" "update" "backup look" "paper math loud"; do
   n=$((n + 1))
   { PART="$part" node "$HERE/room_page_test.mjs" "$@" > "$T/$n" 2>&1; echo $? > "$T/$n.code"; } &
 done

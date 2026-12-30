@@ -11,7 +11,7 @@ import { crc32, deflateRawSync } from 'node:zlib'
 import { createRequire } from 'node:module'
 const { chromium } = createRequire(path.join(process.cwd(), 'x.js'))('playwright-core')
 const [, , device, chrome, out = 'shots/page'] = process.argv
-const part = n => !process.env.PART || process.env.PART.split(' ').includes(n)  // PART="live apps" runs only these, so several can run side by side: live apps update backup old table look paper math
+const part = n => !process.env.PART || process.env.PART.split(' ').includes(n)  // PART="live apps" runs only these, so several can run side by side: live apps update backup old loud table look paper math
 const page_ = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), '../pc/room.html')).href
 mkdirSync(out, { recursive: true })
 let bad = 0
@@ -57,7 +57,7 @@ if (part('live')) { // connected
   await shot(p, 'start')
   await p.click('#connect2')
   await p.waitForFunction(() => document.querySelector('#state span').textContent === 'Live', null, { timeout: 20000 })
-  check(p.seen.filter(l => l.startsWith('room history')).length === 12 && p.seen.filter(l => l.startsWith('room year')).length === 6, 'asks for a day, a week and a year of each value')
+  check(p.seen.filter(l => l.startsWith('room history')).length === 14 && p.seen.filter(l => l.startsWith('room year')).length === 7, 'asks for a day, a week and a year of each value')
   await p.waitForTimeout(5500)
   check(p.seen.includes('ping'), 'stays in touch')
   const nt = await p.locator('#facts li').first().innerText()
@@ -516,6 +516,34 @@ if (part('old')) { // older firmware
   check(/older version/.test(await text(p, '#say')), 'an older firmware is explained')
   await p.context().close()
 }
+if (part('loud')) { // the loudness, which nobody measures until it is turned on in Room
+  const p = await open(), live = () => p.waitForFunction(() => document.querySelector('#state span').textContent === 'Live', null, { timeout: 20000 }), names = () => p.locator('#charts .card h3').allInnerTexts().then(l => l.join())
+  // a version that does not know it, with everything else as it is
+  p.hit = l => /^room (history|year) loud/.test(l) ? '>{"error":"history <temp|humidity|pressure|co2|light|inside> <hours, 1 to 168>"}\r\n' : l === 'room listen' ? '>{"error":"unknown room command"}\r\n' : null
+  await p.click('#connect2')
+  await live()
+  check(await names() === 'Temperature,Humidity,Air pressure,Inside the case,Battery' && await p.isHidden('#say') | /clock/.test(await text(p, '#say')) && !/dB/.test(await p.innerText('#facts')), 'loud: a version from before works as it did')
+  p.hit = () => null
+  await p.evaluate(() => usb.ask('room listen on'))
+  for (let i = 0; i < 6; i++) p.fast()
+  await p.waitForFunction(() => now.loudDb > 0, null, { timeout: 20000 })
+  await p.evaluate(async () => { await history(); draw() })
+  await p.waitForTimeout(200)
+  const c = await p.locator('#charts .card', { hasText: 'How loud it is' }).innerText()
+  check(await names() === 'Temperature,Humidity,Air pressure,Inside the case,How loud it is,Battery' && /^How loud it is\n43\ndB\n[^]*Low 43 dB, average 43 dB, high 43 dB$/.test(c), 'loud: turned on, it has a graph: ' + c.replaceAll('\n', ' '))
+  const [file] = await Promise.all([p.waitForEvent('download'), p.click('#save')]), csv = readFileSync(await file.path(), 'utf8')
+  check(/^time,tempC,humidity,hPa,caseC,loudDb,battery\r\n/.test(csv) && /,4[23](\.\d+)?,\d*\r\n/.test(csv), 'loud: and a column in the table: ' + csv.split('\r\n').find(l => /,4[23](\.\d+)?,\d*$/.test(l)))
+  await shot(p, 'loud')
+  await p.evaluate(() => { settle = 5; const a = usb.ask; usb.ask = function (l, ms) { return /demo/.test(l) ? Promise.resolve({ error: 'not now' }) : a.call(this, l, ms) } })
+  await p.click('#check')
+  await p.waitForFunction(() => !document.querySelector('#copy').disabled, null, { timeout: 70000 })
+  check(/ok\s*The microphone listens how loud it is, \d+ times so far\. It takes [\d.]+ ms to start/.test(await p.innerText('#found')), 'loud: the check says that it listens')
+  await p.setInputFiles('#file', { name: 'loud.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) })
+  await p.waitForFunction(() => /loud.csv/.test(document.querySelector('#state').innerText))
+  await p.waitForTimeout(200)
+  check(/How loud it is/.test(await names()), 'loud: the table opens again')
+  await p.context().close()
+}
 if (part('table')) { // another browser, a saved table, a phone
   const p = await open({ viewport: { width: 390, height: 800 }, colorScheme: 'dark' }, false)
   await p.click('#connect2')
@@ -545,7 +573,7 @@ if (part('look')) for (const colorScheme of ['light', 'dark']) { // a look aroun
   await shot(p, 'demo_' + colorScheme)
   for (const r of ['1 hour', '6 hours', '30 days', '1 year', '7 days']) { await p.click(`#ranges >> text="${r}"`); await p.waitForTimeout(150); await shot(p, 'demo_' + colorScheme + '_' + r.replace(' ', '')) }
   await p.click('text=24 hours'); await p.click('#compare'); await p.waitForTimeout(150); await shot(p, 'demo_' + colorScheme + '_compare')
-  check(await p.locator('path.b').count() === 7 && /than the 24 hours before|same as the 24 hours before/.test(await p.locator('.sum').first().innerText()), 'compares with the day before: ' + (await p.locator('.sum').first().innerText()).replaceAll('\n', ' '))
+  check(await p.locator('path.b').count() === 8 && /than the 24 hours before|same as the 24 hours before/.test(await p.locator('.sum').first().innerText()), 'compares with the day before: ' + (await p.locator('.sum').first().innerText()).replaceAll('\n', ' '))
   await p.click('#compare'); await p.click('text=7 days'); await p.waitForTimeout(100)
   check(await p.locator('#facts li').count() >= 4 && !/NaN|undefined|Infinity/.test(await p.locator('body').innerText()), 'what stands out: ' + (await p.locator('#facts li').allInnerTexts()).join(' | ').replaceAll('\n', ': '))
   check(await p.evaluate(() => localStorage.getItem('tkit-room-past')) === null, 'invented readings are not kept')
@@ -605,6 +633,17 @@ if (part('math')) { // the reckoning
   console.log('     ', JSON.stringify(r))
   const hr = await p.evaluate(() => { const l = new Log(), to = +new Date(2027, 2, 16, 12, 0), at = (d, h, v) => l.coarse.co2.set(Math.round(+new Date(2027, 2, d, h, 15) / 900000), [v, 1, v, v]); for (const d of [13, 14, 15]) { at(d, 7, 1000 + d); at(d, 15, 500) } at(16, 7, 2000); at(16, 9, 700); const x = hourly(l, 'co2', to, 7); return [x.rows.length, x.rows[0].v[7], x.rows[1].v[7], x.usual[7], x.usual[15], x.usual[9], hourName(0), hourName(12)].join() })
   check(hr === '4,2000,1015,1260.5,500,,12 AM,12 PM', 'hours of days, also when the clocks change: ' + hr)
+  const db = await p.evaluate(() => {
+    const l = new Log(), to = +new Date(2026, 11, 30, 9), v = []
+    for (let m = 0; m < 720; m++) v.push(m === 300 ? 81 : m > 500 && m < 510 ? 26 : 32)  // one value every two minutes: at 7 PM a shout, at 2 AM very quiet
+    l.take('loudDb', 2, v, to)
+    const w = facts(l, to - DAY, to, null, true), day = new Log(); day.takeDays('loudDb', { lastDay: '2026-12-30', low: [26, 30], high: [60, 62], mean: [40, 50] })
+    const one = new Log(); one.add(to, { loudDb: 30 }); one.add(to + 100, { loudDb: 80 }); one.add(to, { tempC: 30 }); one.add(to + 100, { tempC: 80 })
+    return { w, one: [...one.fine.loudDb.values()][0][0], temp: [...one.fine.tempC.values()][0][0], mean: mean([{ v: 30 }, { v: 80 }], 'loudDb'), days: day.points('loudDb', to - 20 * DAY, to).length, night: [nightWords({ what: 'A quiet night', from: 1798603200, to: 1798635600, advice: 'Best is under about 30 dB', loud: { low: 26.4, high: 44, mean: 29 } }, true).text, nightWords({ what: 'Good air', score: 90, from: 1798603200, to: 1798635600, advice: 'Keep it like that', temp: { low: 18, high: 20 } }, false).text] }
+  })
+  check(db.w.length === 1 && db.w[0].name === 'Loudness' && /^Quietest 1:4\d AM, about 26 dB, and loudest .*7:\d\d PM, about 81 dB\. From midnight to 6 AM about 32 dB on average, which is quiet\.$/.test(db.w[0].text), 'loudness in words: ' + db.w[0]?.text)
+  check(Math.abs(db.one - 77) < 0.1 && db.temp === 55 && Math.abs(db.mean - 77) < 0.1 && db.days === 2, 'a mean of the power, not of the dB, and only for loudness')
+  check(/^A quiet night, from .* to .*: about 26 to 44 dB\. Best is under about 30 dB\.$/.test(db.night[0]) && /^Good air, 90 of 100, from .*: 18 to 20 °C\. Keep it like that\.$/.test(db.night[1]), 'a night with only the loudness: ' + db.night[0])
   check(r.a.length === 1 && Math.abs(r.a[0].perHour - 3) < 0.2, 'airing: the air is replaced three times an hour')
   check(r.keep.join() === '20,21,23' && r.none === 0 && Math.abs(r.w - 8.6) < 0.2 && r.n === 1 && !r.empty.length && r.days === '28,20,18,23|30,21,19,24', 'memory, moisture and tables')
   await p.context().close()

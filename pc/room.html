@@ -220,8 +220,12 @@ const KINDS = [
   { key: 'co2', ask: 'co2', name: 'CO2', unit: 'ppm', digits: 0, span: 200, mark: [1200, 'Time to air: 1,200'] },
   { key: 'lux', ask: 'light', name: 'Light', unit: 'lux', digits: 0, span: 20, zero: true },
   { key: 'caseC', ask: 'inside', name: 'Inside the case', digits: 1, span: 4 },
+  { key: 'loudDb', ask: 'loud', name: 'How loud it is', unit: 'dB', digits: 0, span: 20 },  // only when somebody turned that on in Room
   { key: 'battery', name: 'Battery', unit: '%', digits: 0, span: 20 },  // from the Battery app, which knows one day
 ]
+// The mean of n values, when v is the newest and m the mean of those before. For loudness it is the mean of the sound's power, as in every
+// sound level meter and in toolkit/src/room_core.h: a mean of the dB would hide the short loud noises
+const mixed = (key, m, v, n) => key === 'loudDb' ? 10 * Math.log10(10 ** (m / 10) + (10 ** (v / 10) - 10 ** (m / 10)) / n) : m + (v - m) / n
 const isTemp = k => k.key === 'tempC' || k.key === 'caseC'
 const unitOf = (k, f) => isTemp(k) ? (f ? '°F' : '°C') : k.key === 'hPa' ? (f ? 'inHg' : 'hPa') : k.unit
 const shown = (k, v, f) => !f ? v : isTemp(k) ? v * 1.8 + 32 : k.key === 'hPa' ? v / 33.8639 : v
@@ -241,7 +245,7 @@ class Log {
   // Every day as one value at noon, for graphs over more than a week
   daily(key) {
     const out = new Map(this.days[key]), own = new Map()
-    for (const [slot, o] of this.coarse[key]) { const t = new Date(slot * 15 * MIN).setHours(12, 0, 0, 0), d = own.get(t); if (!d) own.set(t, [o[0], 1, o[2], o[3]]); else { d[0] += (o[0] - d[0]) / ++d[1]; d[2] = Math.min(d[2], o[2]); d[3] = Math.max(d[3], o[3]) } }
+    for (const [slot, o] of this.coarse[key]) { const t = new Date(slot * 15 * MIN).setHours(12, 0, 0, 0), d = own.get(t); if (!d) own.set(t, [o[0], 1, o[2], o[3]]); else { d[0] = mixed(key, d[0], o[0], ++d[1]); d[2] = Math.min(d[2], o[2]); d[3] = Math.max(d[3], o[3]) } }
     for (const [t, d] of own) if (!out.has(t) || d[1] > 60) out.set(t, d)
     return out
   }
@@ -249,7 +253,7 @@ class Log {
   take(key, everyMinutes, values, now) {
     const step = everyMinutes * MIN, put = (map, unit) => {
       const part = new Map()
-      values.forEach((v, i) => { if (typeof v === 'number' && isFinite(v)) this.put(part, Math.round((now - (values.length - 1 - i) * step) / unit), v) })
+      values.forEach((v, i) => { if (typeof v === 'number' && isFinite(v)) this.put(part, Math.round((now - (values.length - 1 - i) * step) / unit), v, key) })
       for (const [slot, o] of part) map.set(slot, o)
     }
     if (step < 15 * MIN) put(this.fine[key], 2 * MIN)
@@ -262,13 +266,13 @@ class Log {
       const v = d[k.key]
       if (typeof v !== 'number' || !isFinite(v)) continue
       p[k.key] = v
-      this.put(this.fine[k.key], Math.round(now / (2 * MIN)), v)
-      this.put(this.coarse[k.key], Math.round(now / (15 * MIN)), v)
+      this.put(this.fine[k.key], Math.round(now / (2 * MIN)), v, k.key)
+      this.put(this.coarse[k.key], Math.round(now / (15 * MIN)), v, k.key)
     }
     this.live.push(p)
     if (this.live.length > 1000) this.live.splice(0, 200)
   }
-  put(map, slot, v) { const o = map.get(slot); if (!o) map.set(slot, [v, 1, v, v]); else { o[0] += (v - o[0]) / ++o[1]; o[2] = Math.min(o[2], v); o[3] = Math.max(o[3], v) } }
+  put(map, slot, v, key) { const o = map.get(slot); if (!o) map.set(slot, [v, 1, v, v]); else { o[0] = mixed(key, o[0], v, ++o[1]); o[2] = Math.min(o[2], v); o[3] = Math.max(o[3], v) } }
   // Points {t, v, lo, hi} for a graph, oldest first, at most about 400
   points(key, from, to, rough) {  // rough: from the values every 15 minutes, which reach back further
     const width = to - from
@@ -280,7 +284,7 @@ class Log {
       const t = slot * step
       if (t < from || t > to + step / 2) continue
       const b = Math.floor(slot / big), x = out.get(b)
-      if (!x) out.set(b, { t, n: 1, v: o[0], lo: o[2], hi: o[3], sumT: t }); else { x.n++; x.v += (o[0] - x.v) / x.n; x.lo = Math.min(x.lo, o[2]); x.hi = Math.max(x.hi, o[3]); x.sumT += t }
+      if (!x) out.set(b, { t, n: 1, v: o[0], lo: o[2], hi: o[3], sumT: t }); else { x.v = mixed(key, x.v, o[0], ++x.n); x.lo = Math.min(x.lo, o[2]); x.hi = Math.max(x.hi, o[3]); x.sumT += t }
     }
     return [...out.values()].map(x => ({ t: x.sumT / x.n, v: x.v, lo: x.lo, hi: x.hi })).sort((a, b) => a.t - b.t)
   }
@@ -311,7 +315,7 @@ function hourly(log, key, to, days) {
     const t = slot * 15 * MIN
     if (t < from || t > to + 15 * MIN) continue
     const d = new Date(t), h = d.getHours(), r = at.get(d.setHours(0, 0, 0, 0))
-    if (r) r.v[h] = (r.v[h] ?? 0) + (o[0] - (r.v[h] ?? 0)) / ++r.n[h]
+    if (r) r.v[h] = mixed(key, r.v[h] ?? o[0], o[0], ++r.n[h])
   }
   for (const r of rows) r.v.forEach((v, h) => { if (v != null) { const u = usual[h]; u[0] += (v - u[0]) / ++u[1] } })
   while (rows.length > 1 && rows[rows.length - 1].v.every(v => v == null)) rows.pop()
@@ -320,8 +324,8 @@ function hourly(log, key, to, days) {
 // The answer to "room night", in words
 function nightWords(n, f) {
   const r = (o, k) => o ? `${num(shown(k, o.low, f), 0)} to ${num(shown(k, o.high, f), 0)}${k.unit === '%' ? '%' : ' ' + unitOf(k, f)}` : '', at = t => new Date(t * 1000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
-  const l = [r(n.temp, KINDS[0]), r(n.humidity, KINDS[1]), n.co2 ? `CO2 up to ${num(n.co2.high, 0)} ppm` : ''].filter(Boolean).join(', ')
-  return { name: n.soFar ? 'Tonight so far' : 'Last night', text: `${n.what}, ${n.score} of 100, from ${at(n.from)} to ${at(n.to)}: ${l}. ${n.advice}.` }
+  const l = [r(n.temp, KINDS[0]), r(n.humidity, KINDS[1]), n.co2 ? `CO2 up to ${num(n.co2.high, 0)} ppm` : '', n.loud ? `about ${num(n.loud.low, 0)} to ${num(n.loud.high, 0)} dB` : ''].filter(Boolean).join(', ')
+  return { name: n.soFar ? 'Tonight so far' : 'Last night', text: `${n.what}${n.score == null ? '' : `, ${n.score} of 100`}, from ${at(n.from)} to ${at(n.to)}: ${l}. ${n.advice}.` }
 }
 const hourName = h => `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`
 // Apps: what the T-Embed takes as the name of one, the same rules as in toolkit/src/scripts.cpp. The names of its own apps only it knows
@@ -450,7 +454,7 @@ function readCsv(text, log) {  // how many rows were good
 
 // Water in a cubic metre of air, in grams
 const water = (t, h) => 216.7 * (h / 100 * 6.112 * Math.exp(17.62 * t / (243.12 + t))) / (273.15 + t)
-const mean = l => l.reduce((a, p) => a + p.v, 0) / l.length
+const mean = (l, key) => l.reduce((a, p, i) => mixed(key, a, p.v, i + 1), l[0]?.v)
 const hours = ms => ms < 90 * MIN ? `${Math.max(1, Math.round(ms / MIN))} minutes` : ms < 10 * HOUR ? `${num(ms / HOUR, 1).replace('.0', '')} hours` : `${Math.round(ms / HOUR)} hours`
 function when(t, now) {
   const d = new Date(t), time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }), days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / DAY)
@@ -575,6 +579,12 @@ function facts(log, from, to, now, f, told) {
     add('Fresh air', s)
   }
   if (to - from >= HOUR && to - from <= DAY + HOUR) { const s = told ?? windowWords(windowOf(log, to), to, f); if (s) add('Window', s) }
+  if (long(P.loudDb)) {
+    const l = P.loudDb, lo = l.reduce((a, b) => b.lo < a.lo ? b : a), hi = l.reduce((a, b) => b.hi > a.hi ? b : a), at = l.filter(q => new Date(q.t).getHours() < 6)
+    let s = `Quietest ${when(lo.t, to)}, about ${say(K('loudDb'), lo.lo)}, and loudest ${when(hi.t, to)}, about ${say(K('loudDb'), hi.hi)}.`
+    if (!days && at.length > 8) { const v = mean(at, 'loudDb'); s += ` From midnight to 6 AM about ${say(K('loudDb'), v)} on average` + (v <= 35 ? ', which is quiet.' : '. For sleeping, less than about 30 is best.') }
+    add('Loudness', s)
+  }
   if (long(x) && to - from <= 2 * DAY) {
     let best = null, a = null
     for (let i = 0; i < x.length; i++) {
@@ -726,7 +736,7 @@ async function history() {
   draw()
   keep()
 }
-async function battery() { const r = await usb?.ask('battery status'); batt = r && !r.error && typeof r.percent === 'number' ? { ...r, at: Date.now() } : null; const n = await usb?.ask('room night'); lastNight = n && typeof n.score === 'number' ? n : null; openNews = await usb?.ask('room facts day') }
+async function battery() { const r = await usb?.ask('battery status'); batt = r && !r.error && typeof r.percent === 'number' ? { ...r, at: Date.now() } : null; const n = await usb?.ask('room night'); lastNight = n && typeof n.from === 'number' ? n : null; openNews = await usb?.ask('room facts day') }
 function heard(d) {
   if (d.event !== 'room') return
   if (d.warning) return tell(`${KINDS.find(k => k.ask === d.warning)?.name || 'A value'} is past the limit you set on the T-Embed.`, true)
@@ -804,9 +814,9 @@ function graph(o, from, to) {
   if (!pts.length) { kids.push(sv('line', { class: 'a', x1: L, x2: w - R, y1: H0 - B, y2: H0 - B }), sv('text', { x: w / 2, y: H0 / 2, 'text-anchor': 'middle' }, range <= 20 * MIN && !usb ? 'Live values show here while it is connected' : 'Nothing measured in this time')); g.replaceChildren(...kids); g.setAttribute('aria-label', k.name + ': nothing measured'); return }
   let lo = Infinity, hi = -Infinity
   for (const p of pts) { lo = Math.min(lo, p.lo); hi = Math.max(hi, p.hi) }
-  o.sum.textContent = `Low ${say(k, lo, f)}, average ${say(k, mean(pts), f)}, high ${say(k, hi, f)}`
+  o.sum.textContent = `Low ${say(k, lo, f)}, average ${say(k, mean(pts, k.key), f)}, high ${say(k, hi, f)}`
   if (old.length) {
-    const d = mean(pts) - mean(old), same = Math.abs(d) < k.span / 10, a = Math.abs(isTemp(k) && f ? d * 1.8 : k.key === 'hPa' && f ? d / 33.8639 : d)
+    const d = mean(pts, k.key) - mean(old, k.key), same = Math.abs(d) < k.span / 10, a = Math.abs(isTemp(k) && f ? d * 1.8 : k.key === 'hPa' && f ? d / 33.8639 : d)
     o.sum.append(`. ${same ? 'About the same as' : `${num(a, digitsOf(k, f))} ${unitOf(k, f)} ${d > 0 ? 'more' : 'less'} than`} the ${rangeName(to - from)} before.`)
     const legend = el('span'); legend.style.display = 'block'; legend.append(el('i', '', 'key'), 'now', el('i', '', 'key b'), `the ${rangeName(to - from)} before`); o.sum.append(legend)
     for (const p of old) { lo = Math.min(lo, p.v); hi = Math.max(hi, p.v) }
@@ -981,6 +991,8 @@ async function checkup() {
     const s = await u.ask('room sensors'), list = Array.isArray(s.sensors) ? s.sensors : []
     if (!list.length) add(false, 'No sensor plugged in, or in the other socket: ' + (s.error || 'try both sockets on the side'))
     for (const x of list) add(!x.waking && !(x.secondsAgo > 30), `${x.name} at ${x.address}: ${x.raw ? Object.entries(x.raw).map(([k, v]) => k + ' ' + v).join(', ') : 'no reading yet'}`)
+    const ear = await u.ask('room listen')  // an older version doesn't know that
+    if (ear.on) add(ear.times > 0 || a.uptime < 60, ear.times > 0 ? `The microphone listens how loud it is, ${ear.times} times so far. It takes ${num(ear.startUs / 1000, 1)} ms to start` : 'The microphone is turned on in Room, but did not start so far')
     const c = await u.ask('clock status')
     if (!c.error) add(c.time !== 'not set', c.time === 'not set' ? 'The clock is not set, so the year stays empty. Settings can set it from Wi-Fi' : 'The clock says ' + c.time)
     for (const app of ['room', 'battery', 'clock', 'settings', 'lamp', 'sound', 'game']) {
@@ -1563,7 +1575,7 @@ function invent() {
   const at = t => {
     const o = new Date(t).getHours() + new Date(t).getMinutes() / 60, home = o < 8 || o > 17, airing = Math.abs(o - 7.4) < 0.25 || Math.abs(o - 18.3) < 0.25
     co2 += ((airing ? 430 : home ? 1700 : 450) - co2) * (airing ? 0.14 : 0.009)
-    return { tempC: 21.4 + 1.3 * wave(t, 9) + rnd() * 0.12 - (airing ? 1 : 0), humidity: 46 - 5 * wave(t, 9) + rnd(), hPa: 1013 + 7 * Math.sin(t / HOUR / 21) + rnd() * 0.1, co2: co2 + rnd() * 18, lux: Math.max(0, o > 7 && o < 17 ? 420 * Math.sin((o - 7) * Math.PI / 10) + rnd() * 60 : o >= 17 && o < 23 ? 140 + rnd() * 8 : rnd()), caseC: 27.5 + 1.6 * wave(t, 9) + rnd() * 0.2, battery: o < 8 ? Math.min(100, 38 + o * 11) : 100 - (o - 8) * 3.9 }
+    return { tempC: 21.4 + 1.3 * wave(t, 9) + rnd() * 0.12 - (airing ? 1 : 0), humidity: 46 - 5 * wave(t, 9) + rnd(), hPa: 1013 + 7 * Math.sin(t / HOUR / 21) + rnd() * 0.1, co2: co2 + rnd() * 18, lux: Math.max(0, o > 7 && o < 17 ? 420 * Math.sin((o - 7) * Math.PI / 10) + rnd() * 60 : o >= 17 && o < 23 ? 140 + rnd() * 8 : rnd()), caseC: 27.5 + 1.6 * wave(t, 9) + rnd() * 0.2, loudDb: (home ? o < 7 || o > 23 ? 29 : 51 : 36) + 5 * Math.sin(t / 97000) * Math.sin(t / 411000) + (Math.abs(o - 21) < 0.7 ? 9 : 0), battery: o < 8 ? Math.min(100, 38 + o * 11) : 100 - (o - 8) * 3.9 }
   }
   for (let t = t1 - 8 * DAY; t < t1 - 6 * MIN; t += 2 * MIN) log.add(t, at(t))
   for (const k of KINDS.filter(k => k.ask)) for (let i = 8; i < 366; i++) if (i < 90 || i > 104) { const v = [6, 14, 22].map(h => at(t1 - i * DAY - (new Date().getHours() - h) * HOUR)[k.key] + (k.key === 'tempC' || k.key === 'caseC' ? 3.4 * Math.cos((i - 160) / 58) + Math.sin(i * 0.4) : 0)); log.days[k.key].set(new Date(t1 - i * DAY).setHours(12, 0, 0, 0), [(v[0] + v[1] + v[2]) / 3, 1, Math.min(...v), Math.max(...v)]) }

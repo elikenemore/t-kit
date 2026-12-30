@@ -1020,6 +1020,7 @@ static int talk(bool again) {
   power.ok = true, power.percent = 72, power.tempC = 31, power.usb = power.charging = true, power.fullMah = 1236, power.leftMah = 890, power.designMah = 1300, power.ma = 420, power.mv = 4020;
   wall = time(nullptr) ? 1798680600 : 0;
   talking = true;
+  fakeMic.db = 43;
   plugIn();
   plugged = true;
   if (again) talkGoOn();
