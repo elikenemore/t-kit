@@ -38,6 +38,10 @@ When two sensors measure the same thing, the more exact one is shown.
 
 Hold the knob for **Adjust**: units, corrections, and the height of your place. With that height the pressure reads like in the weather report. If you carry the T-Embed up a stair, the outlook leaves that jump out and only counts the weather.
 
+**Warnings.** Under Adjust you can set a temperature that is too warm or too cold, and a humidity that is too damp. Then it beeps, blinks and says so, and again every five minutes. For that it has to stay awake, so keep it on USB. CO2 has its own reminder to open a window, which is on from the start.
+
+With a sensor plugged in, the home screen shows temperature and humidity at the top.
+
 **Guess the room** (only without a sensor) learns once how much warmer the case is than the room. It is rough, and it pauses while charging.
 
 ## Good to know
@@ -46,6 +50,16 @@ Hold the knob for **Adjust**: units, corrections, and the height of your place. 
 - While the T-Embed sleeps, nothing is measured.
 - Room uses no radio. It pauses while the NFC app is open, because the tag reader is on the same wires.
 - A CO2 sensor uses a lot of power. Room stops it when the T-Embed goes to sleep. High up in the mountains it reads too little unless it knows the air pressure, so add a pressure sensor or set the height of your place.
+
+## As a table on a computer
+
+```sh
+uv run tools/room_log.py                 # the last 24 hours, to room.csv
+uv run tools/room_log.py --hours 168     # seven days
+uv run tools/room_log.py --live 5        # a new row every 5 seconds
+```
+
+The file opens in any spreadsheet.
 
 ## For programs
 
@@ -64,5 +78,6 @@ room stream 5
 
 - `history <temp|humidity|pressure|co2|light|inside> <hours>`: oldest first, the last one is now. Above 24 hours there is one value every 15 minutes.
 - `stream <seconds>` sends an event that often until `room stream off`.
+- `warn <warm|cold|damp> <C, or %, or off>` sets a warning. It arrives as `!{"event":"room","warning":"temp", ...}`.
 - `sensors` lists the boards with their addresses and uncorrected readings.
 - `hPa` is what the sensor measures. `seaHpa` only comes when the height of the place is set.

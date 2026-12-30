@@ -195,6 +195,17 @@ int main() {
   check(freshness(600).mood == FINE && freshness(1300).mood == NOTE && freshness(2500).mood == BAD, "CO2");
   check(near(niceStep(3.2f, 4), 1, 1e-4) && near(niceStep(0.13f, 4), 0.05, 1e-4) && near(niceStep(900, 4), 500, 1e-2) && niceStep(0, 4) == 1 && niceStep(NAN, 4) == 1, "steps on a scale");
 
+  puts("-- warnings");
+  { Watch w; w.hi = 25; w.lo = 18; uint32_t t = 1000; int said = 0;
+    check(!w.feed(24.9f, 0.3f, t), "inside the limits: quiet");
+    check(w.feed(25.1f, 0.3f, t += 5000), "too warm: says so");
+    for (int i = 0; i < 50; i++) said += w.feed(i % 2 ? 24.9f : 25.1f, 0.3f, t += 5000);
+    check(!said && w.out, "no chatter right at the limit");
+    for (int i = 0; i < 20; i++) said += w.feed(26, 0.3f, t += 5000);
+    check(said == 1, "again after five minutes");
+    check(!w.feed(24, 0.3f, t += 5000) && !w.out && w.feed(17, 0.3f, t += 5000), "fine again, then too cold");
+    check(!w.feed(NAN, 0.3f, t += 5000) && !w.out, "unplugged: quiet"); }
+
   puts("-- battery");
   { uint8_t v[360]; memset(v, 255, sizeof v);
     for (int i = 0; i < 30; i++) v[100 + i] = 80 - i / 3;

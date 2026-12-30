@@ -321,6 +321,25 @@ inline Say outlook(float change, float sea) {
   return {"No big change", change < -0.5f ? "Falling slowly" : change > 0.5f ? "Rising slowly" : "Steady", FINE};
 }
 
+// ================================================================ limits to be warned about
+struct Watch {
+  float lo = NAN, hi = NAN;
+  bool out = false;
+  uint32_t saidAt = 0;
+  bool set() const { return !isnan(lo) || !isnan(hi); }
+  // True when it is time to say something: on leaving the limits, and again every five minutes while it stays outside.
+  // back: how far inside again it has to be, or it would chatter right at the limit
+  bool feed(float v, float back, uint32_t ms) {
+    if (isnan(v) || !set()) { out = false; return false; }
+    const float b = out ? back : 0;
+    const bool was = out;
+    out = (!isnan(lo) && v < lo + b) || (!isnan(hi) && v > hi - b);
+    if (!out || (was && ms - saidAt < 300000)) return false;
+    saidAt = ms;
+    return true;
+  }
+};
+
 // ================================================================ numbers for the side of a graph
 inline float niceStep(float span, int most) {  // 1, 2 or 5 with zeros, so that at most this many fit
   if (!(span > 0) || most < 1) return 1;

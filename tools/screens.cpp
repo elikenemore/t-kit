@@ -7,6 +7,7 @@
 #include "../toolkit/src/core_internal.h"
 #include "../toolkit/src/extender.h"
 #include "../toolkit/src/guest.h"
+#include "../toolkit/src/room_core.h"
 
 // ================================================================ the rest of the device, pretended
 static uint32_t ms = 60000;
@@ -83,6 +84,35 @@ static void pass(const Input& in, int dt = 33) { ms += dt; for (App* a : apps) a
 
 struct Dummy : App { using App::App; void loop(const Input&) override {} void draw(TFT_eSprite&) override {} };
 
+// An SHT41 for temperature and humidity and a BMP390 for pressure, pretended on the wires
+static bool plugged = false;
+static float airC = 22, airH = 45;
+static uint32_t rawP = 0x6bb3cb;
+static void plugIn() {
+  static uint8_t reg = 0;
+  static uint8_t r[256];
+  static const uint8_t CAL[] = {0x98, 0x6c, 0xa9, 0x4a, 0xf9, 0xe3, 0x1c, 0x61, 0x16, 0x06, 0x01, 0x51, 0x4a, 0xde, 0x5d, 0x03, 0xfa, 0xf9, 0x0e, 0x06, 0xf5};
+  memcpy(r + 0x31, CAL, sizeof CAL);
+  r[0] = 0x60, r[3] = 0x70, r[7] = 0xd1, r[8] = 0xba, r[9] = 0x82;
+  Wire.onWrite = [](int a, const std::vector<uint8_t>& b) {
+    if (!plugged || (a != 0x44 && a != 0x77)) return false;
+    if (!b.empty()) reg = b[0];
+    if (a == 0x77 && b.size() == 2) r[b[0]] = b[1];
+    return true;
+  };
+  Wire.onRead = [](int a, int n) {
+    std::vector<uint8_t> o;
+    if (!plugged) return o;
+    r[4] = rawP, r[5] = rawP >> 8, r[6] = rawP >> 16;
+    if (a == 0x77) for (int i = 0; i < n; i++) o.push_back(r[(reg + i) & 255]);
+    if (a == 0x44) for (float v : {(airC + 45) / 175 * 65535, (airH + 6) / 125 * 65535}) {
+      const uint8_t b[2] = {(uint8_t)((int)v >> 8), (uint8_t)(int)v};
+      o.insert(o.end(), {b[0], b[1], room::crc8(b, 2)});
+    }
+    return o;
+  };
+}
+
 static int bad = 0;
 static void check(bool ok, const char* what) { printf("%s  %s\n", ok ? "ok  " : "FAIL", what); bad += !ok; }
 static void copyOut() { FILE* f = fopen("out/room.bin", "wb"); fwrite(disk["/room.bin"].data(), 1, disk["/room.bin"].size(), f); fclose(f); }
@@ -134,7 +164,6 @@ int main(int argc, char** argv) {
 
   home::enter();
   for (int i = 0; i < 40; i++) { ms += 33; frame(); }
-  save("home");
   canvas.fillSprite(col::bg);
   ui::splash(canvas, 0.6f);
   save("start");
@@ -178,6 +207,32 @@ int main(int argc, char** argv) {
     if (answer.rfind("error", 0)) { printf("     %s -> %s\n", c, answer.c_str()); check(false, "a bad command gets an error"); }
   }
 
+  // ---------------------------------------------------------------- with sensors on the wires
+  plugIn();
+  plugged = true;
+  for (int i = 0; i < 1200; i++) { airC = 22 + 0.3f * sinf(i / 200.0f); pass(Input(), 200); }
+  room->command("now", "");
+  puts(answer.c_str());
+  check(answer.find("\"tempC\":2") != std::string::npos && answer.find("\"hPa\":983.7") != std::string::npos && answer.find("\"sensors\":2") != std::string::npos, "two sensors are found and read");
+  save("real_sensors");
+  room->command("warn", "warm 24");
+  check(room->busy(), "a warning keeps it awake");
+  airC = 26;
+  bool warned = false;
+  for (int i = 0; i < 100; i++) { pass(Input(), 200); if (answer.find("\"warning\":\"temp\"") != std::string::npos) { warned = true; save("real_warning"); answer.clear(); } }
+  check(warned, "26 C with a limit of 24: it warns");
+  current->exit();
+  current = nullptr;
+  home::enter();
+  for (int i = 0; i < 250; i++) pass(Input(), 33);
+  save("home");
+  openApp("room");
+  plugged = false;
+  for (int i = 0; i < 400; i++) pass(Input(), 200);
+  room->command("now", "");
+  check(answer.find("tempC") == std::string::npos && answer.find("\"sensors\":0") != std::string::npos, "pulled out: gone within a minute");
+  room->command("warn", "warm off");
+
   // ---------------------------------------------------------------- a child with the knob
   srand(7);
   for (int i = 0; i < 40000; i++) {
@@ -187,7 +242,8 @@ int main(int argc, char** argv) {
     else if (r < 60) in.click = true;
     else if (r < 70) in.hold = true;
     else if (r < 74) in.back = true;
-    if (rand() % 400 == 0) room->command("demo", String(1 + rand() % 13));
+    if (rand() % 400 == 0) room->command("demo", String(1 + rand() % 14));
+    if (rand() % 700 == 0) plugged = !plugged;
     if (rand() % 900 == 0) power.ok = !power.ok;
     if (rand() % 900 == 0) power.usb = power.charging = !power.usb;
     if (rand() % 50 == 0) wall = wall ? 0 : 1798680600;

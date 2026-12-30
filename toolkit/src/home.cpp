@@ -1,4 +1,5 @@
 // The home screen: apps on five shelves, six to a page.
+#include "apps.h"
 #include "core_internal.h"
 #include "extender.h"
 #include "guest.h"
@@ -75,6 +76,7 @@ void draw(TFT_eSprite& g) {
   Spot& at = spots[sel];
   uint16_t accent = at.app ? at.app->color : rgb(217, 119, 87);
   ui::header(g, FW_NAME, accent);
+  if (!guest::on() && !extender::on()) ui::text(g, roomGlance(), 66, 3, col::dim);  // there is room for it then
   for (int i = 0; i < SHELVES; i++) {
     int x = 4 + i * 63;
     bool on = i == at.shelf;

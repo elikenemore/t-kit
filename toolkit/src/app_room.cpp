@@ -51,7 +51,7 @@ constexpr uint16_t WATER = rgb(96, 165, 250), SKY = rgb(167, 139, 250), LEAF = r
 struct RoomApp : App {
   RoomApp() : App("room", "Room", "Temperature, air and pressure here", Icon::Home, WARM), chips(wire) {}
   enum Page : uint8_t { NOW, GRAPH, COMFORT, OUTLOOK, HEIGHT, PLUGS, PAGES, OPTIONS, EDIT, WIPE } page = NOW;
-  enum Opt : uint8_t { UNITS, TEMP_FIX, HUMID_FIX, HIGH_UP, FROM_CASE, NUDGE, CLEAR };
+  enum Opt : uint8_t { UNITS, TEMP_FIX, HUMID_FIX, HIGH_UP, FROM_CASE, NUDGE, CLEAR, TOO_WARM, TOO_COLD, TOO_DAMP };
 
   I2c wire;
   Chips chips;
@@ -70,6 +70,8 @@ struct RoomApp : App {
   // kept
   bool metric = false, nudge = true;
   float tempFix = 0, humidFix = 0, metres = NAN, caseFix = NAN;
+  Watch warm, damp;       // warnings for the temperature and the humidity, kept too
+  uint32_t blinkAt = 0;
   // on the screen
   Ch what = TEMP;
   int span = 2;
@@ -172,6 +174,9 @@ struct RoomApp : App {
     humidFix = constrain(j["humidity"] | 0.0f, -30.0f, 30.0f);
     metres = j["metres"] | NAN;
     caseFix = j["case"] | NAN;
+    warm.hi = j["tooWarm"] | NAN;
+    warm.lo = j["tooCold"] | NAN;
+    damp.hi = j["tooDamp"] | NAN;
   }
   void saveOptions() {
     if (demo) return;
@@ -182,6 +187,9 @@ struct RoomApp : App {
     j["humidity"] = humidFix;
     if (!isnan(metres)) j["metres"] = metres;
     if (!isnan(caseFix)) j["case"] = caseFix;
+    if (!isnan(warm.hi)) j["tooWarm"] = warm.hi;
+    if (!isnan(warm.lo)) j["tooCold"] = warm.lo;
+    if (!isnan(damp.hi)) j["tooDamp"] = damp.hi;
     if (!store::save("/room.json", j)) ui::toast("Could not save", col::bad);
   }
   bool ready() {
@@ -312,12 +320,26 @@ struct RoomApp : App {
       log->day.add(s, val);
       log->week.add(s, val);
       dirty = true;
+      if (warm.feed(measured() ? val[TEMP] : NAN, 0.3f, now)) warn(TEMP, !isnan(warm.hi) && val[TEMP] > warm.hi - 0.3f ? "It is too warm: " : "It is too cold: ");
+      if (damp.feed(val[HUMID], 2, now)) warn(HUMID, "It is too damp: ");
       if (nudge && has(CO2) && val[CO2] > 1500 && (!nudgedAt || now - nudgedAt > 3600000)) {
         nudgedAt = now | 1;
         ui::toast("Stuffy in here. Open a window?", col::warn, 5000);
       }
       if (now - savedAt > 1200000 && calm()) save();  // every 20 minutes
     }
+  }
+  // A warning has to be awake to be given
+  bool busy() override { return (warm.set() && measured()) || (damp.set() && has(HUMID)); }
+  void warn(Ch c, const char* words) {
+    ui::toast(words + num(c, val[c]) + " " + unit(c), col::bad, 6000);
+    for (int i = 0; i < 3; i++) { sfx::tone(1175, 130); sfx::tone(0, 70); sfx::tone(880, 170); sfx::tone(0, 200); }
+    blinkAt = millis() | 1;
+    JsonDocument d;
+    d["event"] = id;
+    d["warning"] = idOf(c);
+    nowJson(d);
+    cmd::event(d);
   }
   const Weather& weatherNow() {
     if (!skyAt || millis() - skyAt > 10000) { skyAt = millis() | 1; sky = weather(L()->day); }
@@ -381,6 +403,12 @@ struct RoomApp : App {
   void ring() {  // the lights glow softly in the color of the air
     static uint32_t at = 0;
     static uint16_t was = 0;
+    if (blinkAt && millis() - blinkAt < 6000) {
+      leds::fill565(col::bad, millis() / 250 % 2 ? 255 : 20);
+      leds::show();
+      was = 0;
+      return;
+    }
     const uint16_t c = has(CO2) && freshness(val[CO2]).mood != FINE ? colorOf(CO2) : has(TEMP) ? tempColor(val[TEMP]) : color;
     if (c == was && millis() - at < 2000) return;
     was = c;
@@ -402,6 +430,11 @@ struct RoomApp : App {
     if (has(HUMID)) add(HUMID_FIX, "Correct the humidity", plus(humidFix, 0, "%"));
     if (has(PRESS)) add(HIGH_UP, "Height of this place", isnan(metres) ? String("not set") : tall(metres));
     if (demo ? !addOn() : !chips.hasThermometer()) add(FROM_CASE, "Guess the room", isnan(caseFix) ? "off" : "on");
+    if (measured()) {
+      add(TOO_WARM, "Warn when it is warmer than", isnan(warm.hi) ? String("off") : num(TEMP, warm.hi) + " " + unit(TEMP));
+      add(TOO_COLD, "Warn when it is colder than", isnan(warm.lo) ? String("off") : num(TEMP, warm.lo) + " " + unit(TEMP));
+    }
+    if (has(HUMID)) add(TOO_DAMP, "Warn when it is damper than", isnan(damp.hi) ? String("off") : num(HUMID, damp.hi) + " %");
     if (has(CO2)) add(NUDGE, "Say when it is stuffy", nudge ? "on" : "off");
     add(CLEAR, "Start the history again", "");
     opts.sel = constrain(keep, 0, (int)optIds.size() - 1);
@@ -413,18 +446,20 @@ struct RoomApp : App {
     if (o == NUDGE) { nudge = !nudge; saveOptions(); openOptions(); return; }
     if (o == CLEAR) { page = WIPE; return; }
     editing = o;
-    editV = o == TEMP_FIX ? conv(TEMP, val[TEMP]) : o == HUMID_FIX ? val[HUMID] : o == HIGH_UP ? isnan(metres) ? 0 : metric ? metres : metres * 3.28084f
+    editV = o == TOO_WARM ? conv(TEMP, isnan(warm.hi) ? val[TEMP] + 3 : warm.hi) : o == TOO_COLD ? conv(TEMP, isnan(warm.lo) ? val[TEMP] - 3 : warm.lo) : o == TOO_DAMP ? isnan(damp.hi) ? 65 : damp.hi
+            : o == TEMP_FIX ? conv(TEMP, val[TEMP]) : o == HUMID_FIX ? val[HUMID] : o == HIGH_UP ? isnan(metres) ? 0 : metric ? metres : metres * 3.28084f
             : has(TEMP) ? conv(TEMP, val[TEMP]) : conv(TEMP, 21);
     if (o != HIGH_UP && isnan(editV)) return;
-    if (o == TEMP_FIX || o == FROM_CASE) editV = roundf(editV * 2) / 2;
+    if (inDegrees(o)) editV = roundf(editV * 2) / 2;
     else editV = roundf(editV);
     page = EDIT;
   }
-  float editStep() const { return editing == HIGH_UP ? metric ? 10 : 50 : editing == HUMID_FIX ? 1 : 0.5f; }
+  static bool inDegrees(Opt o) { return o == TEMP_FIX || o == FROM_CASE || o == TOO_WARM || o == TOO_COLD; }
+  float editStep() const { return editing == HIGH_UP ? metric ? 10 : 50 : inDegrees(editing) ? 0.5f : 1; }
   void clampEdit() {
     if (editing == HIGH_UP) editV = constrain(editV, metric ? -400.0f : -1300.0f, metric ? 5000.0f : 16500.0f);
-    else if (editing == HUMID_FIX) editV = constrain(editV, 0.0f, 100.0f);
-    else editV = constrain(editV, conv(TEMP, -20), conv(TEMP, 50));
+    else if (!inDegrees(editing)) editV = constrain(editV, 0.0f, 100.0f);
+    else editV = constrain(editV, conv(TEMP, -30), conv(TEMP, 60));
   }
   float editC() const { return metric ? editV : (editV - 32) / 1.8f; }
   void keepEdit() {
@@ -433,6 +468,9 @@ struct RoomApp : App {
     if (editing == HUMID_FIX && has(HUMID)) { humidFix = constrain(humidFix + editV - val[HUMID], -30.0f, 30.0f); afresh(HUMID); }
     if (editing == HIGH_UP) metres = metric ? editV : editV / 3.28084f;
     if (editing == FROM_CASE && has(INSIDE)) { caseFix = constrain(editC() - val[INSIDE], -30.0f, 15.0f); afresh(TEMP); }
+    if (editing == TOO_WARM) { warm.hi = editC(); if (warm.lo > warm.hi - 1) warm.lo = NAN; warm.out = false; }
+    if (editing == TOO_COLD) { warm.lo = editC(); if (warm.hi < warm.lo + 1) warm.hi = NAN; warm.out = false; }
+    if (editing == TOO_DAMP) { damp.hi = editV; damp.out = false; }
     saveOptions();
     readAt = 0;
   }
@@ -442,6 +480,9 @@ struct RoomApp : App {
     if (editing == HUMID_FIX) humidFix = 0, afresh(HUMID);
     if (editing == HIGH_UP) metres = NAN;
     if (editing == FROM_CASE) caseFix = NAN;
+    if (editing == TOO_WARM) warm.hi = NAN;
+    if (editing == TOO_COLD) warm.lo = NAN;
+    if (editing == TOO_DAMP) damp.hi = NAN;
     saveOptions();
     readAt = 0;
   }
@@ -760,10 +801,10 @@ struct RoomApp : App {
   }
 
   void editDraw(TFT_eSprite& g) {
-    static const char* const Q[] = {"", "What is the real temperature?", "What is the real humidity?", "How high up is this place?", "How warm is it in the room now?"};
-    const char* why = editing == HIGH_UP ? "Then the pressure reads like in the weather report. A map app knows it." : editing == FROM_CASE ? "It learns how much warmer the case is. Wait until the T-Embed was on for half an hour." : "Put a good thermometer next to the sensor and wait a while.";
+    static const char* const Q[] = {"", "What is the real temperature?", "What is the real humidity?", "How high up is this place?", "How warm is it in the room now?", "", "", "Warn above this temperature", "Warn below this temperature", "Warn above this humidity"};
+    const char* why = editing >= TOO_WARM ? "It beeps and says so. It stays awake for this, so keep it on USB." : editing == HIGH_UP ? "Then the pressure reads like in the weather report. A map app knows it." : editing == FROM_CASE ? "It learns how much warmer the case is. Wait until the T-Embed was on for half an hour." : "Put a good thermometer next to the sensor and wait a while.";
     ui::text(g, Q[editing], SCREEN_W / 2, 30, col::text, 2, ui::C);
-    const String s = String(editV, editing == TEMP_FIX || editing == FROM_CASE ? 1 : 0), u = editing == HIGH_UP ? metric ? "m" : "ft" : editing == HUMID_FIX ? "%" : metric ? "C" : "F";
+    const String s = String(editV, inDegrees(editing) ? 1 : 0), u = editing == HIGH_UP ? metric ? "m" : "ft" : !inDegrees(editing) ? "%" : metric ? "C" : "F";
     g.setTextFont(6);
     const int w = g.textWidth(s), x = (SCREEN_W - w - 8 - ui::textW(g, u, 2)) / 2;
     large(g, s, x, 53, color);
@@ -790,7 +831,7 @@ struct RoomApp : App {
       case HEIGHT: heightDraw(g); ui::footer(g, "Pages", "Zero here", "Back", "Adjust"); break;
       case PLUGS: plugsDraw(g); ui::footer(g, "Pages", "Adjust"); break;
       case OPTIONS: opts.draw(g, color); ui::footer(g, "Choose", "Change"); return;
-      case EDIT: editDraw(g); ui::footer(g, "Change", "Keep", "Undo", "Forget"); return;
+      case EDIT: editDraw(g); ui::footer(g, "Change", "Keep", "Undo", editing >= TOO_WARM ? "Off" : "Forget"); return;
       case WIPE: ui::message(g, "Forget the whole history?", "Seven days of curves are gone then.\nCorrections and units stay.", col::bad); ui::footer(g, "", "Forget it", "No, go back"); return;
       default: return;
     }
@@ -799,7 +840,7 @@ struct RoomApp : App {
 
   // ---------------------------------------------------------------- commands
   const char* help() override {
-    return "now | history <temp|humidity|pressure|co2|light|inside> <hours, 1 to 168> | sensors | units <c|f> | correct <temp|humidity> <real value now, in C or %, or off> | height <metres above the sea|off> | zero | stream <seconds|off> | page <1-6> | clear yes";
+    return "now | history <temp|humidity|pressure|co2|light|inside> <hours, 1 to 168> | sensors | units <c|f> | correct <temp|humidity> <real value now, in C or %, or off> | height <metres above the sea|off> | warn <warm|cold|damp> <C, or %, or off> | zero | stream <seconds|off> | page <1-6> | clear yes";
   }
   static void put(JsonDocument& d, const char* k, float v, int digits) { if (!isnan(v)) d[k] = serialized(String(v, digits)); }
   void nowJson(JsonDocument& d) {  // always in C, %, hPa, ppm and lux. What nobody measures is left out
@@ -894,6 +935,17 @@ struct RoomApp : App {
       metres = args == "off" ? NAN : args.toFloat();
       saveOptions();
       d["ok"] = true;
+    } else if (verb == "warn" && (a == "warm" || a == "cold" || a == "damp") && b.length()) {
+      const float to = b == "off" ? NAN : b.toFloat();
+      if (a == "damp" ? to < 1 || to > 100 : to < -40 || to > 80) { cmd::error("that can't be right"); return true; }
+      (a == "warm" ? warm.hi : a == "cold" ? warm.lo : damp.hi) = to;
+      if (warm.lo > warm.hi - 1) (a == "warm" ? warm.lo : warm.hi) = NAN;
+      warm.out = damp.out = false;
+      saveOptions();
+      d["ok"] = true;
+      put(d, "warmerThanC", warm.hi, 1);
+      put(d, "colderThanC", warm.lo, 1);
+      put(d, "damperThan", damp.hi, 0);
     } else if (verb == "zero") {
       if (!has(PRESS)) { cmd::error("no pressure sensor is plugged in"); return true; }
       zero = quick.v;
@@ -924,7 +976,7 @@ struct RoomApp : App {
   // ---------------------------------------------------------------- invented data for pictures. The real history goes on afterwards
   struct Kept { float val[CHANNELS], shown, zero, lift, metres, humidFix, tempFix; bool metric, guess; Ch what; int span; } kept;
   bool demoPage(int n) {
-    constexpr int MAX = 13;
+    constexpr int MAX = 14;
     if (n < 1 || n > MAX) { cmd::error("demo 1 to " + String(MAX)); return true; }
     if (demo) endDemo();
     fakeLog = (Log*)heap_caps_malloc(sizeof(Log), MALLOC_CAP_SPIRAM);
@@ -969,14 +1021,14 @@ struct RoomApp : App {
     span = n == 4 ? 3 : 2;
     steps.clear();
     lift = zero = NAN;
-    static const Page P[] = {NOW, NOW, GRAPH, GRAPH, COMFORT, OUTLOOK, HEIGHT, PLUGS, PLUGS, OPTIONS, EDIT, NOW, OUTLOOK};
+    static const Page P[] = {NOW, NOW, GRAPH, GRAPH, COMFORT, OUTLOOK, HEIGHT, PLUGS, PLUGS, OPTIONS, EDIT, NOW, OUTLOOK, EDIT};
     page = P[n - 1];
     if (page == HEIGHT) {
       for (int i = 0; i < 150; i++) steps.push(i < 40 ? 0.1f * sinf(i) : i < 62 ? (i - 40) * 0.14f : i < 95 ? 3.05f + 0.1f * sinf(i) : i < 118 ? 3 + (i - 95) * 0.14f : 6.1f + 0.1f * sinf(i));
       shown = lift = steps.at(149);
     }
     if (page == OPTIONS) openOptions();
-    if (page == EDIT) { editing = TEMP_FIX; editV = 70.5f; }
+    if (page == EDIT) { editing = n == 14 ? TOO_WARM : TEMP_FIX; editV = n == 14 ? 78.5f : 70.5f; }
     if (!isOpen(this)) openApp(id);
     noteActivity();
     JsonDocument d;
@@ -1000,4 +1052,10 @@ struct RoomApp : App {
   }
 };
 }  // namespace
-App* roomApp() { static RoomApp a; return &a; }
+static RoomApp& theRoom() { static RoomApp a; return a; }
+App* roomApp() { return &theRoom(); }
+String roomGlance() {
+  const RoomApp& a = theRoom();
+  if (a.demo || !a.measured()) return "";
+  return String(lroundf(a.conv(TEMP, a.val[TEMP]))) + " " + a.unit(TEMP) + (a.has(HUMID) ? "  " + String(lroundf(a.val[HUMID])) + "%" : String());
+}
