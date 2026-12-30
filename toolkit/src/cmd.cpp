@@ -18,12 +18,13 @@ void remove(Client* c) {
   clients.erase(std::remove(clients.begin(), clients.end(), c), clients.end());
   free(c->seen);
   c->seen = nullptr;
+  if (asker == c) asker = nullptr;  // it left before the answer
 }
-static void onlyUtf8(String& text) {  // a browser hangs up on a text with a broken letter, and the name of a network can have any bytes
+static void onlyUtf8(String& text) {  // a browser hangs up on a text with a broken letter, and the name of a network can have any bytes. JSON has no bytes below 32
   uint8_t* s = (uint8_t*)text.begin();
   for (size_t i = 0, all = text.length(); i < all;) {
     const uint8_t a = s[i], b = i + 1 < all ? s[i + 1] : 0;
-    size_t n = a < 0x80 ? 1 : a >= 0xC2 && a < 0xE0 ? 2 : (a & 0xF0) == 0xE0 ? 3 : a >= 0xF0 && a < 0xF5 ? 4 : 0;
+    size_t n = a < 0x20 ? 0 : a < 0x80 ? 1 : a >= 0xC2 && a < 0xE0 ? 2 : (a & 0xF0) == 0xE0 ? 3 : a >= 0xF0 && a < 0xF5 ? 4 : 0;
     if ((a == 0xE0 && b < 0xA0) || (a == 0xED && b > 0x9F) || (a == 0xF0 && b < 0x90) || (a == 0xF4 && b > 0x8F) || i + n > all) n = 0;
     for (size_t k = 1; k < n; k++) if ((s[i + k] & 0xC0) != 0x80) n = 0;
     if (n) i += n;
@@ -183,6 +184,15 @@ static const char* const HELP[] = {
 constexpr size_t PIECE = 2400;  // fits one line as base64, for every kind of link
 static bool goodPath(const String& p) { return p.startsWith("/") && p.length() > 1 && p.length() < 60 && p.indexOf("..") < 0 && p.indexOf("//") < 0 && p.indexOf("/./") < 0 && !p.endsWith("/") && !p.endsWith("/."); }  // one file, one name
 
+static bool isNumber(const String& s) {
+  for (char c : s) if (!isdigit((uint8_t)c)) return false;
+  return s.length();
+}
+static bool hasKeys(String p) {  // also the .tmp that is left when the power goes while it is saved
+  if (p.endsWith(".tmp")) p.remove(p.length() - 4);
+  return p == "/tuya.json" || p == "/smart.json";
+}
+
 static void listFiles(JsonObject o, const String& dir) {
   File root = LittleFS.open(dir);
   for (File f = root.openNextFile(); f; f = root.openNextFile()) {
@@ -193,11 +203,12 @@ static void listFiles(JsonObject o, const String& dir) {
 }
 static void fileCommand(const String& args) {
   int a = args.indexOf(' '), b = args.indexOf(' ', a + 1);
-  String what = args.substring(0, a), path = args.substring(a + 1, b < 0 ? args.length() : b), rest = b < 0 ? String() : args.substring(b + 1);
+  String what = args.substring(0, a), path = args.substring(a + 1, b < 0 ? args.length() : b).c_str(), rest = b < 0 ? String() : args.substring(b + 1);
+  // c_str(): for the files a zero byte ends the name, so it has to end it here too
   if (a < 0 || !goodPath(path)) return error("file read|write|remove </path> ...");
   if (what == "remove") return LittleFS.remove(path) ? ok() : error("no file " + path);
   if (what == "read") {
-    if (path == "/tuya.json" || path == "/smart.json") return error("that file has keys in it, so it stays here");
+    if (hasKeys(path)) return error("that file has keys in it, so it stays here");
     File f = LittleFS.exists(path) ? LittleFS.open(path, "r") : File();
     if (!f || f.isDirectory()) return error("no file " + path);
     size_t from = max(0L, rest.toInt()), size = f.size();
@@ -210,12 +221,19 @@ static void fileCommand(const String& args) {
     int c = rest.indexOf(' ');
     size_t at = rest.toInt(), n = 0;
     static uint8_t buf[3072];
-    const char* b64 = c < 0 ? "" : rest.c_str() + c + 1;
-    if (mbedtls_base64_decode(buf, sizeof buf, &n, (const uint8_t*)b64, strlen(b64)) != 0) return error("that is not base64");
+    if (!isNumber(c < 0 ? rest : rest.substring(0, c))) return error("file write </path> <offset> <base64>");  // without this it would start the file again
+    String b64 = c < 0 ? String() : rest.substring(c + 1);
+    b64.trim();
+    // the decoder says nothing when the last group of four is not complete, and leaves it out
+    if (b64.length() % 4 || mbedtls_base64_decode(buf, sizeof buf, &n, (const uint8_t*)b64.c_str(), b64.length()) != 0) return error("that is not base64");
     if (LittleFS.totalBytes() - LittleFS.usedBytes() < n + 65536) return error("the storage is full");
+    if (at) {  // look first: opening it to write would make an empty file
+      File old = LittleFS.exists(path) ? LittleFS.open(path, "r") : File();
+      const size_t have = old ? old.size() : 0;
+      if (have != at) return error("next piece starts at " + String((unsigned)have));
+    }
     File f = LittleFS.open(path, at ? "a" : "w", true);
-    if (!f) return error("cannot write " + path);
-    if (f.size() != at) return error("next piece starts at " + String((unsigned)f.size()));
+    if (!f || f.isDirectory()) return error("cannot write " + path);
     if (f.write(buf, n) != n) return error("write failed");
     f.close();
     JsonDocument d;
@@ -236,6 +254,8 @@ static long offsetOf(const String& tz, time_t at) {  // seconds from world time
   const int days = l.tm_year != u.tm_year ? l.tm_year - u.tm_year : l.tm_yday - u.tm_yday;
   return days * 86400L + (l.tm_hour - u.tm_hour) * 3600L + (l.tm_min - u.tm_min) * 60L;
 }
+
+static bool goodZone(const String& tz) { return tz.length() && tz.length() < 64; }  // a long one would fill the memory for settings
 
 static bool parseColor(const String& s, uint32_t& rgb) {
   if (s.length() != 7 || s[0] != '#') return false;
@@ -306,6 +326,7 @@ static void handle(String line) {
     settimeofday(&tv, nullptr);
     if (s2 > 0) {
       const String tz = args.substring(s2 + 1);
+      if (!goodZone(tz)) return ok();
       // "<+11>-11" is what a phone sends when it does not know the rule of a place. If the clock shows the same with the zone that
       // was chosen, that one is better: it knows about summer time
       if (tz != settings.tz && !(tz.startsWith("<") && offsetOf(tz, t) == offsetOf(settings.tz, t))) { settings.tz = tz; saveSettings(); }
@@ -354,10 +375,10 @@ static void handle(String line) {
     if (s2 < 0) return error("set <name> <value>");
     const bool word = k == "flip" || k == "clicks" || k == "dim";
     if (word && (v == "on" || v == "off")) v = v == "on" ? "1" : "0";
-    if (k != "tz") {
-      bool number = v.length();
-      for (char c : v) number &= isdigit((uint8_t)c) != 0;
-      if (!number) return error("set " + k + " takes a number" + (word ? ", on or off" : ""));
+    if (k == "tz") {
+      if (v.length() && !goodZone(v)) return error("that is not a time zone");
+    } else {
+      if (!isNumber(v)) return error("set " + k + " takes a number" + (word ? ", on or off" : ""));
     }
     if (k == "bright") settings.brightness = constrain(v.toInt(), 1, 16);
     else if (k == "leds") settings.ledLevel = constrain(v.toInt(), 0, 255);
@@ -399,12 +420,12 @@ static void handle(String line) {
     if (what == "save" && s3 > 0) {
       String path = rest.substring(s3 + 1), why;
       File f = goodPath(path) && LittleFS.exists(path) ? LittleFS.open(path, "r") : File();
-      if (!f) return error("no file " + path);
+      if (!f || f.isDirectory()) return error("no file " + path);
       String source = f.readString();
       f.close();
       const String name = rest.substring(0, s3);
       const bool good = scripts::save(name, source, why);
-      if (path != "/apps/" + name + ".lua" && (good || path == "/new.lua")) LittleFS.remove(path);  // that one was only uploaded for this
+      if (!path.startsWith("/apps/") && (good || path == "/new.lua")) LittleFS.remove(path);  // that one was only uploaded for this
       return good ? ok() : error(why);
     }
     return error("script list, save <id> <path>, remove <id>");
@@ -453,17 +474,19 @@ bool usbPut(const void* data, size_t n) {
   return true;
 }
 struct UsbClient : cmd::Client {
-  void line(const String& s) override { if (usbPut(s.c_str(), s.length())) usbPut("\n", 1); }
+  bool cut = false;  // nobody was reading, so a line has no end yet. Without it the next answer would stick to that piece
+  bool begin() { return !cut || usbPut("\n", 1); }
+  void line(const String& s) override { cut = !(begin() && usbPut(s.c_str(), s.length()) && usbPut("\n", 1)); }
   void data(const String& head, const uint8_t* p, size_t n) override {
     String h = "#" + head + " ";
-    bool ok = usbPut(h.c_str(), h.length());
+    bool ok = begin() && usbPut(h.c_str(), h.length());
     static uint8_t out[1025];
     for (size_t i = 0; ok && i < n; i += 768) {
       size_t w = 0;
       mbedtls_base64_encode(out, sizeof out, &w, p + i, min<size_t>(768, n - i));
       ok = usbPut(out, w);
     }
-    usbPut("\n", 1);
+    cut = !(ok && usbPut("\n", 1));
   }
 } usbClient;
 }  // namespace

@@ -348,7 +348,7 @@ void powerOff();       // battery fully off (ship mode). Plug USB in to start ag
 // Replies are '>' + JSON, events '!' + JSON, and pictures or sound '#' + a short header + the bytes.
 namespace cmd {
 struct Client {
-  virtual ~Client() {}
+  virtual ~Client() { free(seen); }
   virtual void line(const String& s) = 0;                                  // no newline at the end
   virtual void data(const String& head, const uint8_t* p, size_t n) = 0;   // head without the '#'
   uint32_t heardAt = 0;

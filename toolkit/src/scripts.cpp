@@ -837,7 +837,7 @@ void begin() {
 bool save(const String& id, const String& source, String& error) {
   if (!goodId(id)) { error = "a script id is 1 to 20 of a-z, 0-9, - and _, starting with a letter"; return false; }
   for (App* a : apps) if (id == a->id) { error = "that id belongs to a built-in app"; return false; }
-  for (const char* w : {"ping", "help", "info", "shot", "shotd", "home", "restart", "sleep", "apps", "open", "key", "say", "beep", "light", "time", "type", "wifi", "link", "set", "i2c", "files", "file", "script", "ask", "answer"})
+  for (const char* w : {"ping", "help", "info", "shot", "shotd", "home", "restart", "sleep", "apps", "open", "key", "say", "beep", "light", "time", "type", "wifi", "link", "set", "i2c", "files", "file", "script", "ask", "answer", "toolong"})
     if (id == w) { error = "that id is a command. Pick another"; return false; }
   lua_State* L = luaL_newstate();
   if (!L) { error = "out of memory"; return false; }
