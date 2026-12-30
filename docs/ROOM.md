@@ -102,6 +102,7 @@ Download [`pc/room.html`](../pc/room.html) (the arrow at the top right of that p
   - The T-Embed takes the new version only when all of it arrived right. If the cable comes out before that, nothing has changed.
   - The new version has to run for 20 seconds. If it does not manage that, the old one comes back by itself.
   - It needs a T-Kit that knows this already. The first time, install it the way you did before.
+- When it connects, it sets the clock and the time zone of the T-Embed to those of the computer, as the phone page does. So the hours are right without Wi-Fi too.
 - Nothing leaves the computer. The page loads nothing from the internet and works without it.
 
 ## As a table on a computer

@@ -117,6 +117,7 @@ static void sendInfo() {
   JsonDocument d;
   d["name"] = FW_NAME;
   d["version"] = FW_VERSION;
+  d["made"] = cabled::made();
   d["uptime"] = millis() / 1000;
   d["app"] = currentApp() ? currentApp()->id : "home";
   d["title"] = currentApp() ? currentApp()->title : "Home";

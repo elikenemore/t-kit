@@ -24,7 +24,9 @@ bool from64(String b64, uint8_t* to, size_t room, size_t& n) {
 // prove itself then, as one that came from the phone.
 constexpr uint32_t PATIENCE = 30000;  // so long without a piece: the cable is out, or the page is closed
 constexpr size_t LEAST = 200000;
-static const char RUNS[] = FW_NAME " " FW_VERSION " for the T-Embed CC1101";  // pc/room.html looks for these words in a file, to know what it is
+#define MADE __DATE__ " " __TIME__
+static const char RUNS[] = FW_NAME " " FW_VERSION " for the T-Embed CC1101, made " MADE;  // pc/room.html looks for these words in a file, to know what it is
+const char* made() { return MADE; }
 static size_t total = 0, done = 0, lastAt = 0;  // total: 0 = none is coming. lastAt: where the last piece began
 static uint32_t heardAt = 0;
 

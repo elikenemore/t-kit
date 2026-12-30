@@ -1,5 +1,6 @@
 // Tests pc/room.html in a real browser, with the Room app of the firmware on the other end of a pretended cable.
 //   KEEP=/tmp/k tools/screens.sh && npm i playwright-core && node tools/room_page_test.mjs /tmp/k/screens CHROME [folder for pictures]
+// tools/room_page_test.sh does the same in parts side by side.
 import { spawn, spawnSync } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -10,6 +11,7 @@ import { crc32, deflateRawSync } from 'node:zlib'
 import { createRequire } from 'node:module'
 const { chromium } = createRequire(path.join(process.cwd(), 'x.js'))('playwright-core')
 const [, , device, chrome, out = 'shots/page'] = process.argv
+const part = n => !process.env.PART || process.env.PART.split(' ').includes(n)  // PART="live apps" runs only these, so several can run side by side: live apps update backup old table look paper math
 const page_ = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), '../pc/room.html')).href
 mkdirSync(out, { recursive: true })
 let bad = 0
@@ -50,7 +52,7 @@ async function open(options = {}, serial = true) {
 const text = (p, s) => p.locator(s).first().innerText()
 const shot = (p, n, full = true) => p.screenshot({ path: path.join(out, n + '.png'), fullPage: full })
 
-{ // connected
+if (part('live')) { // connected
   const p = await open()
   await shot(p, 'start')
   await p.click('#connect2')
@@ -66,6 +68,16 @@ const shot = (p, n, full = true) => p.screenshot({ path: path.join(out, n + '.pn
   check(r.n > 300 && r.live >= 3 && r.lo > 18.5 && r.hi < 23.5 && r.seaming < 15 * 60000, 'the day is there without holes: ' + JSON.stringify(r))
   check(/^Battery\n7\d\n%\nCharging, full in/.test(await p.locator('#charts .card').last().innerText()), 'the battery too: ' + (await p.locator('#charts .card').last().innerText()).replaceAll('\n', ' '))
   check(/°F/.test(await text(p, '#charts .card .now')), 'Fahrenheit here')
+  const clock = p.seen.find(l => l.startsWith('time ')), shown = await p.locator('#facts li', { hasText: /^Window/ }).innerText()
+  const open_ = await p.evaluate(() => { const l = log.points('tempC', Date.now() - DAY, Date.now()); let at = l[0].t, most = 0; for (let i = 15; i < l.length; i++) if (l[i - 15].v - l[i].v > most) { most = l[i - 15].v - l[i].v; at = l[i].t } return new Date(at).getHours() })
+  const said = /open from (\d+):\d\d(?: ([AP]M))? to \d+:\d\d ([AP]M)/.exec(shown), hour = said ? said[1] % 12 + ((said[2] || said[3]) === 'PM' ? 12 : 0) : -1
+  check(/^time \d{10} CST6CDT,M3\.2\.0,M11\.1\.0$/.test(clock) && Math.abs(clock.split(' ')[1] - Date.now() / 1000) < 60, 'sets the clock and the time zone: ' + clock)
+  check(Math.abs(hour - open_) <= 1 || Math.abs(hour - open_) >= 23, `the T-Embed and the graph mean the same hour: ${shown.replace('\n', ' ')} The graph falls at ${open_} o'clock`)
+  await p.evaluate(() => { window.real = Storage.prototype.setItem; Storage.prototype.setItem = () => { throw new Error('full') }; unkept = true; keep(); draw() })
+  check(/no space left/.test(await text(p, '#foot')), 'says when the browser has no room for more')
+  await p.evaluate(() => { Storage.prototype.setItem = window.real; keep(); draw() })
+  check(/keeps what it saw/.test(await text(p, '#foot')), 'and when it has again')
+  check(await text(p, '#say') === 'The clock of the T-Embed was wrong. It goes by this computer now.', 'says so when the clock was wrong')
   await shot(p, 'day')
   await p.hover('#charts .card svg >> nth=0', { position: { x: 300, y: 80 } })
   check((await text(p, '#tip')).split('\n').length >= 5, 'pointing shows all values at that time')
@@ -142,7 +154,7 @@ const shot = (p, n, full = true) => p.screenshot({ path: path.join(out, n + '.pn
   check(/busy/.test(await text(p, '#say')), 'a busy port is explained')
   await p.context().close()
 }
-{ // the apps that somebody made
+if (part('apps')) { // the apps that somebody made
   const p = await open()
   const told = (re, ms = 15000) => p.waitForFunction(s => new RegExp(s).test(document.querySelector('#mineSay').textContent), re, { timeout: ms }).then(() => true, async () => { console.log('      it says: ' + (await text(p, '#mineSay')) + ' / ' + (await p.innerText('#mineAdds')).replaceAll('\n', ' ')); return false })
   const has = () => p.evaluate(async () => (await usb.ask('script list')).scripts.map(a => a.id).join())
@@ -285,7 +297,7 @@ function image(version, size = 300000, more = {}) {
   b.set([0xe9, 1, 2, 0x4f]); b[12] = 9; b[23] = 1
   b.writeUInt32LE(b.length - 32 - 32 - 16, 28)
   b.set([0x32, 0x54, 0xcd, 0xab], 32)
-  b.write(more.old ? 'T-Kit\0' + 'for the T-Embed CC1101\0' : more.other ? 'Some other firmware\0' : `T-Kit ${version} for the T-Embed CC1101\0`, 5000, 'latin1')
+  b.write(more.old ? 'T-Kit\0' + 'for the T-Embed CC1101\0' : more.other ? 'Some other firmware\0' : `T-Kit ${version} for the T-Embed CC1101${more.made ? ', made ' + more.made : ''}\0`, 5000, 'latin1')
   return b
 }
 function zip(name, data, how = 8) {
@@ -295,7 +307,7 @@ function zip(name, data, how = 8) {
   e.writeUInt32LE(0x06054b50); e.writeUInt16LE(1, 10); e.writeUInt32LE(46 + n.length, 12); e.writeUInt32LE(30 + n.length + part.length, 16)
   return Buffer.concat([l, n, part, c, n, e])
 }
-{ // a new version
+if (part('update')) { // a new version
   const p = await open(), live = () => p.waitForFunction(() => document.querySelector('#state span').textContent === 'Live', null, { timeout: 20000 })
   const told = (re, ms = 30000) => p.waitForFunction(s => new RegExp(s).test(document.querySelector('#freshSay').textContent), re, { timeout: ms }).then(() => true, async () => { console.log('      it says: ' + await text(p, '#freshSay')); return false })
   const pick = (name, b) => p.setInputFiles('#freshFile', { name, mimeType: 'application/octet-stream', buffer: b }), idle = () => p.waitForFunction(() => !sending && !working)
@@ -305,8 +317,9 @@ function zip(name, data, how = 8) {
   await live()
   await p.click('#freshOpen')
   await p.waitForFunction(() => /runs on it now/.test(document.querySelector('#freshNow').textContent))
-  const first = (await p.evaluate(() => usb.ask('info'))).version
-  check(await text(p, '#freshNow') === `Version ${first} runs on it now.` && !await p.isVisible('#freshGo') && await p.evaluate(() => document.activeElement.id) === 'freshName', 'update: says which version it has')
+  const about = await p.evaluate(() => usb.ask('info')), first = about.version, d_ = new Date(about.made + ' UTC'), here = o => d_.toLocaleString('en-US', { timeZone: 'America/Chicago', ...o })
+  const made = { month: here({ month: 'long' }), day: here({ day: 'numeric' }), time: here({ hour: 'numeric', minute: '2-digit' }) }
+  check(await text(p, '#freshNow') === `Version ${first}, made ${made.month} ${made.day} at ${made.time}, runs on it now.` && !await p.isVisible('#freshGo') && await p.evaluate(() => document.activeElement.id) === 'freshName', 'update: says which version it has')
   await shot(p, 'update')
   const good = image('2.6.0'), chip = image('2.6.0'), full = image('2.6.0'), cut = good.subarray(0, 250000)
   chip[12] = 5; full[32] = 0; full.set([0xaa, 0x50], 0x8000)
@@ -322,6 +335,10 @@ function zip(name, data, how = 8) {
   check(await told('older version than the one on it', 5000) && await text(p, '#freshGo') === 'Install 2.0.9', 'update: an older one')
   await pick('old.bin', image(first))
   check(await told('the same number', 5000), 'update: the same one')
+  for (const [made, re] of [[about.made, 'the one on it already'], ['Feb  3 2025 08:09:10', 'made February 3 at 2:09 AM\\. The one on it was made later'], ['Feb  3 2035 08:09:10', 'made February 3 at 2:09 AM\\. It takes']]) {
+    await pick('firmware.bin', image(first, 300000, { made }))
+    check(await told(re, 5000), 'update: the same number, but ' + await text(p, '#freshSay'))
+  }
   for (const how of [0, 8]) { await pick('firmware.zip', zip('dist/firmware.bin', good, how)); check(await told('^firmware.zip is T-Kit 2.6.0\\. It takes', 5000) && await p.evaluate(() => fresh.sum) === createHash('md5').update(good).digest('hex'), 'update: out of a zip, ' + (how ? 'packed' : 'as it is')) }
   await pick('firmware.bin', good)
   check(await told('^firmware.bin is T-Kit 2.6.0\\. It takes about a minute\\. Don\'t pull', 5000) && await p.evaluate(() => document.activeElement.id) === 'freshGo', 'update: a good file: ' + await text(p, '#freshSay'))
@@ -351,7 +368,7 @@ function zip(name, data, how = 8) {
   await shot(p, 'update_started')
   p.hit = () => null
   p.fast()
-  check(await told('^Done\\. Version 2.6.0 runs now') && await text(p, '#freshNow') === 'Version 2.6.0 runs on it now.', 'update: done')
+  check(await told('^Done\\. Version 2.6.0, made .*, runs now') && /^Version 2.6.0, made .* runs on it now\.$/.test(await text(p, '#freshNow')), 'update: done')
   await idle()
   check((await p.evaluate(() => usb.ask('info'))).slot === 'app1' && await p.isVisible('#charts .card') && await p.evaluate(() => usb.ask('room history temp 24')).then(r => r.values.filter(v => v != null).length > 600), 'update: the history is still there')
   await shot(p, 'update_done')
@@ -362,7 +379,7 @@ function zip(name, data, how = 8) {
   await p.click('#freshGo')
   check(await told('^Version 2.7.0 started', 40000), 'update: it was away for a moment: ' + await text(p, '#freshSay'))
   p.fast()
-  check(await told('^Done\\. Version 2.7.0 runs now') && await p.evaluate(() => document.querySelector('#say').hidden), 'update: connected again by itself')
+  check(await told('^Done\\. Version 2.7.0, made .*, runs now') && await p.evaluate(() => document.querySelector('#say').hidden), 'update: connected again by itself')
   await idle()
   p.hit = () => null
   // one that does not start: the old one comes back
@@ -404,7 +421,7 @@ function zip(name, data, how = 8) {
   await p.click('#freshGo')
   check(await told('^Version 3.0.0 started', 40000), 'update: then goes on')
   p.fast()
-  check(await told('^Done\\. Version 3.0.0 runs now'), 'update: done after all')
+  check(await told('^Done\\. Version 3.0.0, made .*, runs now'), 'update: done after all')
   await idle()
   await p.evaluate(() => { beat = 20 })
   p.hit = l => l === 'update end' ? (p.evaluate(() => { known = false; unplug() }), '') : null
@@ -418,7 +435,7 @@ function zip(name, data, how = 8) {
   check(!await p.isVisible('#fresh') && await p.evaluate(() => document.activeElement.id) === 'connect', 'update: closes')
   await p.context().close()
 }
-{ // a backup of everything
+if (part('backup')) { // a backup of everything
   const p = await open(), live = () => p.waitForFunction(() => document.querySelector('#state span').textContent === 'Live', null, { timeout: 20000 }), idle = () => p.waitForFunction(() => !working, null, { timeout: 60000 })
   const told = (re, ms = 30000) => p.waitForFunction(s => new RegExp(s).test(document.querySelector('#mineSay').textContent), re, { timeout: ms }).then(() => true, async () => { console.log('      it says: ' + await text(p, '#mineSay')); return false })
   const ask = l => p.evaluate(l => usb.ask(l), l), put64 = (path, s) => ask(`file write ${path} 0 ${Buffer.from(s).toString('base64')}`)
@@ -491,7 +508,7 @@ function zip(name, data, how = 8) {
   await idle()
   await p.context().close()
 }
-{ // older firmware
+if (part('old')) { // older firmware
   const p = await open()
   p.hit = l => /^(room|battery)/.test(l) ? '>{"error":"unknown command, try help"}\r\n' : null
   await p.click('#connect2')
@@ -499,7 +516,7 @@ function zip(name, data, how = 8) {
   check(/older version/.test(await text(p, '#say')), 'an older firmware is explained')
   await p.context().close()
 }
-{ // another browser, a saved table, a phone
+if (part('table')) { // another browser, a saved table, a phone
   const p = await open({ viewport: { width: 390, height: 800 }, colorScheme: 'dark' }, false)
   await p.click('#connect2')
   check(/Chrome or Edge/.test(await text(p, '#say')), 'a browser without USB is explained')
@@ -521,7 +538,7 @@ function zip(name, data, how = 8) {
   check(/not a table/.test(await text(p, '#say')), 'another table is refused')
   await p.context().close()
 }
-for (const colorScheme of ['light', 'dark']) { // a look around
+if (part('look')) for (const colorScheme of ['light', 'dark']) { // a look around
   const p = await open({ colorScheme }, false)
   await p.click('#demo')
   await p.waitForTimeout(400)
@@ -547,7 +564,7 @@ for (const colorScheme of ['light', 'dark']) { // a look around
   await shot(p, 'hours_' + colorScheme)
   await p.context().close()
 }
-for (const [name, colorScheme, format, span, width, more] of [['letter', 'dark', 'Letter', '24 hours', 1280], ['a4', 'light', 'A4', '7 days', 420], ['month', 'dark', 'A4', '30 days', 1500], ['compare', 'light', 'Letter', '24 hours', 900, '#compare']]) { // on paper
+if (part('paper')) for (const [name, colorScheme, format, span, width, more] of [['letter', 'dark', 'Letter', '24 hours', 1280], ['a4', 'light', 'A4', '7 days', 420], ['month', 'dark', 'A4', '30 days', 1500], ['compare', 'light', 'Letter', '24 hours', 900, '#compare']]) { // on paper
   const p = await open({ colorScheme, viewport: { width, height: 900 } }, false)
   await p.click('#demo')
   await p.click(`#ranges >> text="${span}"`)
@@ -575,7 +592,7 @@ for (const [name, colorScheme, format, span, width, more] of [['letter', 'dark',
   check(await p.evaluate(() => window.printed) && !(await p.isVisible('#title')), 'and there is a button for it')
   await p.context().close()
 }
-{ // the reckoning
+if (part('math')) { // the reckoning
   const p = await open({}, false)
   const r = await p.evaluate(() => {
     const t0 = new Date(2026, 11, 30, 8).getTime(), l = [], at = m => t0 + m * MIN

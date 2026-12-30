@@ -409,10 +409,11 @@ function firmwareOf(b) {
   let at = 24
   for (let i = 0; i < b[1] && at + 8 <= b.length; i++) at += 8 + v.getUint32(at + 4, true)
   if (at + 1 + (b[23] ? 32 : 0) > b.length || b.length < 200000) return { error: 'That file is not complete. Download it again.' }
-  const text = new TextDecoder('latin1').decode(b), m = /T-Kit (\d[\w.-]{0,20}) for the T-Embed CC1101/.exec(text)
-  if (m) return { version: m[1] }
+  const text = new TextDecoder('latin1').decode(b), m = /T-Kit (\d[\w.-]{0,20}) for the T-Embed CC1101(?:, made (\w{3} [ \d]\d \d{4} \d\d:\d\d:\d\d))?/.exec(text)
+  if (m) return { version: m[1], made: m[2] || '' }
   return text.includes('T-Kit') && text.includes('for the T-Embed CC1101') ? { version: '' } : { error: 'That is a firmware, but not T-Kit. It was not sent.' }  // in 2.5.1 the two stood apart
 }
+const madeOf = s => { const t = Date.parse(s + ' UTC'); return s && isFinite(t) ? `, made ${new Date(t).toLocaleString('en-US', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : '' }  // versions between two releases have the same number
 function newer(a, b) { const p = s => s.split('.').map(x => parseInt(x) || 0), x = p(a), y = p(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); return 0 }  // above 0: a is newer
 // firmware.bin out of a zip, or null
 async function unzip(b) {
@@ -677,6 +678,8 @@ async function join(port) {  // 'old': it answers, but it is too old for this pa
     tell(/unknown/i.test(first.error) ? 'This T-Embed has an older version without the Room app. Install the new firmware first.' : first.error + '. Unplug it, plug it in again and press Connect.', true)
     return /unknown/i.test(first.error) ? 'old' : undefined
   }
+  await setClock(mine)
+  if (usb !== mine) return
   await battery()
   got(first)
   $('#start').hidden = true
@@ -690,6 +693,23 @@ async function join(port) {  // 'old': it answers, but it is too old for this pa
   setState(s.error ? 'Connected' : 'Live', 'on')
   if (!$('#mine').hidden) loadApps()
   timers = [setInterval(() => mine.ask('ping'), 5000), setInterval(battery, 30000), setInterval(history, 10 * MIN), setInterval(() => { if (usb && Date.now() - nowAt > 12000) mine.ask('room stream 2') }, 6000)]  // it stops sending when it was restarted or nobody spoke to it
+}
+// The T-Embed only knows the time from a network, a phone or from here. Without it "last night" and the window would be at a wrong hour.
+function zone() {  // the way it wants it, as the phone page does it: with the rules for summer time in North America and Europe
+  const y = new Date().getFullYear(), w = -new Date(y, 0, 1).getTimezoneOffset(), s = -new Date(y, 6, 1).getTimezoneOffset(), n = Intl.DateTimeFormat().resolvedOptions().timeZone || ''
+  const f = m => { const a = Math.abs(m); return (m > 0 ? '-' : '') + Math.floor(a / 60) + (a % 60 ? ':' + String(a % 60).padStart(2, '0') : '') }
+  const k = { '-240': 'A', '-300': 'E', '-360': 'C', '-420': 'M', '-480': 'P', '-540': 'AK' }[w]
+  if (s > w && k && n.startsWith('America/')) return `${k}ST${f(w)}${k}DT,M3.2.0,M11.1.0`
+  const e = { 0: 'GMT0BST,M3.5.0/1,M10.5.0', 60: 'CET-1CEST,M3.5.0,M10.5.0/3', 120: 'EET-2EEST,M3.5.0/3,M10.5.0/4' }[w]
+  if (s > w && e && n.startsWith('Europe/')) return e
+  if (w === s && !w) return 'UTC0'
+  const m = -new Date().getTimezoneOffset(), a = Math.abs(m)  // it keeps the zone it has when that one shows the same time
+  return `<${m < 0 ? '-' : '+'}${String(Math.floor(a / 60)).padStart(2, '0')}${a % 60 ? String(a % 60).padStart(2, '0') : ''}>${f(m)}`
+}
+async function setClock(u) {
+  const i = await u.ask('info'), off = i.time - Date.now() / 1000
+  await u.ask(`time ${Math.round(Date.now() / 1000)} ${zone()}`)
+  if (Math.abs(off) > 90) tell('The clock of the T-Embed was wrong. It goes by this computer now.')
 }
 async function leave() { const u = usb; usb = null; stopTimers(); keep(); if (u) await u.close(); setState('Not connected'); buttons() }
 function stopTimers() { timers.forEach(clearInterval); timers = [] }
@@ -722,12 +742,13 @@ function batteryMore(b) {  // what the battery chip says about itself
 }
 function got(d) { if (batt && Date.now() - batt.at < 70000) d.battery = batt.percent; now = d; nowAt = Date.now(); log.add(nowAt, d); unkept = true }
 // The seven days that the device remembers stay in this browser, so over time it is a year
+let full = false  // the browser has no room left for it
 function keep() {
   if (invented || end || !unkept) return
   const old = Math.floor((Date.now() - 366 * DAY) / (15 * MIN))
   for (const k of KINDS) for (const s of log.coarse[k.key].keys()) if (s < old) log.coarse[k.key].delete(s)
   for (const k of KINDS) for (const t of log.days[k.key].keys()) if (t < Date.now() - 366 * DAY) log.days[k.key].delete(t)
-  if (store.set('past', log.keep()) && store.set('days', log.keepDays())) unkept = false
+  if (store.set('past', log.keep()) && store.set('days', log.keepDays())) { unkept = false; full = false } else full = true
 }
 
 function buttons() { for (const b of [$('#connect'), $('#connect2')]) b.textContent = usb ? 'Disconnect' : 'Connect'; $('#connect').hidden = !usb && !$('#start').hidden; $('#check').hidden = $('#mineOpen').hidden = $('#freshOpen').hidden = !usb; lockApps(); lockFresh() }
@@ -896,7 +917,7 @@ function paint() {
   hours24()
   $('#facts').replaceChildren(...[...(usb && !end && range >= HOUR && lastNight ? [nightWords(lastNight, f)] : []), ...facts(log, from, to, fresh ? now : null, f, usb && !end ? windowTold(openNews, f) : undefined)].map(x => { const l = el('li'); l.append(el('b', x.name), x.text); return l }))
   const old = log.oldest()
-  $('#foot').textContent = invented ? 'These readings are invented. Connect a T-Embed to see real ones.' : (end ? 'From a saved table. ' : 'This browser keeps what it saw here for a year, and sends nothing anywhere. ') + (isFinite(old) ? `The oldest value is from ${new Date(old).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}.` : '')
+  $('#foot').textContent = invented ? 'These readings are invented. Connect a T-Embed to see real ones.' : (end ? 'From a saved table. ' : full ? 'This browser has no space left to remember more. Save as CSV keeps what is here. ' : 'This browser keeps what it saw here for a year, and sends nothing anywhere. ') + (isFinite(old) ? `The oldest value is from ${new Date(old).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}.` : '')
   if (paper) {
     const day = t => new Date(t).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: range > 8 * DAY ? 'numeric' : undefined, hour: range > 8 * DAY ? undefined : 'numeric', minute: range > 8 * DAY ? undefined : '2-digit' })
     $('#title h2').textContent = 'Room, ' + (end ? '' : 'the last ') + (end ? RANGES.find(r => r[1] === range)[0] : rangeName(range))
@@ -952,7 +973,7 @@ async function checkup() {
   const a = await u.ask('info')
   if (a.error) add(false, 'It does not answer: ' + a.error)
   else {
-    add(true, `Version ${a.version}, on for ${hours((a.uptime || 0) * 1000)}`)
+    add(true, `Version ${a.version}${madeOf(a.made)}, on for ${hours((a.uptime || 0) * 1000)}`)
     if (RESET[a.reset]) add(![4, 5, 6, 7, 9].includes(a.reset), 'The last start came from ' + RESET[a.reset])
     const b = a.battery || {}
     add(!!b.ok, b.ok ? `Battery chip: ${b.percent}%, ${b.mv} mV, ${b.ma} mA, ${b.tempC} °C inside` : 'The battery chip does not answer')
@@ -1348,7 +1369,7 @@ function lockFresh() {
   if (!usb && !sending) $('#freshNow').textContent = 'The T-Embed isn\'t connected. Plug it in and press Connect.'
   else if (usb && /isn't connected/.test($('#freshNow').textContent)) runsNow()
 }
-async function runsNow() { const u = usb, i = await u?.ask('info'); if (u && usb === u) $('#freshNow').textContent = i.version ? `Version ${i.version} runs on it now.` : ''; return i }
+async function runsNow() { const u = usb, i = await u?.ask('info'); if (u && usb === u) $('#freshNow').textContent = i.version ? `Version ${i.version}${madeOf(i.made)}${i.made ? ',' : ''} runs on it now.` : ''; return i }
 function openFresh() {
   $('#fresh').hidden = false
   lockFresh()
@@ -1368,7 +1389,7 @@ async function pickFresh(file) {
   else {
     fresh = { b, sum: md5(b), version: w.version }
     const order = w.version && i.version ? newer(w.version, i.version) : 1
-    sayFresh(`${words(file.name, 60)} is T-Kit${w.version ? ' ' + w.version : ', an older one'}. ` + (!w.version || order < 0 ? 'That is an older version than the one on it, and it may not be able to do this again from here. ' : order === 0 ? 'It has the same number as the one on it now. ' : '') + 'It takes about a minute. Don\'t pull the cable out meanwhile.')
+    sayFresh(`${words(file.name, 60)} is T-Kit${w.version ? ' ' + w.version + madeOf(w.made) : ', an older one'}. ` + (!w.version || order < 0 ? 'That is an older version than the one on it, and it may not be able to do this again from here. ' : order === 0 ? w.made && w.made === i.made ? 'That is the one on it already. ' : Date.parse(w.made) < Date.parse(i.made) ? 'The one on it was made later. ' : w.made ? '' : 'It has the same number as the one on it now. ' : '') + 'It takes about a minute. Don\'t pull the cable out meanwhile.')
   }
   $('#freshGo').textContent = w.version ? `Install ${w.version}` : 'Install it'
   lockFresh()
@@ -1456,7 +1477,7 @@ async function installFresh() {
     if (!i) oops('The new version is on it, but the T-Embed didn\'t come back here. Look at its screen. If it runs, press Connect. If the screen stays dark for a minute, unplug it and plug it in again.')
     if (i.old) sayFresh('It restarted with an older version that this page can\'t talk to.', 'bad')
     else if (i.slot === was.slot) sayFresh(`The new version did not start well, so the T-Embed went back to ${i.version} by itself. Nothing is lost.`, 'bad')
-    else sayFresh(`Done. Version ${i.version} runs now.`, 'good')
+    else sayFresh(`Done. Version ${i.version}${madeOf(i.made)}${i.made ? ',' : ''} runs now.`, 'good')
     fresh = null
   } catch (e) {
     if (!(e instanceof Oops)) console.error(e)

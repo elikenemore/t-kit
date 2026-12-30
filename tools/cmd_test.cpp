@@ -692,7 +692,7 @@ static void updateTests() {
   power.usb = false, power.percent = 19;
   expect(beginLine(s), ERR + "the battery is too low");
   power.percent = 20;
-  expect(beginLine(s), ">{\"size\":0,\"runs\":\"T-Kit " FW_VERSION " for the T-Embed CC1101\"}");
+  expect(beginLine(s), ">{\"size\":0,\"runs\":\"T-Kit " FW_VERSION " for the T-Embed CC1101, made " + std::string(cabled::made()) + "\"}");
   ask("update stop");
   power.usb = true, power.percent = 3;
   expect(beginLine(s), ">{\"size\":0");

@@ -932,7 +932,7 @@ static void talkGoOn() {
 }
 static void talkInfo() {
   JsonDocument d;
-  d["version"] = version, d["app"] = current ? current->id : "home", d["uptime"] = ms / 1000, d["fps"] = current ? current->fps() : 30;
+  d["version"] = version, d["made"] = cabled::made(), d["app"] = current ? current->id : "home", d["uptime"] = ms / 1000, d["time"] = (long)time(nullptr), d["fps"] = current ? current->fps() : 30;
   d["heap"] = 141000, d["heapMin"] = 98000, d["stack"] = 3120, d["fsUsed"] = 421888, d["fsTotal"] = 3604480, d["reset"] = restarts ? 3 : 1, d["slot"] = esp_ota_get_running_partition()->label;
   JsonObject b = d["battery"].to<JsonObject>(), s = d["settings"].to<JsonObject>();
   b["ok"] = true, b["percent"] = 71, b["mv"] = 4020, b["ma"] = 420, b["tempC"] = 31;
@@ -979,6 +979,7 @@ static int talk(bool again) {
       const std::string s = l;
       const size_t a = s.find(' '), b = s.find(' ', a + 1);
       const std::string verb = s.substr(0, a), what = a == std::string::npos ? "" : s.substr(a + 1, b == std::string::npos ? b : b - a - 1), rest = b == std::string::npos ? "" : s.substr(b + 1);
+      if (verb == "time") { settings.tz = String(rest); setenv("TZ", rest.c_str(), 1); tzset(); wall = atol(what.c_str()) - ms / 1000; cmd::ok(); fflush(stdout); continue; }
       if (verb == "update") { cabled::update(a == std::string::npos ? "" : s.substr(a + 1)); fflush(stdout); continue; }
       if (verb == "file" && what == "restore") { cabled::restore(rest); fflush(stdout); continue; }
       if (verb == "files") { JsonDocument d; JsonObject o = d["files"].to<JsonObject>(); for (auto& f : disk) o[String(f.first)] = f.second.size(); cmd::reply(d); fflush(stdout); continue; }

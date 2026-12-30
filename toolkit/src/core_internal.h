@@ -26,6 +26,7 @@ void update(const String& args);   // the command "update": a new version, piece
 int updating();                    // percent of it, -1 = none
 void poll();                       // gives up when no more pieces come
 void restore(const String& names); // "file restore": saved files that come back with the next start
+const char* made();                // when this version was built, as the compiler writes it
 void takeBack();                   // that next start. Before any app reads a file
 bool from64(String b64, uint8_t* to, size_t room, size_t& n);  // base64 to bytes. false = it is damaged
 bool isNumber(const String& s);
