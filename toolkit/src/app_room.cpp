@@ -236,6 +236,21 @@ struct RoomApp : App {
     if (!isnan(damp.hi)) j["tooDamp"] = damp.hi;
     if (!store::save("/room.json", j)) ui::toast("Could not save", col::bad);
   }
+  // Is this file complete, and from a version that keeps it in the same form? Then it is in *to
+  template <class T>
+  static bool whole(File& f, T* to, uint32_t magic) {
+    return f && f.size() == sizeof(T) && f.read((uint8_t*)to, sizeof(T)) == sizeof(T) && to->magic == magic && to->size == sizeof(T) && to->sum == to->check();
+  }
+  template <class T>
+  static bool wholeFile(const char* path, uint32_t magic) {
+    T* t = (T*)heap_caps_malloc(sizeof(T), MALLOC_CAP_SPIRAM);
+    File f = t && LittleFS.exists(path) ? LittleFS.open(path, "r") : File();
+    const bool good = whole(f, t, magic);
+    if (f) f.close();
+    free(t);
+    return good;
+  }
+  static bool goodFile(const char* path, bool ofYear) { return ofYear ? wholeFile<Year>(path, YEAR_MAGIC) : wholeFile<Log>(path, MAGIC); }
   bool ready() {
     if (log) return true;
     if (tried) return false;
@@ -252,7 +267,7 @@ struct RoomApp : App {
     esp_register_shutdown_handler([] { roomApp()->sleeping(); });  // every restart on purpose comes past here, an update too
     if (LittleFS.exists("/room.tmp")) LittleFS.remove("/room.tmp");  // the power went while it was saving. The one before is whole
     File f = LittleFS.exists("/room.bin") ? LittleFS.open("/room.bin", "r") : File();
-    const bool good = f && f.size() == sizeof(Log) && f.read((uint8_t*)log, sizeof(Log)) == sizeof(Log) && log->magic == MAGIC && log->size == sizeof(Log) && log->sum == log->check();
+    const bool good = whole(f, log, MAGIC);
     if (f) f.close();
     if (!good) { log->day.clear(now); log->week.clear(now); return true; }
     offSince = log->offSince;
@@ -397,7 +412,7 @@ struct RoomApp : App {
     if (!year) return;
     if (LittleFS.exists("/year.tmp")) LittleFS.remove("/year.tmp");
     File f = LittleFS.exists("/year.bin") ? LittleFS.open("/year.bin", "r") : File();
-    const bool good = f && f.size() == sizeof(Year) && f.read((uint8_t*)year, sizeof(Year)) == sizeof(Year) && year->magic == YEAR_MAGIC && year->size == sizeof(Year) && year->sum == year->check();
+    const bool good = whole(f, year, YEAR_MAGIC);
     if (f) f.close();
     if (!good) year->clear();
   }
@@ -1654,4 +1669,5 @@ String roomGlance(bool brief) {
 uint32_t roomPeekEvery() { return theRoom().peekEvery(); }
 void roomPeek() { theRoom().peek(); }
 void roomPeekFailed() { theRoom().peekFailed(); }
+bool roomFileGood(const char* path, bool year) { return RoomApp::goodFile(path, year); }
 float roomLux() { return theRoom().lux(); }

@@ -12,6 +12,8 @@
 namespace cmd {
 static std::vector<Client*> clients;
 static Client* asker = nullptr;
+static Client* wired = nullptr;  // the computer on the USB cable
+using cabled::isNumber;
 
 void add(Client* c) { clients.push_back(c); }
 void remove(Client* c) {
@@ -176,18 +178,16 @@ static const char* const HELP[] = {
     "time <unix seconds> [posix tz]", "set <bright|leds|volume|sleep|flip|clicks|dim|tz> <value>",
     "wifi scan", "wifi list", "wifi <ssid><TAB><password>[<TAB><user name>]", "wifi forget", "link status", "link <off|home|hotspot|bluetooth>", "link new (new access code)",
     "files", "file read <path> [offset]", "file write <path> <offset> <base64>", "file remove <path>",
+    "file restore <name> ... (over USB: takes over NAME.new and restarts)", "update begin <size> <md5>", "update <offset> <base64>", "update <end|stop> (a new version, only over USB)",
     "ask <text> (Claude, through the T-Kit helper on a computer)",
     "script list", "script save <id> <path of an uploaded file>", "script remove <id>",
     "i2c", "restart", "sleep [seconds]", "<app> <command> ...  (see apps)"};
 
 // ---------------------------------------------------------------- files
+static const char* const ONLY_USB = "that only works over the USB cable";
 constexpr size_t PIECE = 2400;  // fits one line as base64, for every kind of link
 static bool goodPath(const String& p) { return p.startsWith("/") && p.length() > 1 && p.length() < 60 && p.indexOf("..") < 0 && p.indexOf("//") < 0 && p.indexOf("/./") < 0 && !p.endsWith("/") && !p.endsWith("/."); }  // one file, one name
 
-static bool isNumber(const String& s) {
-  for (char c : s) if (!isdigit((uint8_t)c)) return false;
-  return s.length();
-}
 static bool hasKeys(String p) {  // also the .tmp that is left when the power goes while it is saved
   if (p.endsWith(".tmp")) p.remove(p.length() - 4);
   return p == "/tuya.json" || p == "/smart.json";
@@ -202,6 +202,7 @@ static void listFiles(JsonObject o, const String& dir) {
   }
 }
 static void fileCommand(const String& args) {
+  if (args == "restore" || args.startsWith("restore ")) return asker == wired ? cabled::restore(args.substring(8)) : error(ONLY_USB);
   int a = args.indexOf(' '), b = args.indexOf(' ', a + 1);
   String what = args.substring(0, a), path = args.substring(a + 1, b < 0 ? args.length() : b).c_str(), rest = b < 0 ? String() : args.substring(b + 1);
   // c_str(): for the files a zero byte ends the name, so it has to end it here too
@@ -222,10 +223,7 @@ static void fileCommand(const String& args) {
     size_t at = rest.toInt(), n = 0;
     static uint8_t buf[3072];
     if (!isNumber(c < 0 ? rest : rest.substring(0, c))) return error("file write </path> <offset> <base64>");  // without this it would start the file again
-    String b64 = c < 0 ? String() : rest.substring(c + 1);
-    b64.trim();
-    // the decoder says nothing when the last group of four is not complete, and leaves it out
-    if (b64.length() % 4 || mbedtls_base64_decode(buf, sizeof buf, &n, (const uint8_t*)b64.c_str(), b64.length()) != 0) return error("that is not base64");
+    if (!cabled::from64(c < 0 ? String() : rest.substring(c + 1), buf, sizeof buf, n)) return error("that is not base64");
     if (LittleFS.totalBytes() - LittleFS.usedBytes() < n + 65536) return error("the storage is full");
     if (at) {  // look first: opening it to write would make an empty file
       File old = LittleFS.exists(path) ? LittleFS.open(path, "r") : File();
@@ -407,6 +405,7 @@ static void handle(String line) {
     return reply(d);
   }
   if (verb == "file") return fileCommand(args);
+  if (verb == "update") return asker == wired ? cabled::update(args) : error(ONLY_USB);  // not from the phone, a script or Bluetooth
   if (verb == "script") {
     int s2 = args.indexOf(' ');
     String what = args.substring(0, s2), rest = s2 < 0 ? String() : args.substring(s2 + 1);
@@ -494,7 +493,8 @@ struct UsbClient : cmd::Client {
 
 void usbPoll() {
   static bool added = false;
-  if (!added) { added = true; cmd::add(&usbClient); }
+  if (!added) { added = true; cmd::add(&usbClient); cmd::wired = &usbClient; }
+  cabled::poll();
   // A message that fills the last 64-byte USB packet is only delivered once an empty packet follows it.
   static uint32_t flushedAt = 0;
   if (usbClient.here() && millis() - flushedAt >= 20) {

@@ -2,7 +2,7 @@
 
 An app is one Lua 5.4 file, `/apps/<id>.lua` on the device. It starts within a second of being saved. Nothing is compiled, and an error only stops the app: the screen shows what happened and in which line.
 
-Put it there with Claude (`save_app`), with the phone page (Apps > New app), or over USB (`tools/tk.py`). Without any tool, open [`pc/room.html`](../pc/room.html) in Chrome or Edge, press Connect and then **Apps you made**, and drop the .lua file there. A longer example is [`examples/focus.lua`](../examples/focus.lua).
+Put it there with Claude (`save_app`), with the phone page (Apps > New app), or over USB (`tools/tk.py`). Without any tool, open [`pc/room.html`](../pc/room.html) in Chrome or Edge, press Connect and then **Apps and backup**, and drop the .lua file there. A longer example is [`examples/focus.lua`](../examples/focus.lua).
 
 ```lua
 -- title: Tea timer

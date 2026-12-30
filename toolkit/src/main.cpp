@@ -54,6 +54,7 @@ static void bootScreen(float part) {
 void setup() {
   const bool good = peekBoot();
   coreBegin();
+  cabled::takeBack();
   shelve(SIGNALS, {rfApp(), sensorsApp(), wifiApp(), bleApp(), irApp(), nfcApp()});
   shelve(CONNECT, {guestApp(), extenderApp(), claudeApp(), linkApp(), smartApp(), createApp(), knobApp()});
   shelve(TOOLS, {roomApp(), soundApp(), clockApp(), batteryApp(), settingsApp()});
@@ -74,7 +75,7 @@ void setup() {
   Serial.print("!{\"event\":\"boot\"}\n");  // a PC waiting for an answer from before the restart can stop waiting
 }
 
-// A firmware that came over Wi-Fi has to prove itself for 20 seconds, else the old one starts again.
+// A firmware that came over Wi-Fi or the cable has to prove itself for 20 seconds, else the old one starts again.
 static void approve() {
   static bool done = false;
   if (done || millis() < 20000) return;
@@ -83,11 +84,11 @@ static void approve() {
   if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) esp_ota_mark_app_valid_cancel_rollback();
 }
 
-static void updateScreen(int percent) {
+static void updateScreen(int percent, const char* say) {
   canvas.fillSprite(col::bg);
   ui::header(canvas, "Updating", col::good);
   ui::gauge(canvas, SCREEN_W / 2, 88, 52, 10, percent / 100.0f, col::good, String(percent), "%");
-  ui::text(canvas, percent < 100 ? "Keep it switched on" : "Restarting", SCREEN_W / 2, 148, col::dim, 1, ui::C);
+  ui::text(canvas, percent < 100 ? say : "Restarting", SCREEN_W / 2, 148, col::dim, 1, ui::C);
   pushCanvas();
 }
 
@@ -106,8 +107,18 @@ void loop() {
   if (remote::updating() >= 0) {
     if (screenOff) { screenOff = false; }
     setBacklight(settings.brightness);
-    updateScreen(remote::updating());
+    updateScreen(remote::updating(), "Keep it switched on");
     delay(50);
+    return;
+  }
+  static int drawn = -1;
+  const int part = cabled::updating();
+  if (part < 0) drawn = -1;
+  else {  // the same over the cable. Each picture takes the time of a piece, so there is only one for each percent
+    noteActivity();
+    screenOff = false;
+    if (part != drawn) { drawn = part; leds::off(); setBacklight(settings.brightness); updateScreen(part, "Leave the cable in"); }
+    delay(1);
     return;
   }
   bool backHeld = false;

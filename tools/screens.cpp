@@ -1,9 +1,12 @@
 // Draws the screens of the Room, Battery, Clock, Lights and Settings apps, the home screen and the start-up on a PC, with the firmware's own drawing code
 // (toolkit/src and TFT_eSPI), and presses the knob a few thousand times to see that nothing breaks. The readings are invented.
 // tools/screens.sh builds and starts it. out/NAME.ppm are the pictures.
+#include <Update.h>
 #include <WiFi.h>
 #include <driver/i2s.h>
+#include <esp_ota_ops.h>
 #include <time.h>
+#include <unistd.h>
 #include <map>
 #include "../toolkit/src/apps.h"
 #include "../toolkit/src/core_internal.h"
@@ -78,7 +81,9 @@ bool screenDark() { return false; }
 void saveSettings() {}
 void setBacklight(uint8_t) {}
 static int restarts = 0;
-void Chip::restart() { restarts++; }
+static void talkAgain();
+static bool talking = false;
+void Chip::restart() { restarts++; if (talking) talkAgain(); }
 Chip ESP;
 Wlan WiFi;
 int i2s_read(int, void* to, size_t n, size_t* got, int) { static int turn = 0; *got = turn++ % 2 ? 0 : n; for (size_t i = 0; i < n / 2; i++) ((int16_t*)to)[i] = rand() % 6000 - 3000; return ESP_OK; }
@@ -137,6 +142,7 @@ void ok() { answer = "ok"; if (aloud) puts(">{\"ok\":true}"); }
 void data(const String& h, const uint8_t* p, size_t n) { answer = "#" + h.s; uint32_t sum = 0; for (size_t i = 0; i < n; i++) sum += p[i]; if (sum == 0x12345678) puts("?"); }
 bool listening() { return true; }
 }
+namespace remote { int updating() { return -1; } }
 namespace guest { bool on() { return false; } int phones() { return 0; } }
 namespace extender { bool on() { return false; } int count() { return 0; } }
 
@@ -813,6 +819,7 @@ static int wrap() {
 
 // "./screens talk": the Room app with two sensors and a day of history, as if it was on the cable. Commands on the input, one a line;
 // "wait <ms>" lets time pass. tools/room_page_test.mjs puts pc/room.html in front of it.
+// A new version, saved files that come back and the restart are the firmware's own too (cable.cpp).
 // The files are the ones in memory, and Lua apps are saved, listed and started by the firmware's own scripts.cpp. The answers have the form of toolkit/src/cmd.cpp.
 static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 static std::string to64(const std::string& s) {
@@ -886,34 +893,96 @@ static void talkScript(const std::string& what, const std::string& rest) {
   good ? cmd::ok() : cmd::error(why);
 }
 static void leaveApp() { wentHome = false; if (current) current->exit(); current = nullptr; }  // what the main loop does after goHome()
-static int talk() {
+// A restart: a new process on the same cable, with the files, the settings and the memory that survives. A new version that was sent runs then
+static std::string talkFileName() { return "out/talk." + std::to_string(getpid()); }
+static std::string version = FW_VERSION;
+struct Rest { uint32_t rtc; time_t wall; bool second; float c, h; Power power; uint8_t set[7]; };
+static void talkAgain() {
+  fflush(stdout);
+  if (Update.boot.size()) {
+    const size_t at = Update.boot.find("T-Kit "), to = at == std::string::npos ? at : Update.boot.find(" for the", at);
+    version = to == std::string::npos ? "2.0" : Update.boot.substr(at + 6, to - at - 6);
+    if (version != "9.9.9") otaSecond = !otaSecond; else version = FW_VERSION;  // that one never starts, so the old one comes back
+  }
+  const Settings& s = settings;
+  Rest r{ms / 1000 + rtc0, wall + ms / 1000, otaSecond, airC, airH, power, {s.brightness, s.ledLevel, s.volume, s.sleepMin, s.flip, s.clicks, s.dim}};
+  FILE* f = fopen(talkFileName().c_str(), "wb");
+  const auto put = [&](const std::string& x) { const size_t n = x.size(); fwrite(&n, sizeof n, 1, f), fwrite(x.data(), 1, n, f); };
+  fwrite(&r, sizeof r, 1, f);
+  put(std::string(__start_rtcmem, __stop_rtcmem)), put(version), put(settings.tz.s);
+  for (auto& d : disk) put(d.first), put(d.second);
+  fclose(f);
+  execl("/proc/self/exe", "screens", "talk", "again", (char*)nullptr);
+}
+static void talkGoOn() {
+  FILE* f = fopen(talkFileName().c_str(), "rb");
+  Rest r;
+  const auto get = [&](std::string& x) { size_t n; if (fread(&n, sizeof n, 1, f) != 1) return false; x.resize(n); return fread(&x[0], 1, n, f) == n; };
+  if (!f || fread(&r, sizeof r, 1, f) != 1) exit(1);
+  std::string mem, name, tz;
+  get(mem), get(version), get(tz);
+  memcpy(__start_rtcmem, mem.data(), mem.size());
+  while (get(name)) get(disk[name]);
+  fclose(f);
+  remove(talkFileName().c_str());
+  Settings& s = settings;
+  ms = 0, rtc0 = r.rtc, wall = r.wall, otaSecond = r.second, airC = r.c, airH = r.h, power = r.power, s.tz = tz;
+  s.brightness = r.set[0], s.ledLevel = r.set[1], s.volume = r.set[2], s.sleepMin = r.set[3], s.flip = r.set[4], s.clicks = r.set[5], s.dim = r.set[6];
+  cabled::takeBack();
+}
+static void talkInfo() {
+  JsonDocument d;
+  d["version"] = version, d["app"] = current ? current->id : "home", d["uptime"] = ms / 1000, d["fps"] = current ? current->fps() : 30;
+  d["heap"] = 141000, d["heapMin"] = 98000, d["stack"] = 3120, d["fsUsed"] = 421888, d["fsTotal"] = 3604480, d["reset"] = restarts ? 3 : 1, d["slot"] = esp_ota_get_running_partition()->label;
+  JsonObject b = d["battery"].to<JsonObject>(), s = d["settings"].to<JsonObject>();
+  b["ok"] = true, b["percent"] = 71, b["mv"] = 4020, b["ma"] = 420, b["tempC"] = 31;
+  s["bright"] = settings.brightness, s["leds"] = settings.ledLevel, s["volume"] = settings.volume, s["sleep"] = settings.sleepMin, s["flip"] = settings.flip, s["clicks"] = settings.clicks, s["dim"] = settings.dim;
+  cmd::reply(d);
+}
+static bool talkSet(const std::string& k, int v) {
+  if (k == "bright") settings.brightness = v; else if (k == "leds") settings.ledLevel = v; else if (k == "volume") settings.volume = v; else if (k == "flip") settings.flip = v; else if (k == "clicks") settings.clicks = v; else if (k == "dim") settings.dim = v; else return false;
+  return true;
+}
+static int talk(bool again) {
   canvas.setColorDepth(16);
   canvas.createSprite(SCREEN_W, SCREEN_H);
   apps = {roomApp(), batteryApp(), clockApp(), settingsApp(), lightApp()};
   power.ok = true, power.percent = 72, power.tempC = 31, power.usb = power.charging = true, power.fullMah = 1236, power.leftMah = 890, power.designMah = 1300, power.ma = 420, power.mv = 4020;
   wall = time(nullptr) ? 1798680600 : 0;
+  talking = true;
   plugIn();
   plugged = true;
+  if (again) talkGoOn();
   openApp("room");
-  for (int i = 0; i < 26 * 3600; i++) { airC = 21 + 2 * sinf(i / 14000.0f); airH = 48 - 6 * sinf(i / 14000.0f); ms += 1000; power.percent = 60 + i / 8000; roomApp()->background(); batteryApp()->background(); if (i % 8 == 0) roomApp()->loop(Input()); }
+  for (int i = 0; i < (again ? 5 : 26 * 3600); i++) {
+    if (!again) airC = 21 + 2 * sinf(i / 14000.0f), airH = 48 - 6 * sinf(i / 14000.0f);
+    // 20 hours ago somebody opened a window for 40 minutes, and dry cold air came in
+    if (!again && i > 22000) { const float open = 1 - expf(-min(i - 22000, 2400) / 1200.0f), k = i > 24400 ? open * expf((24400 - i) / 1500.0f) : open; airC -= 3.2f * k, airH -= 9 * k; }
+    ms += 1000; power.percent = 60 + i / 8000; roomApp()->background(); batteryApp()->background(); if (i % 8 == 0) roomApp()->loop(Input());
+  }
   cmd::aloud = true;
   char here;
   stackEnd = &here - 300000;  // for Lua, see luaTests()
   scripts::begin();
+  if (again) puts("!{\"event\":\"boot\"}"), fflush(stdout);
   static char l[9000];
   while (fgets(l, sizeof l, stdin)) {
     l[strcspn(l, "\r\n")] = 0;
     if (strlen(l) > 4000) strcpy(l, "toolong");
-    if (!strncmp(l, "wait ", 5)) { for (int n = atoi(l + 5) / 100; n > 0; n--) pass(Input(), 100); puts("."); }
+    if (!strncmp(l, "wait ", 5)) { for (int n = atoi(l + 5) / 100; n > 0; n--) { cabled::poll(); if (cabled::updating() < 0) pass(Input(), 100); else ms += 100; } puts("."); }
     else if (!strcmp(l, "ping")) cmd::ok();
     else if (!strcmp(l, "home")) { goHome(); cmd::ok(); }
     else if (!strcmp(l, "toolong")) cmd::error("that line is too long, 4000 characters at most");
     else if (!strncmp(l, "open ", 5)) { if (findApp(l + 5)) { openApp(l + 5); cmd::ok(); } else cmd::error("no app called " + String(l + 5)); }
-    else if (!strcmp(l, "info")) printf(">{\"version\":\"%s\",\"app\":\"%s\",\"uptime\":%u,\"fps\":%d,\"heap\":141000,\"heapMin\":98000,\"stack\":3120,\"fsUsed\":421888,\"fsTotal\":3604480,\"reset\":1,\"battery\":{\"ok\":true,\"percent\":71,\"mv\":4020,\"ma\":420,\"tempC\":31}}\n", FW_VERSION, current ? current->id : "home", ms / 1000, current ? current->fps() : 30);
+    else if (!strcmp(l, "info")) talkInfo();
     else {
       const std::string s = l;
       const size_t a = s.find(' '), b = s.find(' ', a + 1);
       const std::string verb = s.substr(0, a), what = a == std::string::npos ? "" : s.substr(a + 1, b == std::string::npos ? b : b - a - 1), rest = b == std::string::npos ? "" : s.substr(b + 1);
+      if (verb == "update") { cabled::update(a == std::string::npos ? "" : s.substr(a + 1)); fflush(stdout); continue; }
+      if (verb == "file" && what == "restore") { cabled::restore(rest); fflush(stdout); continue; }
+      if (verb == "files") { JsonDocument d; JsonObject o = d["files"].to<JsonObject>(); for (auto& f : disk) o[String(f.first)] = f.second.size(); cmd::reply(d); fflush(stdout); continue; }
+      if (verb == "set") { talkSet(what, atoi(rest.c_str())) ? cmd::ok() : cmd::error("no setting called " + what); fflush(stdout); continue; }
       if (verb == "file") { const size_t c = rest.find(' '); talkFile(what, rest.substr(0, c), c == std::string::npos ? "" : rest.substr(c + 1)); fflush(stdout); continue; }
       if (verb == "script") { talkScript(what, rest); if (wentHome) leaveApp(); fflush(stdout); continue; }
       App* app = findApp(String(verb));
@@ -927,7 +996,7 @@ static int talk() {
 }
 
 int main(int argc, char** argv) {
-  if (argc > 1 && !strcmp(argv[1], "talk")) return talk();
+  if (argc > 1 && !strcmp(argv[1], "talk")) return talk(argc > 2);
   if (argc > 1 && !strcmp(argv[1], "wrap")) return wrap();
   if (argc > 2 && !strcmp(argv[1], "peek")) return peekTest(argc, argv);
   if (argc > 1 && !strncmp(argv[1], "year", 4)) return yearTest(argv[1][4] == '1');

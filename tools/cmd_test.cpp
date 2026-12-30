@@ -2,8 +2,10 @@
 // Each line has to get exactly one answer, and each answer has to be JSON that a browser takes. The apps, the Lua and the files are the
 // firmware's own. Wi-Fi, Bluetooth, the phone link and the radio are not tested here, they only have empty stand-ins.
 // tools/cmd_test.sh builds and starts it.
+#include <Update.h>
 #include <WiFi.h>
 #include <driver/i2s.h>
+#include <esp_ota_ops.h>
 #include <malloc.h>
 #include <mbedtls/base64.h>
 #include <sys/time.h>
@@ -100,13 +102,15 @@ void injectInput(const Input& in) { injected.turn += in.turn, injected.click |= 
 static uint32_t sleptFor = 0;
 void sleepNow(uint32_t s) { sleptFor = s; off = true; }
 void powerOff() { off = true; }
-void closeApps() {}
+static int closed = 0;  // how often it closed the apps, as it does before a restart
+void closeApps() { closed++; for (App* a : apps) a->sleeping(); }
 void wakeWithin(uint32_t) {}
 bool screenDark() { return false; }
 static int saves = 0;
 void saveSettings() { saves++; }
 void setBacklight(uint8_t) {}
-void Chip::restart() { off = true; }
+static int restarts = 0;
+void Chip::restart() { off = true; restarts++; }
 int i2s_read(int, void* to, size_t n, size_t* got, int) { static int turn = 0; *got = turn++ % 2 ? 0 : n; for (size_t i = 0; i < n / 2; i++) ((int16_t*)to)[i] = rand() % 6000 - 3000; return ESP_OK; }
 struct Enough {};
 static int pieces = 0;
@@ -140,7 +144,8 @@ bool guestsOn() { return false; }
 bool fetch(const Request&, Answer, const void*) { return true; }
 void cancel(const void*) {}
 }
-namespace remote { Mode mode() { return OFF; } bool setMode(Mode) { return true; } String url() { return ""; } String host() { return ""; } String code() { return ""; } void newCode() {} String hotName() { return ""; } String hotPass() { return ""; } int guests() { return 0; } int clients() { return 0; } void tryHome(const String&, const String&) {} }
+static int overWifi = -1;
+namespace remote { int updating() { return overWifi; } Mode mode() { return OFF; } bool setMode(Mode) { return true; } String url() { return ""; } String host() { return ""; } String code() { return ""; } void newCode() {} String hotName() { return ""; } String hotPass() { return ""; } int guests() { return 0; } int clients() { return 0; } void tryHome(const String&, const String&) {} }
 namespace guest { bool on() { return false; } int phones() { return 0; } bool internet() { return false; } }
 namespace extender { bool on() { return false; } int count() { return 0; } Net net() { return NONE; } }
 
@@ -643,6 +648,183 @@ static void lineTests() {
   usbOut.clear();
 }
 
+// A new version, piece by piece
+static std::string image(size_t n, int seed = 1) {
+  std::string s(n, 0);
+  for (size_t i = 0; i < n; i++) s[i] = (char)((i * 2654435761u + seed) >> 13);
+  memcpy(&s[0], "\xE9\x06\x02\x4F", 4), memcpy(&s[12], "\x09\0", 2), memcpy(&s[32], "\x32\x54\xCD\xAB", 4);
+  return s;
+}
+static std::string beginLine(const std::string& s) { return "update begin " + std::to_string(s.size()) + " " + md5Of(s); }
+static std::string pieceLine(const std::string& s, size_t at, size_t n = 2880) { return "update " + std::to_string(at) + " " + b64(s.substr(at, n)); }
+static std::string sizeIs(size_t n) { return ">{\"size\":" + std::to_string(n) + "}"; }
+static bool sendAll(const std::string& s, size_t from = 0, size_t to = SIZE_MAX) {
+  for (size_t at = from; at < std::min(to, s.size()); at += 2880) if (ask(pieceLine(s, at)) != sizeIs(std::min(s.size(), at + 2880))) return false;
+  return true;
+}
+static void updateTests() {
+  const std::string s = image(900001), t = image(300000, 5);
+  power.ok = power.usb = true, power.percent = 80;
+  const auto idle = [] { return cabled::updating() == -1 && !Update.isRunning(); };
+  // who may, and when
+  Talk page;
+  cmd::add(&page);
+  for (const std::string& l : {beginLine(s), pieceLine(s, 0), std::string("update end"), std::string("update stop"), std::string("file restore room.bin"), std::string("  update stop")}) { page.got.clear(); cmd::run(page, l); check(page.got.size() == 1 && has(page.got[0], "only works over the USB cable"), "- not from the phone: " + printable(l.substr(0, 30))); }
+  cmd::remove(&page);
+  upload("/new.lua", "function command(v, a) return {cmd(a)} end");
+  ask("script save sly /new.lua"), ask("open sly"), pass(), pass();
+  expect("sly x " + beginLine(s), "only works over the USB cable");
+  check(idle(), "neither the phone nor a script can begin one");
+  for (const char* l : {"update", "update begin", "update begin 900001", "update begin x 0123456789abcdef0123456789abcdef", "update begin 900001 0123456789abcdef0123456789abcde", "update begin 900001 0123456789abcdef0123456789abcdeg", "update begin 900001  0123456789abcdef0123456789abcdef", "update begin -900001 0123456789abcdef0123456789abcdef", "update begin 4295867297 0123456789abcdef0123456789abcdef", "update now", "update 0"}) expect(l, ERR);
+  expect("update 0 QUJD", ERR + "no update is running");
+  expect("update end", ERR + "no update is running");
+  expect("update stop", OK);
+  expect("update begin 199999 " + md5Of(s), ERR + "that is not a firmware file");
+  expect("update begin 6553601 " + md5Of(s), ERR + "that file is too big");
+  overWifi = 40;
+  expect(beginLine(s), ERR + "another update is running");
+  overWifi = -1;
+  Update.begin(500000);
+  expect(beginLine(s), ERR + "another update is running");
+  ask("update stop");
+  check(Update.isRunning(), "one from somewhere else is not stopped from here");
+  Update.abort();
+  power.usb = false, power.percent = 19;
+  expect(beginLine(s), ERR + "the battery is too low");
+  power.percent = 20;
+  expect(beginLine(s), ">{\"size\":0,\"runs\":\"T-Kit " FW_VERSION " for the T-Embed CC1101\"}");
+  ask("update stop");
+  power.usb = true, power.percent = 3;
+  expect(beginLine(s), ">{\"size\":0");
+  ask("update stop");
+  power.percent = 80, otaTrial = true;
+  expect(beginLine(s), ERR + "it started a moment ago");
+  otaTrial = false;
+
+  // files that are something else
+  for (int kind = 0; kind < 5; kind++) {
+    std::string w = s;
+    if (kind == 0) w[0] = 0x50;
+    if (kind == 1) w[12] = 5;  // for an ESP32-C3
+    if (kind == 2) w[32] = 0;  // tkit-full.bin begins with another program
+    if (kind == 3) w[13] = 1;
+    ask(beginLine(w));
+    expect(kind == 4 ? pieceLine(w, 0, 63) : pieceLine(w, 0), ERR + "that is not a firmware file for this device");
+    check(idle() && Update.boot.empty(), "- and it is over");
+  }
+
+  // one that goes well, with everything that can happen on the way
+  const int before = restarts, shut = closed;
+  expect(beginLine(s), ">{\"size\":0");
+  check(cabled::updating() == 0, "0 percent");
+  expect(pieceLine(s, 2880), ERR + "next piece starts at 0");
+  expect(pieceLine(s, 0), sizeIs(2880));
+  expect(pieceLine(s, 0), sizeIs(2880));  // the answer got lost
+  expect(pieceLine(s, 0, 100), ERR + "next piece starts at 2880");
+  expect(pieceLine(s, 5760), ERR + "next piece starts at 2880");
+  expect(pieceLine(s, 2880).substr(0, 3001), ERR + "that is not base64");
+  expect("update 2880 ", ERR);
+  expect("update 2880", ERR);
+  expect("update 4294970176 QUJD", ERR);
+  expect("update -1 QUJD", ERR);
+  expect("file restore room.bin", ERR + "an update is running");
+  expect("update end", ERR + "next piece starts at 2880");
+  check(sendAll(s, 2880, 450000), "half of it arrived");
+  check(cabled::updating() == 50, "50 percent, it says " + std::to_string(cabled::updating()));
+  expect("ping", OK);
+  ms += 29000;
+  expect("info", ">{");
+  check(cabled::updating() == 50, "29 seconds of silence are not too long");
+  check(sendAll(s, 452160), "the rest");
+  expect(pieceLine(s, 900001 - 900001 % 2880), sizeIs(900001));
+  expect("update 900001 QUJD", ERR + "that is more than");
+  check(cabled::updating() == 100 && Update.boot.empty(), "100 percent, and the old version is still the one that would start");
+  usbOut.clear();
+  send("update end\n");
+  check(off && answers() == std::vector<std::string>{OK} && restarts == before + 1 && closed == shut + 1, "at the end it answers, closes the apps and restarts");
+  off = false;
+  check(Update.boot == s && idle(), "the next start takes exactly what was sent");
+  Update.boot.clear();
+
+  // ones that go wrong
+  expect(beginLine(s), ">{\"size\":0");
+  std::string flipped = s;
+  flipped[500000] ^= 4;
+  check(sendAll(flipped), "one letter is wrong on the way");
+  expect("update end", ERR + "it did not arrive whole, so the old version stays: MD5");
+  check(Update.boot.empty() && idle() && restarts == before + 1, "it does not start that");
+  std::string loud = beginLine(t);
+  for (char& c : loud) if (loud.find(c) != std::string::npos && &c > &loud[20]) c = toupper(c);
+  expect(loud, ">{\"size\":0");
+  sendAll(t, 0, 100000);
+  expect(beginLine(s), ">{\"size\":0");  // the page was opened again
+  check(cabled::updating() == 0, "a new one begins at 0");
+  check(sendAll(s, 0, 30000), "and goes on");
+  ms += 30100;
+  usbPoll();
+  check(idle(), "after 30 seconds without a piece it gives up");
+  expect(pieceLine(s, 31680), ERR + "no update is running");
+  ask(beginLine(s));
+  Update.breaks = 100000;
+  std::string got;
+  for (size_t at = 0; at < s.size() && !has(got, ERR); at += 2880) got = ask(pieceLine(s, at));
+  check(has(got, "it could not be written: Flash Write Failed") && idle(), "a flash that fails: " + got);
+  Update.breaks = SIZE_MAX;
+  ask(beginLine(s));
+  sendAll(s, 0, 9000);
+  expect("update stop", OK);
+  check(idle() && Update.boot.empty(), "stopped by hand");
+  // small and odd pieces
+  ask(beginLine(t));
+  bool fine = has(ask(pieceLine(t, 0, 64)), "64}");
+  for (size_t at = 64, n = 1; at < t.size(); at += n, n = n * 7 % 2801 + 97) { fine &= ask(pieceLine(t, at, n)) == sizeIs(std::min(t.size(), at + n)); if (n % 5 == 0) fine &= ask(pieceLine(t, at, n)) == sizeIs(std::min(t.size(), at + n)); }
+  usbOut.clear();
+  send("update end\n");
+  off = false;
+  check(fine && Update.boot == t, "pieces of any size, some of them twice");
+  Update.boot.clear();
+  usbOut.clear();
+  ask("script remove sly");
+  pass();
+}
+
+// Saved files that come back
+static void restoreTests() {
+  const std::string room = disk["/room.bin"], clock = "{\"face\":1,\"h24\":true,\"focus\":30,\"alarms\":[{\"h\":6,\"m\":45,\"days\":31,\"on\":true}]}";
+  check(room.size() > 10000 && !disk.count("/room.bin.new"), "Room saved its history: " + std::to_string(room.size()));
+  const auto left = [] { for (auto& f : disk) if (f.first.size() > 5 && (!f.first.compare(f.first.size() - 4, 4, ".new") || !f.first.compare(f.first.size() - 5, 5, ".back"))) return true; return false; };
+  const int before = restarts;
+  put("/clock.json", "{\"face\":0}");
+  put("/light.json", "{\"fx\":3}");
+  for (const char* l : {"file restore", "file restore ", "file restore  ", "file restore wifi.json", "file restore /room.bin", "file restore ../room.bin", "file restore room.bin tuya.json", "file restore room.bin,year.bin", "file restore ROOM.BIN"}) expect(l, ERR);
+  expect("file restore room.bin", ERR + "room.bin is damaged");
+  upload("/clock.json.new", clock);
+  std::string broken = room;
+  broken[3000] ^= 1;
+  upload("/room.bin.new", broken);
+  expect("file restore clock.json room.bin", ERR + "room.bin is damaged");
+  check(!left() && disk["/clock.json"] == "{\"face\":0}" && restarts == before, "one broken file, and nothing changes");
+  for (const std::string& w : {std::string(""), std::string("[1]"), std::string("{\"face\":"), std::string("null"), "{\"x\":\"" + std::string(17000, 'x') + "\"}"}) { upload("/clock.json.new", w); expect("file restore clock.json", ERR + "clock.json is damaged"); }
+  upload("/year.bin.new", room);
+  expect("file restore year.bin", ERR + "year.bin is damaged");
+  upload("/clock.json.new", clock);
+  upload("/room.bin.new", room);
+  usbOut.clear();
+  send("file restore room.bin clock.json room.bin\n");
+  check(off && answers() == std::vector<std::string>{OK} && restarts == before + 1, "it answers and restarts");
+  off = false;
+  check(disk["/clock.json"] == "{\"face\":0}" && disk["/clock.json.back"] == clock, "until the restart the old file stays");
+  put("/room.bin", "what the app saved while it closed");
+  upload("/light.json.new", "{\"fx\":7}");  // never asked for
+  cabled::takeBack();
+  check(disk["/clock.json"] == clock && disk["/room.bin"] == room && disk["/light.json"] == "{\"fx\":3}" && !left(), "the next start takes them");
+  put("/clock.json.back", "{\"face\":");
+  put("/room.bin.back", broken);
+  cabled::takeBack();
+  check(disk["/clock.json"] == clock && disk["/room.bin"] == room && !left(), "and looks at them once more");
+  drop("/clock.json"), drop("/light.json");
+}
+
 // ================================================================ lines that nobody would send
 static bool leaveOut(const std::string& line) {  // what is not tested here
   const std::string s = line.substr(std::min(line.find_first_not_of(' '), line.size()));
@@ -652,7 +834,7 @@ static bool leaveOut(const std::string& line) {  // what is not tested here
 static void randomTests(int count) {
   std::vector<std::string> good = {"ping", "help", "info", "apps", "home", "open room", "open fuzz", "open fuzz", "fuzz x", "fuzz add 5", "fuzz cmd files", "key turn 5", "key click", "key hold", "key back", "type hello", "shotd", "say hello", "light #102030", "light off", "beep 440 200",
       "time 1798680600 CET-1CEST,M3.5.0,M10.5.0/3", "set bright 5", "set leds 99", "set volume 3", "set sleep 5", "set flip on", "set clicks off", "set dim 1", "set tz UTC0", "files", "file read /a.txt 0", "file read /apps/fuzz.lua 10", "file write /a.txt 0 QUJD", "file write /a.txt 3 QUJD",
-      "file write /b/c 0 " + b64(std::string(600, 'q')), "file write /new.lua 0 " + b64("function command(v, a) return {v, a, cmd(a)} end"), "file remove /a.txt", "script list", "script save fuzz /new.lua", "script save fuzz2 /a.txt", "script remove fuzz2", "i2c", "restart", "sleep 5", "file read /smart.json", "script save x /smart.json"};
+      "file write /b/c 0 " + b64(std::string(600, 'q')), "file write /new.lua 0 " + b64("function command(v, a) return {v, a, cmd(a)} end"), "file remove /a.txt", "script list", "script save fuzz /new.lua", "script save fuzz2 /a.txt", "script remove fuzz2", "i2c", "restart", "sleep 5", "update begin 300000 0123456789abcdef0123456789abcdef", "update 0 QUJD", "update end", "update stop", "file restore room.bin", "file restore clock.json light.json", "file read /smart.json", "script save x /smart.json"};
   const size_t own = good.size();
   for (App* a : apps) if (a != &claude) {  // what each app says it knows: "face <1-3> | alarm <07:30> [weekdays|once]"
     const std::string h = a->help();
@@ -745,6 +927,8 @@ int main() {
   scriptTests();
   shotTests();
   lineTests();
+  updateTests();
+  restoreTests();
   const char *n = getenv("TRIES"), *seed = getenv("SEED");
   srand(seed ? atoi(seed) : 1);
   randomTests(n ? atoi(n) : 100000);
