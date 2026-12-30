@@ -69,7 +69,7 @@ uv run --with pyserial,pillow python tools/tk.py "open room" "room page 2" "wait
 
 ## When something goes wrong
 
-- A plug that sits loosely loses a word now and then. Everything is read twice or has a check byte, so wrong numbers don't get through.
+- A plug that sits loosely loses a word now and then. Everything is read twice or has a check byte, so wrong numbers hardly ever get through.
 - If a pulled plug leaves the wires blocked, T-Kit frees them again within a few seconds.
 - If the storage is full, Room says so once and keeps the last saved history. If the power goes while it is saving, the history saved before that stays.
 

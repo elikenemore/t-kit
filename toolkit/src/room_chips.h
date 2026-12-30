@@ -266,7 +266,8 @@ class Chips {
       case BH1750:
         // Started again for each reading: after a loose contact it would be off and say 0 lux for ever
         if (c.step == 0) return w.cmd(a, {0x01}) && w.cmd(a, {0x20}) && wait(c, now, 185);
-        return w.read(a, b, 2) && done(c, now, NAN, NAN, NAN, NAN, be16(b) / 1.2f);
+        if (!w.read(a, b, 2) || !w.read(a, b + 2, 2) || memcmp(b, b + 2, 2)) return false;  // no check byte: twice the same
+        return done(c, now, NAN, NAN, NAN, NAN, be16(b) / 1.2f);
       case LPS22:
         if (c.step == 0) return w.cmd(a, {0x10, 0x00}) && w.cmd(a, {0x11, 0x11}) && wait(c, now, 100);  // one measurement
         {

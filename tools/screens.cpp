@@ -182,7 +182,11 @@ int main(int argc, char** argv) {
     sscanf(answer.c_str(), "{\"ok\":true,\"pages\":%d", &pages);
     for (int n = 1; n <= pages; n++) {
       a->command("demo", String(n));
+      timespec t0, t1;
+      clock_gettime(CLOCK_MONOTONIC, &t0);
       for (int i = 0; i < 60; i++) { ms += 33; frame(); }
+      clock_gettime(CLOCK_MONOTONIC, &t1);
+      if (getenv("SPEED")) printf("%s %d: %.2f ms a frame here\n", a->id, n, ((t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6) / 60);
       save(std::string(a->id) + "_" + (n < 10 ? "0" : "") + std::to_string(n));
     }
     Input back;
