@@ -42,7 +42,8 @@ struct Charge {
   uint8_t flags;
   uint16_t spare;
 };
-constexpr int LEAST_RISE = 3;  // percent. Less is no charge, only a cable for data
+constexpr int LEAST_RISE = 3;   // percent. Less is no charge, only a cable for data
+constexpr int LEAST_ASLEEP = 8;  // the same when it never saw a cable: after a rest the chip corrects itself by a few percent too
 
 // A day that is not in the file yet, in the memory that survives sleep
 struct Open {
@@ -149,7 +150,7 @@ struct Live {
       if (in && !n.usb) { const int last = std::max<int>(to, n.percent); charged = last >= from + LEAST_RISE; flags &= ~SEEN, flags |= ASLEEP; finish(0, last); }
       else if (in) { flags |= ASLEEP; if (!fullS || n.percent + LEAST_RISE < lastPercent) flags &= ~SEEN; }  // full before that: how long it took is known
       else if (n.usb) plug(n, lastPercent, ASLEEP);
-      else if (n.percent >= lastPercent + LEAST_RISE) { plug(n, lastPercent, ASLEEP); inS = 0; charged = true; finish(0, n.percent); }
+      else if (n.percent >= lastPercent + LEAST_ASLEEP) { plug(n, lastPercent, ASLEEP); inS = 0; charged = true; finish(0, n.percent); }
       else if (lastLeft > n.leftMah && n.leftMah > 0) asleep = lastLeft - n.leftMah;
     }
     if (n.usb) {

@@ -631,6 +631,9 @@ static void batteryReckoning() {
   go(3600, 90, false), charge(90, 91, 10);
   check(v.dones == 1, "a cable for data is no charge");
   go(3600, 60, false);
+  s += 3600, epoch += 3600;
+  check(!v.look({s, epoch, 64, -100, 1200, 768, 25, false, false}, dayIn) && v.dones == 1, "a few percent more after a rest are no charge");
+  go(3600, 60, false);
   s += 4 * 3600, epoch += 4 * 3600;
   check(v.look({s, epoch, 97, -100, 1200, 1164, 25, false, false}, dayIn) && v.dones == 2 && v.done[1].from == 60 && v.done[1].to == 97 && v.done[1].flags == ASLEEP && !v.done[1].at, "charged while it slept: seen from what is in it now");
   file();
