@@ -78,6 +78,20 @@ It shows up like every other value: in the history, day by day, a usual day, the
 - It hears less than half a second of every 15. A single bang in between is missed.
 - **Last night** says how quiet it was. The WHO suggests less than about 30 dB in a bedroom, and single noises below 45. As the microphone is rough, the T-Embed calls it quiet up to 35, some noise up to 45, and loud above. The score is about the air only.
 
+## Today
+
+**Tools > Today** shows up to eight short lines about what matters now, the most useful first. It measures nothing itself: it asks Room, Battery, Clock and Settings what they know, and uses no radio and no internet.
+
+<img src="room/today.png" width="420" alt="A morning: last night, the weather outlook, sunrise and the next alarm"> <img src="room/todo.png" width="420" alt="An evening with things to do: plug it in, close the window">
+
+- Turn the knob to choose a line, and press it to open the page where it comes from. The side button goes back.
+- Yellow is worth a look, red is worth more. A line only shows when there is something to say: good air, for example, is not a line.
+- **In the morning** last night and the weather outlook come first, **in the evening** the next alarm and the battery. A snoozed alarm, a running timer, an open window and stuffy air come first at any time.
+- **Does the battery last until the alarm?** It says yes or no from how long a full battery lasts the way you use it, which takes a few charges to know. Before that it only says yes, and only when the battery would even last while awake. Else it says nothing about it.
+- When one thing explains another, only the first is said. With a window open it does not also say that it is colder than usual.
+- It also says when the clock is not set, when the volume is 0 and an alarm is on, when the storage is nearly full, and once after a new version was installed.
+- With hardly anything to say, it shows what you could add: a sensor, listening how loud it is, an alarm.
+
 ## On the other screens
 
 With a sensor plugged in, the home screen shows temperature and humidity at the top, and the clock shows the temperature under the time.
@@ -111,6 +125,7 @@ Download [`pc/room.html`](../pc/room.html) (the arrow at the top right of that p
 
 - Five minutes to seven days, and new values every two seconds. 30 days and one year show up when there is enough: the T-Embed knows the lowest and highest of every day, and the browser keeps what it saw for a year.
 - The charge of the battery is there too, with how long until it is full, what the T-Embed takes, and how much the battery still holds. **Over the months, and the last charges** opens below it.
+- **What matters now** has the lines of the app [Today](#today), without those that the page shows anyway. An older T-Kit does not have them.
 - It says what stands out: when it was coldest and warmest, how long it was damp or stuffy, whether somebody aired the room and how fast the air was replaced, from when to when a window was open, how much water is in the air, and how long it was dark.
 - **Compare** draws the day, week or hours before in gray behind each graph.
 - **Hour by hour** shows each day as a row of 24 squares, darker where it was more, and says at which hour it is usually highest and lowest. With 30 days there are up to 30 rows, from what this browser has seen.
@@ -182,4 +197,10 @@ room stream 5
 - `warn <warm|cold|damp> <C, or %, or off>` sets a warning. It arrives as `!{"event":"room","warning":"temp", ...}`.
 - Over USB only: `file restore room.bin` takes over a file that was put beside the real one as `/room.bin.new`, and restarts. `update` takes a new version in pieces. [`cable.cpp`](../toolkit/src/cable.cpp) has the rules for both.
 - `sensors` lists the boards with their addresses and uncorrected readings.
+- `today list`, a command of its own, has the lines of the app Today, the most useful first. `level` is `fine`, `look`, `bad` or `tip` (nothing happened, but this could be added). `app` and `page` say where the line comes from. Temperatures are in the unit chosen in Room.
+
+  ```
+  today list
+  >{"time":1798722720,"lines":[{"id":"night","text":"Last night: good air, 86 of 100","more":"67 to 70 F, 45 to 51%","app":"room","page":"night","level":"fine"}, ...]}
+  ```
 - `hPa` is what the sensor measures. `seaHpa` only comes when the height of the place is set.
