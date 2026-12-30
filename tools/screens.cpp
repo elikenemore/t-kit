@@ -574,7 +574,7 @@ int main(int argc, char** argv) {
     else if (r < 60) in.click = true;
     else if (r < 70) in.hold = true;
     else if (r < 74) in.back = true;
-    if (rand() % 400 == 0) (rand() % 2 && current ? current : room)->command("demo", String(1 + rand() % 15));
+    if (rand() % 400 == 0) (rand() % 2 && current ? current : room)->command("demo", String(1 + rand() % 17));
     if (rand() % 300 == 0) ask(clockApp(), std::vector<std::string>{"timer 5", "timer 90", "timer stop", "stopwatch start", "stopwatch lap", "alarm 19:31", "alarm 07:00 mon,sat", "alarm remove 1", "focus 5", "focus skip", "focus start", "weather Rome", "snooze", "stop", "hours 24", "hours 12"}[rand() % 16]);
     if (rand() % 700 == 0) plugged = !plugged;
     if (rand() % 900 == 0) power.ok = !power.ok;

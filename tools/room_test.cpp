@@ -8,6 +8,7 @@
 #include <vector>
 #include "room_chips.h"
 using namespace room;
+constexpr float TWO_PI_ = 6.2831853f;
 
 static int bad = 0;
 static void check(bool ok, const char* what) { printf("%s  %s\n", ok ? "ok  " : "FAIL", what); bad += !ok; }
@@ -206,6 +207,26 @@ int main() {
   check(!strcmp(comfort(21, 45).word, "Comfortable") && !strcmp(comfort(21, 20).word, "Very dry") && !strcmp(comfort(27, 65).word, "Sticky") && !strcmp(comfort(10, 45).word, "Cold") && !strcmp(comfort(21, NAN).word, "Comfortable"), "comfort");
   check(freshness(600).mood == FINE && freshness(1300).mood == NOTE && freshness(2500).mood == BAD, "CO2");
   check(near(niceStep(3.2f, 4), 1, 1e-4) && near(niceStep(0.13f, 4), 0.05, 1e-4) && near(niceStep(900, 4), 500, 1e-2) && niceStep(0, 4) == 1 && niceStep(NAN, 4) == 1, "steps on a scale");
+
+  puts("-- what stands out");
+  { static Day d; d.clear(0);
+    auto co2 = [](float h) { return h > 5 ? 900.0f : h > 3 ? 900 + (5 - h) * 400 : h > 2 ? 420 + 1280 * expf(-4 * (3 - h)) : 450 + (2 - h) * 100; };  // h: hours ago
+    for (int a = 0; a < Day::N; a++) d.v[CO2][Day::N - 1 - a] = pack(CO2, co2(a / 30.0f)), d.v[LIGHT][Day::N - 1 - a] = pack(LIGHT, a > 120 && a < 330 && a != 200 ? 0.4f : a == 200 ? NAN : 300), d.v[HUMID][Day::N - 1 - a] = pack(HUMID, a < 90 ? 66 : 50);
+    const Airing r = airings(d);
+    check(r.n == 1 && near(r.from, 90, 1.5) && near(r.perHour, 4, 0.3) && near(r.high, 1700, 10) && r.low < 460, "aired once, three hours ago, four times the air an hour");
+    d.v[CO2][Day::N - 60] = NOTHING, d.v[CO2][Day::N - 80] = NOTHING;
+    check(airings(d).n == 1, "with a hole in it too");
+    const Spell s = darkest(d, Day::N);
+    check(s.from == 329 && s.to == 121, "dark for seven hours, a hole does not count");
+    int known; check(lasting(d, HUMID, Day::N, [](float v) { return v > 60; }, &known) == 90 && known == 720, "damp for three hours");
+    d.clear(0); check(!airings(d).n && darkest(d, Day::N).from == darkest(d, Day::N).to, "nothing known, nothing said");
+    for (int a = 0; a < Day::N; a++) d.v[CO2][Day::N - 1 - a] = pack(CO2, 1500 - a);  check(!airings(d).n, "slowly up: not aired");
+    for (int a = 0; a < Day::N; a++) d.v[CO2][Day::N - 1 - a] = pack(CO2, 600 + a);  check(!airings(d).n, "slowly down: nobody aired, they left"); }
+  { static Week w; w.clear(0);
+    for (int a = 0; a < Week::N; a++) w.v[TEMP][Week::N - 1 - a] = pack(TEMP, 20 + 2 * sinf(a * TWO_PI_ / 96) + (a < 40 ? 3 : 0.2f * (a / 96 % 2)));
+    const Usual u = usual(w, TEMP);
+    check(u.days == 6 && near(u.mean, 20.1, 0.1) && strange(u, w.at(TEMP, 0), 1.2f) && !strange(u, 20.6f, 1.2f), "three degrees more than at this time on other days");
+    w.openGap(100, 400); check(usual(w, TEMP).days < 3 && !strange(usual(w, TEMP), 30, 1), "two days are too few to know"); }
 
   puts("-- warnings");
   { Watch w; w.hi = 25; w.lo = 18; uint32_t t = 1000; int said = 0;

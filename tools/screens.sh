@@ -12,7 +12,8 @@ for f in tools/screens $L/TFT_eSPI toolkit/src/store toolkit/src/ui toolkit/src/
   echo "$f.cpp" "$T/$(basename $f).o"
 done | F="$F" xargs -P 4 -L 1 sh -c 'g++ -std=gnu++17 $F -c "$0" -o "$1"'
 g++ -no-pie ${CXXFLAGS:-} "$T"/*.o -o "$T/screens"
-(cd "$T" && ./screens)
+RESULT=0
+(cd "$T" && ./screens) || RESULT=1  # the pictures are worth a look then too
 python3 - "$T/out" "$OUT" <<'P' || cp "$T"/out/*.ppm "$OUT"
 import pathlib, sys
 from PIL import Image
@@ -20,3 +21,4 @@ for f in sorted(pathlib.Path(sys.argv[1]).glob("*.ppm")):
     Image.open(f).save(pathlib.Path(sys.argv[2]) / (f.stem + ".png"), optimize=True)
 P
 echo "Pictures: $OUT"
+exit $RESULT

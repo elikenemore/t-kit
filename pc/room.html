@@ -195,7 +195,7 @@ function airings(l) {
   const out = []
   for (let i = 0; i < l.length; i++) {
     let j = i, low = i
-    while (j + 1 < l.length && l[j + 1].t - l[j].t < 7 * MIN && l[j + 1].v <= l[low].v + 15 && l[j + 1].t - l[i].t < 3 * HOUR) { j++; if (l[j].v < l[low].v) low = j }
+    while (j + 1 < l.length && l[j + 1].t - l[j].t < 7 * MIN && l[j + 1].v <= l[i].v && l[j + 1].v <= l[low].v + 15 && l[j + 1].t - l[i].t < 3 * HOUR) { j++; if (l[j].v < l[low].v) low = j }
     const half = l.findIndex((p, n) => n > i && p.t >= l[i].t + 30 * MIN), at = half < 0 || half > low ? low : half
     if (low > i && l[i].v - l[at].v >= 200 && l[i].v - l[at].v >= (l[i].v - 420) / 3) {
       const took = (l[at].t - l[i].t) / HOUR, a = l[i].v - 420, b = Math.max(20, l[at].v - 420)

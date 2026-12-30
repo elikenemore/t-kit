@@ -327,6 +327,82 @@ inline Say outlook(float change, float sea) {
   return {"No big change", change < -0.5f ? "Falling slowly" : change > 0.5f ? "Rising slowly" : "Steady", FINE};
 }
 
+// ================================================================ what stands out
+// How many of the last steps fit the rule. known: how many were measured at all
+template <class T, class F>
+int lasting(const T& t, Ch c, int slots, F rule, int* known = nullptr) {
+  int n = 0, all = 0;
+  for (int a = 0; a < slots && a < T::N; a++) { const float x = t.at(c, a); if (!isnan(x)) all++, n += rule(x); }
+  if (known) *known = all;
+  return n;
+}
+
+// Somebody aired the room: the CO2 falls by a third of what is above fresh air within half an hour, and by 200 at least.
+// How fast it falls says how often the air is replaced. from and to: steps ago, of the last time
+constexpr float FRESH_PPM = 420;
+struct Airing { int n = 0, from = 0, to = 0; float high = NAN, low = NAN, perHour = NAN; };
+inline Airing airings(const Day& t) {
+  Airing r;
+  const int half = 1800 / Day::S, longest = 3 * 3600 / Day::S;
+  for (int a = Day::N - 1; a > 0; a--) {
+    const float high = t.at(CO2, a);
+    if (isnan(high) || high < FRESH_PPM + 200) continue;
+    int low = a, first = a;  // first: how far it got after half an hour
+    for (int b = a - 1, gap = 0; b >= 0 && a - b < longest; b--) {
+      const float x = t.at(CO2, b);
+      if (isnan(x)) { if (++gap > 3) break; continue; }
+      if (x > high || x > t.at(CO2, low) + 15) break;
+      gap = 0;
+      if (x < t.at(CO2, low)) { low = b; if (a - b <= half) first = b; }
+    }
+    const float then = t.at(CO2, first);
+    if (first == a || high - then < fmaxf(200, (high - FRESH_PPM) / 3)) continue;
+    r.n++;
+    r.from = a, r.to = low, r.high = high, r.low = t.at(CO2, low);
+    r.perHour = logf((high - FRESH_PPM) / fmaxf(20, then - FRESH_PPM)) / ((a - first) * Day::S / 3600.0f);
+    a = low;
+  }
+  return r;
+}
+
+// The longest time without light, in steps ago. from == to: there was none
+struct Spell { int from = 0, to = 0; };
+template <class T>
+Spell darkest(const T& t, int slots) {
+  Spell best;
+  int start = -1, last = 0;
+  for (int a = (slots < T::N ? slots : T::N) - 1; a >= 0; a--) {
+    const float x = t.at(LIGHT, a);
+    if (!isnan(x) && x < 2) {
+      if (start < 0) start = a;
+      last = a;
+      if (start - last > best.from - best.to) best.from = start, best.to = last;
+    } else if (!isnan(x) || (start >= 0 && last - a > 1200 / T::S)) start = -1;
+  }
+  return best;
+}
+
+// What it is like at this time of the day, from up to six days before: the middle of each day's hour around it
+struct Usual { float mean = NAN, spread = NAN; int days = 0; };
+inline Usual usual(const Week& t, Ch c) {
+  Usual u;
+  float d[6];
+  for (int k = 1; k <= 6; k++) {
+    float sum = 0;
+    int n = 0;
+    for (int a = -2; a <= 2; a++) { const float x = t.at(c, k * 86400 / Week::S + a); if (!isnan(x)) sum += x, n++; }
+    if (n >= 3) d[u.days++] = sum / n;
+  }
+  if (u.days < 3) return u;
+  u.mean = u.spread = 0;
+  for (int k = 0; k < u.days; k++) u.mean += d[k] / u.days;
+  for (int k = 0; k < u.days; k++) u.spread += (d[k] - u.mean) * (d[k] - u.mean) / u.days;
+  u.spread = sqrtf(u.spread);
+  return u;
+}
+// Is that something to talk about? least: smaller differences never are
+inline bool strange(const Usual& u, float now, float least) { return u.days >= 3 && fabsf(now - u.mean) > fmaxf(least, 2 * u.spread); }
+
 // ================================================================ limits to be warned about
 struct Watch {
   float lo = NAN, hi = NAN;

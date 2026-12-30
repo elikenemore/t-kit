@@ -50,7 +50,7 @@ constexpr uint16_t WATER = rgb(96, 165, 250), SKY = rgb(167, 139, 250), LEAF = r
 
 struct RoomApp : App {
   RoomApp() : App("room", "Room", "Temperature, air and pressure here", Icon::Home, WARM), chips(wire) {}
-  enum Page : uint8_t { NOW, GRAPH, DAYS, COMFORT, OUTLOOK, HEIGHT, PLUGS, PAGES, OPTIONS, EDIT, WIPE } page = NOW;
+  enum Page : uint8_t { NOW, GRAPH, DAYS, NEWS, COMFORT, OUTLOOK, HEIGHT, PLUGS, PAGES, OPTIONS, EDIT, WIPE } page = NOW;
   enum Opt : uint8_t { UNITS, TEMP_FIX, HUMID_FIX, HIGH_UP, FROM_CASE, NUDGE, CLEAR, TOO_WARM, TOO_COLD, TOO_DAMP };
 
   I2c wire;
@@ -380,6 +380,7 @@ struct RoomApp : App {
         else { openOptions(); sfx::tick(); }
       }
       if (in.click) switch (page) {
+        case NEWS: newsWeek = !newsWeek; newsAt = 0; sfx::tick(); break;
         case NOW: case DAYS: case COMFORT: metric = !metric; shown = NAN; saveOptions(); sfx::tick(); break;
         case GRAPH: span = (span + 1) % 4; sfx::tick(); break;
         case HEIGHT: zero = quick.v; lift = 0; steps.clear(); sfx::ok(); break;
@@ -730,6 +731,86 @@ struct RoomApp : App {
     }
   }
 
+  // ---------------------------------------------------------------- what stands out, in words
+  struct News { Ch about; Mood mood; String head, more; };
+  std::vector<News> news;
+  uint32_t newsAt = 0;
+  bool newsWeek = false;
+  static String clockTime(int stepsAgo, int step) {  // 6:10 AM, Tue 6 AM, or how long ago
+    if (!net::timeValid()) { const int m = stepsAgo * step / 60; return m < 100 ? String(m) + " min ago" : String((m + 30) / 60) + " h ago"; }
+    const time_t now = time(nullptr), t = now - stepsAgo * step;
+    struct tm m;
+    localtime_r(&t, &m);
+    static const char* const DAY[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+    const String h = String(m.tm_hour % 12 ? m.tm_hour % 12 : 12);
+    const char* half = m.tm_hour < 12 ? " AM" : " PM";
+    if (now - t > 22 * 3600) return String(DAY[m.tm_wday]) + " " + h + half;
+    return h + (m.tm_min < 10 ? ":0" : ":") + String(m.tm_min) + half;
+  }
+  static String length(int steps, int step) { const int m = steps * step / 60; return m < 90 ? String(m) + " minutes" : String((m + 30) / 60) + " hours"; }
+  String warmth(float v) const { return String(conv(TEMP, v), 0); }
+  template <class T>
+  void readNews(const T& t) {
+    news.clear();
+    const int S = T::S, enough = 7200 / S;
+    auto say = [&](Ch c, Mood m, const String& head, const String& more) { news.push_back({c, m, head, more}); };
+    int known;
+    if (measured()) {
+      const Usual u = usual(L()->week, TEMP);
+      if (strange(u, val[TEMP], 1.2f)) say(TEMP, NOTE, String(fabsf(val[TEMP] - u.mean) * (metric ? 1 : 1.8f), 1) + " " + unit(TEMP) + (val[TEMP] > u.mean ? " warmer than usual" : " colder than usual"), "At this time it mostly is " + warmth(u.mean) + " " + unit(TEMP));
+    }
+    if (has(CO2)) {
+      const int bad = lasting(t, CO2, T::N, [](float v) { return v > 1200; }, &known);
+      const Airing a = airings(L()->day);
+      if (known >= enough) {
+        const String aired = a.n ? (newsWeek || a.n == 1 ? String("Aired") : a.n == 2 ? String("Aired twice, last") : "Aired " + String(a.n) + " times, last") + (net::timeValid() ? " at " : " ") + clockTime(a.from, Day::S) + (a.perHour > 1.5f ? ", quickly" : ", slowly") : String("No window was open in the last 24 hours");
+        if (bad * 8 > known) say(CO2, bad * 3 > known ? BAD : NOTE, "Stuffy for " + length(bad, S) + " of " + String((known * S + 1800) / 3600), aired);
+        else say(CO2, FINE, "Mostly fresh air", aired);
+      }
+    }
+    if (has(HUMID)) {
+      const int wet = lasting(t, HUMID, T::N, [](float v) { return v > 60; }, &known), dry = lasting(t, HUMID, T::N, [](float v) { return v < 30; });
+      if (known >= enough) {
+        if (wet * 5 > known) say(HUMID, wet * 2 > known ? BAD : NOTE, "Damp for " + length(wet, S) + " of " + String((known * S + 1800) / 3600), "Over 60 %. Air more, or heat a little");
+        else if (dry * 5 > known) say(HUMID, NOTE, "Dry for " + length(dry, S) + " of " + String((known * S + 1800) / 3600), "Under 30 %. Hard on skin and throat");
+        else say(HUMID, FINE, "The humidity was fine", "Between 30 and 60 % nearly all the time");
+      }
+      if (measured()) {
+        const float now = waterGrams(val[TEMP], val[HUMID]), was = waterGrams(L()->day.at(TEMP, 60), L()->day.at(HUMID, 60));
+        if (now - was > 1) say(HUMID, NOTE, String(100 * (now / was - 1), 0) + " % more water in the air", "Than two hours ago: cooking, a shower?");
+        else if (was - now > 1) say(HUMID, FINE, String(100 * (1 - now / was), 0) + " % less water in the air", "Than two hours ago: drier air came in");
+      }
+    }
+    const Ch warm = measured() ? TEMP : INSIDE;
+    const Range r = range(t, warm, T::N);
+    if (r.n >= enough) say(warm, FINE, warmth(r.lo) + " to " + warmth(r.hi) + " " + unit(warm) + (warm == TEMP ? "" : " inside the case"), "Low " + clockTime(r.loAge, S) + ", high " + clockTime(r.hiAge, S));
+    if (has(LIGHT) && !newsWeek) {
+      const Spell s = darkest(L()->day, Day::N);
+      if (s.from - s.to > 60) say(LIGHT, FINE, "Dark for " + length(s.from - s.to, Day::S), "From " + clockTime(s.from, Day::S) + " to " + clockTime(s.to, Day::S));
+    }
+    if (has(PRESS)) {
+      const Range p = range(t, PRESS, T::N);
+      if (p.n >= enough && p.hi - p.lo > 3) say(PRESS, FINE, "Pressure " + num(PRESS, p.lo) + " to " + num(PRESS, p.hi) + " " + unit(PRESS), p.loAge < p.hiAge ? "Lower now than " + clockTime(p.hiAge, S) : "Higher now than " + clockTime(p.loAge, S));
+    }
+    std::stable_sort(news.begin(), news.end(), [](const News& a, const News& b) { return a.mood > b.mood; });
+  }
+  const std::vector<News>& newsNow() {
+    if (!newsAt || millis() - newsAt > 60000) { newsAt = millis() | 1; if (newsWeek) readNews(L()->week); else readNews(L()->day); }
+    return news;
+  }
+  void newsDraw(TFT_eSprite& g) {
+    const auto& l = newsNow();
+    if (l.empty()) { ui::message(g, "Too early to say", "After two hours it tells\nwhat was special.", color); return; }
+    const int n = min<int>(l.size(), 4), h = n == 4 ? 29 : 36;
+    for (int i = 0; i < n; i++) {
+      const News& x = l[i];
+      const int y = 26 + i * h;
+      const uint16_t c = x.mood == FINE ? colorOf(x.about) : moodColor(x.mood);
+      g.fillRoundRect(8, y + 2, 4, h - 6, 2, c);
+      ui::text(g, ui::fit(g, x.head, SCREEN_W - 30), 20, y - 1, x.mood == FINE ? col::text : c);
+      ui::text(g, ui::fit(g, x.more, SCREEN_W - 30), 20, y + 13, col::dim);
+    }
+  }
   void outlookDraw(TFT_eSprite& g) {
     const Weather& w = weatherNow();
     const float level = sea(), p = isnan(level) ? val[PRESS] : level;
@@ -855,8 +936,8 @@ struct RoomApp : App {
   }
 
   void draw(TFT_eSprite& g) override {
-    static const char* const T[] = {"Room", "Room history", "Day by day", "Comfort", "Weather outlook", "Height", "Sensors plugged in", "", "Adjust", "Adjust", "Start again"};
-    ui::header(g, page == DAYS ? nameOf(what) : T[page], color);
+    static const char* const T[] = {"Room", "Room history", "Day by day", "What stands out", "Comfort", "Weather outlook", "Height", "Sensors plugged in", "", "Adjust", "Adjust", "Start again"};
+    ui::header(g, page == DAYS ? nameOf(what) : page == NEWS ? newsWeek ? "The last 7 days" : "The last 24 hours" : T[page], color);
     if (!L()) { ui::message(g, "Not enough memory", "Try Settings, Restart.", col::bad); ui::footer(g, "", ""); return; }
     const char* units = metric ? "Show F" : "Show C";
     switch (page) {
@@ -869,6 +950,7 @@ struct RoomApp : App {
         break;
       }
       case DAYS: daysDraw(g); ui::footer(g, "Pages", units, "Back", "Next one"); break;
+      case NEWS: newsDraw(g); ui::footer(g, "Pages", newsWeek ? "24 hours" : "7 days", "Back", "Adjust"); break;
       case COMFORT: comfortDraw(g); ui::footer(g, "Pages", units, "Back", "Adjust"); break;
       case OUTLOOK: outlookDraw(g); ui::footer(g, "Pages", "", "Back", "Adjust"); break;
       case HEIGHT: heightDraw(g); ui::footer(g, "Pages", "Zero here", "Back", "Adjust"); break;
@@ -883,7 +965,7 @@ struct RoomApp : App {
 
   // ---------------------------------------------------------------- commands
   const char* help() override {
-    return "now | history <temp|humidity|pressure|co2|light|inside> <hours, 1 to 168> | sensors | units <c|f> | correct <temp|humidity> <real value now, in C or %, or off> | height <metres above the sea|off> | warn <warm|cold|damp> <C, or %, or off> | zero | stream <seconds|off> | days <what> | page <1-7> | clear yes";
+    return "now | history <temp|humidity|pressure|co2|light|inside> <hours, 1 to 168> | sensors | units <c|f> | correct <temp|humidity> <real value now, in C or %, or off> | height <metres above the sea|off> | warn <warm|cold|damp> <C, or %, or off> | zero | stream <seconds|off> | days <what> | page <1-8> | facts <day|week> | clear yes";
   }
   static void put(JsonDocument& d, const char* k, float v, int digits) { if (!isnan(v)) d[k] = serialized(String(v, digits)); }
   void nowJson(JsonDocument& d) {  // always in C, %, hPa, ppm and lux. What nobody measures is left out
@@ -945,6 +1027,21 @@ struct RoomApp : App {
         const float x = wide ? log->week.at((Ch)c, i) : log->day.at((Ch)c, i);
         if (isnan(x)) v.add(nullptr); else v.add(serialized(String(x, c == PRESS ? 2 : c == CO2 || c == LIGHT ? 0 : 1)));
       }
+    } else if (verb == "facts" && (a == "" || a == "day" || a == "week")) {
+      const bool was = newsWeek;
+      newsWeek = a == "week";
+      newsAt = 0;
+      d["over"] = newsWeek ? "week" : "day";
+      JsonArray v = d["facts"].to<JsonArray>();
+      for (auto& x : newsNow()) {
+        JsonObject o = v.add<JsonObject>();
+        o["about"] = idOf(x.about);
+        o["how"] = x.mood == BAD ? "bad" : x.mood == NOTE ? "look" : "fine";
+        o["what"] = x.head;
+        o["more"] = x.more;
+      }
+      newsWeek = was;
+      newsAt = 0;
     } else if (verb == "days") {
       int c = 0;
       while (c < CHANNELS && args != idOf((Ch)c)) c++;
@@ -1024,7 +1121,7 @@ struct RoomApp : App {
       d["every"] = stream;
     } else if (verb == "page") {
       const int n = args.toInt();
-      if (n < 1 || n > PAGES) { cmd::error("page 1 now, 2 history, 3 days, 4 comfort, 5 outlook, 6 height, 7 sensors"); return true; }
+      if (n < 1 || n > PAGES) { cmd::error("page 1 now, 2 history, 3 days, 4 what stands out, 5 comfort, 6 outlook, 7 height, 8 sensors"); return true; }
       if (!isOpen(this)) { cmd::error("open room first"); return true; }
       if (!can((Page)(n - 1))) { cmd::error("no sensor for that page is plugged in"); return true; }
       page = (Page)(n - 1);
@@ -1041,7 +1138,7 @@ struct RoomApp : App {
   // ---------------------------------------------------------------- invented data for pictures. The real history goes on afterwards
   struct Kept { float val[CHANNELS], shown, zero, lift, metres, humidFix, tempFix; bool metric, guess; Ch what; int span; } kept;
   bool demoPage(int n) {
-    constexpr int MAX = 15;
+    constexpr int MAX = 17;
     if (n < 1 || n > MAX) { cmd::error("demo 1 to " + String(MAX)); return true; }
     if (demo) endDemo();
     fakeLog = (Log*)heap_caps_malloc(sizeof(Log), MALLOC_CAP_SPIRAM);
@@ -1063,7 +1160,7 @@ struct RoomApp : App {
       x[TEMP] = 20.4f + 1.9f * sinf((hour - 10) / 24 * TWO_PI) + 0.6f * sun + 0.12f * sinf(ago * 9) + 1.7f * sinf(ago / 26) * (1 + ago / 200);
       x[HUMID] = 43 + 5 * home - 4 * sun + 2.2f * sinf(ago * 0.7f) + 0.5f * sinf(ago * 11);
       x[PRESS] = 981.2f + (ago < 9 ? ago * 0.62f : 5.6f + 1.5f * sinf((ago - 9) / 11)) + 0.05f * sinf(ago * 17);
-      x[CO2] = 520 + 620 * home * (0.6f + 0.4f * sinf(ago * 1.9f)) - (hour > 18.6f ? 200 : 0);
+      x[CO2] = 520 + 620 * home * (0.7f + 0.2f * sinf(ago * 1.9f)) - (hour > 18.6f ? 200 : 0);
       x[LIGHT] = sun * 1800 + (hour > 17 && hour < 23 ? 214 : 0.3f);
       x[INSIDE] = 30.5f + 1.8f * sinf((hour - 10) / 24 * TWO_PI) + (hour > 18 ? 1.2f : 0);
       if (alone) for (int c = 0; c < INSIDE; c++) x[c] = NAN;
@@ -1086,8 +1183,10 @@ struct RoomApp : App {
     span = n == 4 ? 3 : 2;
     steps.clear();
     lift = zero = NAN;
-    static const Page P[] = {NOW, NOW, GRAPH, GRAPH, COMFORT, OUTLOOK, HEIGHT, PLUGS, PLUGS, OPTIONS, EDIT, NOW, OUTLOOK, EDIT, DAYS};
+    static const Page P[] = {NOW, NOW, GRAPH, GRAPH, COMFORT, OUTLOOK, HEIGHT, PLUGS, PLUGS, OPTIONS, EDIT, NOW, OUTLOOK, EDIT, DAYS, NEWS, NEWS};
     page = P[n - 1];
+    newsAt = 0;
+    newsWeek = n == 17;
     if (page == HEIGHT) {
       for (int i = 0; i < 150; i++) steps.push(i < 40 ? 0.1f * sinf(i) : i < 62 ? (i - 40) * 0.14f : i < 95 ? 3.05f + 0.1f * sinf(i) : i < 118 ? 3 + (i - 95) * 0.14f : 6.1f + 0.1f * sinf(i));
       shown = lift = steps.at(149);
