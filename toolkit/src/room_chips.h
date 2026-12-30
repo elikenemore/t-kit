@@ -126,6 +126,12 @@ class Chips {
       }
     }
   }
+  // Another number when another board answers: one that was plugged in, or one that fell silent
+  uint32_t who(uint32_t now) const {
+    uint32_t h = 0;
+    for (auto& c : chip) if (c.kind != NO_CHIP && c.goodAt && now - c.goodAt <= 20000 + every) h += (c.kind * 256u + c.addr) * 2654435761u;
+    return h;
+  }
   // Before the T-Embed sleeps: a CO2 sensor would go on measuring and take as much power as all the rest
   void sleep() {
     for (auto& c : chip) {

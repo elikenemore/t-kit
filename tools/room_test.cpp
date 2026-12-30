@@ -115,6 +115,133 @@ struct Asleep : Talker {  // an SHTC3: deaf until it is woken
 };
 static uint32_t run(Chips& c, uint32_t from, uint32_t ms) { for (uint32_t i = 0; i < ms; i++) c.poll(from + i); return from + ms; }
 
+// ================================================================ was a window left open? Made-up rooms, with sensors that are slow, noisy and count in steps
+struct Air { float t = 21, w = 8, co2 = 900, p = 990, lux = 80; };  // w: grams of water in a cubic metre
+static float after(float m, float tau) { return m <= 0 ? 0 : 1 - expf(-m / tau); }  // how far something got after m minutes
+static uint32_t dice = 1;
+static float noise(float by) {  // like a bell, three times by at most
+  float s = 0;
+  for (int i = 0; i < 3; i++) { dice = dice * 1664525u + 1013904223u; s += (dice >> 8) / 16777216.0f * 2 - 1; }
+  return s * by;
+}
+// A window is open from minute a to b: the air is replaced within some minutes, the walls keep it from getting as cold as outside, and then all of it cools
+static void window(Air& r, float m, float a, float b, float cold, float slow, float outW = 4, float speed = 9) {
+  const float in = fminf(m, b) - a, back = m - b, left = back > 0 ? expf(-back / 14) : 1;
+  if (in <= 0) return;
+  r.t -= (cold * after(in, 6) + slow * in) * left;
+  r.w += (outW - r.w) * after(in, speed) * (back > 0 ? expf(-back / 60) : 1);
+  r.co2 += (430 - r.co2) * after(in, speed) * (back > 0 ? expf(-back / 90) : 1);
+}
+struct Kit { bool humid = true, co2 = true, press = true, light = true; float lag = 1.5f; };  // what is plugged in, and how many minutes the board needs to follow
+struct Heard { int asked = 0, first = -1; float by = 0; int steps = 0; WasOpen later; };
+static Heard live(int minutes, const Kit& k, uint32_t seed, const std::function<Air(float)>& room, const std::function<void(LeftOpen&, float)>& also = nullptr) {
+  static LeftOpen door;
+  static Day day;
+  Heard h;
+  dice = seed * 7919 + 1;
+  door.begin(1000); day.clear(1000);
+  const Air a0 = room(0);
+  float board = a0.t, soft[5] = {};
+  const float off = noise(0.4f), drift = noise(0.1f);
+  for (int i = 0; i < minutes * 12; i++) {
+    const float m = i / 12.0f;
+    const uint32_t s = 1000 + i * 5;
+    const Air a = room(m);
+    board = fabsf(a.t - board) > 60 ? a.t : board + (a.t - board) * (1 - expf(-5 / 60.0f / k.lag));
+    const float t = board + off + drift * sinf(m / 17), rh = a.w / waterGrams(board, 100) * 100;
+    const float x[5] = {roundf((t + noise(0.05f)) * 50) / 50, roundf((rh + noise(0.4f)) * 10) / 10, a.p + noise(0.02f), roundf(a.co2 + noise(12)), a.lux + noise(3)};
+    float v[CHANNELS] = {NAN, NAN, NAN, NAN, NAN, 30};
+    const bool on[5] = {true, k.humid, k.press, k.co2, k.light};
+    for (int c = 0; c < 5; c++) { soft[c] = i ? soft[c] + (x[c] - soft[c]) * 0.34f : x[c]; if (on[c]) v[c] = soft[c]; }
+    if (also) also(door, m);
+    const Opened o = door.feed(s, v);
+    day.add(s, v);
+    if (o.steps) { if (!h.asked++) h.first = (int)m, h.by = o.by, h.steps = o.steps; }
+  }
+  h.later = wasOpen(day);
+  return h;
+}
+static void windows() {
+  puts("-- was a window left open?");
+  constexpr int TRIES = 60;
+  const Kit all, warmth{false, false, false, false}, bme{true, false, true, false}, scd{true, true, false, false};
+  auto story = [&](const char* what, bool ask, int minutes, const Kit& k, const std::function<Air(float)>& room, int from = 0, int to = 0, const std::function<void(LeftOpen&, float)>& also = nullptr) {
+    int n = 0, more = 0, lo = 9999, hi = 0, told = 0;
+    float by = 0;
+    for (int i = 0; i < TRIES; i++) { const Heard h = live(minutes, k, i + 1, room, also); n += h.asked > 0; more += h.asked > 1; told += h.later.from > 0; if (h.asked) lo = lo < h.first ? lo : h.first, hi = hi > h.first ? hi : h.first, by += h.by; }
+    check(ask ? n == TRIES && !more && lo >= from && hi <= to : !n, what);
+    if (n) printf("      %d of %d ask, in minute %d to %d, %.1f C. ", n, TRIES, lo, hi, by / n); else printf("      nobody asks. ");
+    printf("Told afterwards: %d\n", told);
+  };
+  // It is open from minute 100 on
+  story("winter, open and forgotten: asks after 11 to 17 minutes", true, 200, all, [](float m) { Air a; window(a, m, 100, 999, 3, 0.05f); return a; }, 111, 117);
+  story("the same with only a BME280", true, 200, bme, [](float m) { Air a; window(a, m, 100, 999, 3, 0.05f); return a; }, 111, 117);
+  story("the same with only a thermometer: it needs a little longer", true, 200, warmth, [](float m) { Air a; window(a, m, 100, 999, 3, 0.09f); return a; }, 114, 124);
+  story("tilted, and only a little colder outside", true, 220, all, [](float m) { Air a; window(a, m, 100, 999, 1.3f, 0.05f, 6, 20); return a; }, 111, 126);
+  story("half an hour of it, then closed: one question, none when it gets warm again", true, 400, all, [](float m) { Air a; window(a, m, 100, 135, 3.5f, 0.06f); return a; }, 111, 117);
+  story("open twice, 70 minutes apart: only one question", true, 300, all, [](float m) { Air a; window(a, m, 100, 125, 3, 0.05f); window(a, m, 195, 230, 3, 0.05f); return a; }, 111, 117);
+  story("a hot afternoon, 35 C outside, the air conditioning runs", true, 200, all, [](float m) { Air a; a.t = 24.2f; a.w = 10; window(a, m, 100, 999, -3, -0.06f, 15); return a; }, 111, 119);
+  story("while the heating goes up and down", true, 240, all, [](float m) { Air a; a.t += 0.3f * sinf(m / 4); window(a, m, 100, 999, 3.5f, 0.06f); return a; }, 111, 125);
+  // and these are something else
+  story("airing on purpose for five minutes", false, 220, all, [](float m) { Air a; window(a, m, 100, 105, 4, 0.05f); return a; });
+  story("airing on purpose for ten minutes, very cold outside", false, 220, all, [](float m) { Air a; window(a, m, 100, 110, 6, 0.1f); return a; });
+  story("the same with only a thermometer", false, 220, warmth, [](float m) { Air a; window(a, m, 100, 110, 6, 0.1f); return a; });
+  for (const Kit& k : {all, bme, warmth}) for (float lag : {0.5f, 2.0f, 4.0f}) {
+    Kit slow = k; slow.lag = lag;
+    story("carried into a colder room on the same floor", false, 220, slow, [](float m) { Air a; if (m > 100) a.t = 17, a.co2 = 600, a.w = 7.6f; return a; });
+  }
+  story("carried down a floor into the cellar, which takes the board long", false, 220, Kit{true, true, true, true, 7}, [](float m) { Air a; if (m > 100) a.t = 15, a.co2 = 500, a.w = 6.5f, a.p += 0.36f; return a; });
+  story("carried outside", false, 220, all, [](float m) { Air a; if (m > 100) a.t = 4, a.co2 = 430, a.w = 4, a.lux = 5000; return a; });
+  story("just plugged in, still warm from the hand", false, 120, all, [](float m) { Air a; a.t = 20 + 6 * expf(-m / 6); return a; });
+  story("another sensor plugged in, or it is corrected, while it reads 2 C less", false, 200, bme, [](float m) { Air a; if (m > 100) a.t -= 2 + 0.05f * (m - 100), a.w -= 1.5f; return a; }, 0, 0, [](LeftOpen& d, float m) { if (fabsf(m - 100) < 0.01f || fabsf(m - 112) < 0.01f) d.clear(1000 + (uint32_t)(m * 60)); });
+  story("the heating goes off at night", false, 600, all, [](float m) { Air a; a.t = 17 + 4.5f * (m < 100 ? 1 : expf(-(m - 100) / 180)); return a; });
+  story("the same in a hut with thin walls and a thermometer only", false, 600, warmth, [](float m) { Air a; a.t = 12 + 9 * (m < 100 ? 1 : expf(-(m - 100) / 150)); return a; });
+  story("the heating goes on in the morning", false, 300, all, [](float m) { Air a; a.t = 17 + 8.5f * after(m - 60, 35); return a; });
+  for (const Kit& k : {all, bme, warmth}) {
+    story("the sun comes onto the sensor, and leaves it", false, 400, k, [](float m) { Air a; a.t += 7 * (after(m - 60, 8) - after(m - 200, 8)); a.lux = m > 60 && m < 200 ? 12000 : 300; return a; });
+    story("a shower next door", false, 400, k, [](float m) { Air a; const float s = after(m - 60, 7) - after(m - 80, 12); a.t += 2.5f * s; a.w += 7 * s; return a; });
+    story("the air conditioning goes on", false, 300, k, [](float m) { Air a; a.t = 26.5f - 4 * after(m - 100, 14); a.w = 13 - 4 * after(m - 100, 14); return a; });
+    story("the heating blows in turns, right at the sensor", false, 500, k, [](float m) { Air a; a.t += 0.9f * sinf(m / 5); return a; });
+  }
+  story("everybody leaves, and it gets a bit cooler", false, 300, all, [](float m) { Air a; a.co2 = 430 + 900 * expf(-fmaxf(m - 100, 0) / 100); a.t -= 1.2f * after(m - 100, 60); return a; });
+  { // asleep for an hour, and it woke in a colder room
+    int n = 0;
+    for (int i = 0; i < TRIES; i++) {
+      static LeftOpen d; d.begin(0); dice = i + 9;
+      for (int s = 0; s < 6000; s += 5) { float v[CHANNELS] = {21 + noise(0.05f), 45 + noise(0.4f), NAN, NAN, NAN, 30}; n += d.feed(s, v).steps > 0; }
+      for (int s = 9600; s < 12000; s += 5) { const float m = (s - 9600) / 60.0f; float v[CHANNELS] = {18.5f - 1.8f * after(m, 9) + noise(0.05f), 40 - m / 5 + noise(0.4f), NAN, NAN, NAN, 30}; n += d.feed(s, v).steps > 0; }
+    }
+    check(!n, "asleep for an hour, then colder: quiet"); }
+  { // eight weeks of an ordinary winter: warm by day, cool at night, aired three times a day for up to ten minutes, showers, cooking, people, sun
+    int asked = 0, told = 0;
+    for (int w = 0; w < 56; w++) {
+      const float a1 = 60 + 5 * (w % 7), a2 = 540 + 3 * (w % 11), a3 = 900 + 7 * (w % 5), l1 = 4 + w % 7, l2 = 5 + w % 6, l3 = 3 + w % 5, out = 3 + w % 4;
+      const Kit k = w % 3 == 0 ? all : w % 3 == 1 ? bme : scd;
+      const Heard h = live(1430, k, 500 + w, [&](float m) {  // from 6 AM on
+        Air a;
+        a.t = 18 + 3.4f * after(m, 90) - 3 * after(m - 960, 200) + 0.35f * sinf(m / 6);
+        a.co2 = 800 + 500 * (after(m - 700, 80) - after(m - 860, 60)) - 300 * (after(m - 150, 90) - after(m - 600, 90));
+        const float shower = after(m - 40, 6) - after(m - 52, 11), cook = after(m - 760, 12) - after(m - 800, 20), sun = after(m - 330 - w % 40, 10) - after(m - 420 + w % 40, 10);
+        a.t += 0.8f * shower + 1.5f * cook + (w % 2 ? 4 : 0) * sun, a.w += 3 * shower + 2.5f * cook, a.lux = 80 + (w % 2 ? 9000 : 300) * sun;
+        window(a, m, a1, a1 + l1, out, 0.05f); window(a, m, a2, a2 + l2, out, 0.05f); window(a, m, a3, a3 + l3, out, 0.05f);
+        return a;
+      });
+      if (h.asked || h.later.from) printf("      day %d: asked in minute %d, %.1f C in %d minutes, from %d\n", w, h.first, h.by, h.steps, h.later.from ? 1430 - h.later.from * 2 : 0);
+      asked += h.asked, told += h.later.from > 0;
+    }
+    printf("      asked %d times, told afterwards %d times\n", asked, told);
+    check(!asked && !told, "eight weeks of an ordinary winter without a single question"); }
+  { // afterwards
+    auto when = [](const Heard& h, float a, float b) { return near(h.later.from * 2, a, 5) && near(h.later.to * 2, b, 7); };
+    Heard h = live(700, all, 3, [](float m) { Air a; window(a, m, 300, 325, 3, 0.05f); return a; });
+    printf("      open from %d to %d minutes ago, %.1f C\n", h.later.from * 2, h.later.to * 2, h.later.by);
+    check(when(h, 400, 375) && near(h.later.by, -4.2, 0.6), "afterwards it knows from when to when");
+    h = live(700, bme, 4, [](float m) { Air a; window(a, m, 680, 999, 3, 0.05f); return a; });
+    check(h.later.from && !h.later.to && near(h.later.from * 2, 20, 5), "and that it is still open");
+    h = live(700, warmth, 5, [](float m) { Air a; window(a, m, 300, 340, 4, 0.05f); return a; });
+    check(h.asked == 1 && !h.later.from, "a thermometer alone may ask, but says nothing about it afterwards"); }
+}
+
 int main() {
   puts("-- numbers");
   { Regs r; bosch280(r.r);
@@ -413,6 +540,8 @@ int main() {
     const Usual u = usual(w, TEMP);
     check(u.days == 6 && near(u.mean, 20.1, 0.1) && strange(u, w.at(TEMP, 0), 1.2f) && !strange(u, 20.6f, 1.2f), "three degrees more than at this time on other days");
     w.openGap(100, 400); check(usual(w, TEMP).days < 3 && !strange(usual(w, TEMP), 30, 1), "two days are too few to know"); }
+
+  windows();
 
   puts("-- dark, and nearly empty");
   { Dusk d; check(d.feed(NAN, 23) && d.feed(NAN, 3) && !d.feed(NAN, 7) && !d.feed(NAN, -1), "dark by the clock");

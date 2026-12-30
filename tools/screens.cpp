@@ -924,6 +924,62 @@ int main(int argc, char** argv) {
     disk["/room.bin"] = good;
   }
 
+  // ---------------------------------------------------------------- somebody leaves a window open
+  {
+    const uint16_t frameOf = col::warn >> 8 | col::warn << 8;
+    auto toast = [&] { const uint16_t* p = (const uint16_t*)canvas.getPointer(); int n = 0; for (int x = 40; x < SCREEN_W - 40; x++) n += p[118 * SCREEN_W + x] == frameOf; return n > 60; };  // the upper edge of its box
+    float h = 0;
+    auto go_ = [&](float minutes, const char* shot, const std::function<void(float)>& air) {
+      int n = 0;
+      bool was = false;
+      for (int i = 0; i < minutes * 30; i++) {
+        air(i / 30.0f);
+        pass(Input(), 2000);
+        const bool on = toast();
+        if (on && !was) { n++; h = i / 30.0f; if (shot) save(shot); }
+        was = on;
+      }
+      return n;
+    };
+    auto fine = [](float) { airC = 21.5f, airH = 45; };
+    auto open_ = [](float m) { const float k = 1 - expf(-m / 7); airC = 21.5f - 3 * k - 0.05f * m, airH = 45 - 12 * k; };
+    auto closed = [](float m) { const float k = expf(-m / 12); airC = 21.5f - 4.5f * k, airH = 45 - 12 * k; };
+    ask(room, "units f");
+    openApp("room");
+    check(!go_(60, nullptr, fine), "an hour like any other: no question");
+    check(go_(30, "window_asks", open_) == 1 && h > 11 && h < 16, "a window stays open: it asks once");
+    printf("     after %.1f minutes\n", h);
+    check(!go_(100, nullptr, closed), "and says nothing when it is closed");
+    ask(room, "facts day");
+    check(says("A window was open from "), "but knows it afterwards");
+    puts(answer.c_str());
+    ask(room, "page 6");
+    ms += 9000;
+    pass(Input());
+    save("window_news");
+    Input hold, turn, click;
+    hold.hold = click.click = true;
+    turn.turn = 1;
+    ask(room, "page 1");
+    pass(hold);
+    for (int i = 0; i < 7; i++) pass(turn);
+    for (int i = 0; i < 20; i++) pass(Input());
+    save("window_option");
+    pass(click);
+    check(disk["/room.json"].find("\"window\":false") != std::string::npos, "it can be switched off");
+    go_(60, nullptr, fine);
+    check(!go_(30, nullptr, open_), "then it does not ask");
+    pass(click);
+    check(disk["/room.json"].find("\"window\":true") != std::string::npos, "and on again");
+    go_(130, nullptr, fine);
+    go_(1, nullptr, fine);
+    ask(room, "correct temp 23");
+    check(!go_(30, nullptr, fine) && !go_(30, nullptr, [](float m) { airC = 21.5f - 3 * (1 - expf(-m / 3)); }), "corrected, then carried into a colder room: nothing to ask");
+    ask(room, "correct temp off");
+    current->exit();
+    openApp("room");
+  }
+
   plugged = false;
   for (int i = 0; i < 400; i++) pass(Input(), 200);
   power.usb = power.charging = false;

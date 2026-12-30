@@ -51,6 +51,14 @@ Hold the knob for **Adjust**: units, corrections, and the height of your place. 
 
 **Warnings.** Under Adjust you can set a temperature that is too warm or too cold, and a humidity that is too damp. Then it beeps, blinks and says so, and again every five minutes. For that it has to stay awake, so keep it on USB. CO2 has its own reminder to open a window, which is on from the start.
 
+**Is a window open?** With a temperature sensor, Room asks once when the room gets colder much faster than it does by itself, like "5 F colder in 13 min. Is a window open?" Then it stays quiet for two hours. In the heat it asks the same when it gets warmer.
+
+- It asks after about 13 minutes, so airing for five or ten minutes is never a question. It needs a change of 2 F (1.2 C) at least, still going on, to below 72 F (22 C) and clearly under what the room had in the hour and a half before.
+- CO2 or the water in the air has to fall too, if there is a sensor for it. A thermometer alone needs 4 F (2 C) and 16 minutes, and never asks in the heat, as that could be the sun.
+- After you plug in a sensor, correct a reading or wake it up, it first watches the room for half an hour. It has to be awake to notice anything.
+- **The last 24 hours** also says from when to when a window was open, if the CO2 or humidity sensor agrees.
+- Turn it off with **Adjust > Ask when a window stays open**. The rules were tried on a PC with made-up rooms, not with real windows yet.
+
 With a sensor plugged in, the home screen shows temperature and humidity at the top, and the clock shows the temperature under the time.
 
 **Guess the room** (only without a sensor) learns once how much warmer the case is than the room. It is rough, and it pauses while charging.
@@ -76,6 +84,7 @@ Download [`pc/room.html`](../pc/room.html) (the arrow at the top right of that p
 - **Compare** draws the day, week or hours before in gray behind each graph.
 - **Hour by hour** shows each day as a row of 24 squares, darker where it was more, and says at which hour it is usually highest and lowest. With 30 days there are up to 30 rows, from what this browser has seen.
 - Point at a graph, or use the arrow keys, to see all values at that time. **Save as CSV** makes a table for a spreadsheet, and **Open CSV** shows one again, also on a computer without the T-Embed.
+- **Print**, or Ctrl+P, gives one or two pages on Letter or A4: what stands out, all graphs of the chosen time and the hours, in light colors also when the screen is dark.
 - **Check the T-Embed** opens its calm apps one after the other for about two minutes and says what works: sensors, battery, storage, memory and how smoothly each screen moves. Good right after installing. **Copy the result** puts it on the clipboard, without the name of your Wi-Fi.
 - **Apps you made** lists the small [Lua apps](SCRIPTING.md) on the T-Embed: open one, save a copy of it, remove it, or add one from a .lua file, also by dropping it on the page. **Save a copy of all** makes one file with every app and the values it saved, and **Bring back** puts the ones you tick back.
 - Nothing leaves the computer. The page loads nothing from the internet and works without it.

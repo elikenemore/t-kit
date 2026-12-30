@@ -501,6 +501,101 @@ inline Airing airings(const Day& t) {
   return r;
 }
 
+// ================================================================ was a window left open?
+// The room gets colder (or hotter) much faster than it does by itself, for a quarter of an hour, and is still at it. Better to miss one
+// than to ask for nothing, so everything here has to fit. What else looks like it, and what tells it apart:
+//   carried into another room  fast at first, then it settles: too little happens in the last third
+//   ten minutes of airing      over before it asks
+//   heating off at night       far too slow
+//   a shower, the sun, a hand  first up, then down again: no colder than it was before
+//   the sun on the sensor      only the thermometer changes, neither the CO2 nor the water in the air
+//   air conditioning           starts warm, and the CO2 stays
+struct Opened { int steps = 0; float by = 0; };  // steps: since when, 0 = no window. by: C, below 0 = colder
+constexpr int LEFT_OPEN_MIN = 13;
+// now: so many steps ago is the last one that counts. alone: a thermometer without any other sensor may say it too
+template <class T>
+Opened opened(const T& t, int now, bool alone) {
+  constexpr int S = T::S / 60, HEAD = S > 1 ? 1 : 2;  // minutes in a step, and the steps of the first two minutes
+  const float end = t.at(TEMP, now);
+  if (isnan(end)) return {};
+  for (int len = (LEFT_OPEN_MIN + S - 1) / S; len * S <= 30 && now + len < T::N; len++) {
+    const int from = now + len, third = len / 3;
+    const float start = t.at(TEMP, from), by = end - start, much = fabsf(by);
+    if (!(much >= 1.2f && much <= 8)) continue;  // more than that: it was carried outside
+    const bool cold = by < 0;
+    if (cold ? start > 24.5f || end > 22 : end < 25) continue;  // cooling a hot room, or heating a cold one, is meant to be
+    // From the start to the end without a rest. A sensor that was carried away does most of it at once
+    auto part = [&](int a, int b) { return (t.at(TEMP, b) - t.at(TEMP, a)) / by; };
+    if (!(part(from, from - HEAD) >= 0.08f && part(from - third, now + third) >= 0.16f && part(now + third, now) >= 0.16f && part(now + HEAD, now) >= 0.04f)) continue;
+    if (part(now + third, now) > 0.45f) continue;     // or just now, and only the up and down of the heating was before: wait and see
+    if (part(from + 6 / S, from) > 0.2f) continue;  // it began earlier: with the sun gone, or the air conditioning on
+    int known = 0;
+    for (int a = now; a <= from; a++) known += !isnan(t.at(TEMP, a));
+    if (known * 5 < len * 4) continue;
+    // Out of what the room did in the hour and a half before. That has to be known for 20 minutes at least
+    const Range before = range(t, TEMP, from + 1 + 90 / S, from + 1);
+    if (before.n * S < 20 || (cold ? end > before.lo - 0.8f : end < before.hi + 0.8f)) continue;
+    bool stairs = false;
+    float was = NAN, was2 = NAN;
+    for (int a = now; a <= from + 15 / S; a++) {  // see weather()
+      const float p = t.at(PRESS, a);
+      stairs |= fabsf(p - was) > 0.25f || fabsf(p - was2) > 0.31f;
+      was2 = was, was = p;
+    }
+    if (stairs) continue;
+    const float l0 = t.at(LIGHT, from), l1 = t.at(LIGHT, now);
+    if (fmaxf(l0, l1) > 2000 && fmaxf(l0, l1) > 3 * fminf(l0, l1)) continue;  // the sun came onto it, or went away
+    // The other sensors have to agree. CO2 knows best, unless the air was fresh before
+    const float c0 = t.at(CO2, from), c1 = t.at(CO2, now), w0 = waterGrams(start, t.at(HUMID, from)), w1 = waterGrams(end, t.at(HUMID, now));
+    if (c0 >= 600 && !isnan(c1)) { if (c0 - c1 < fmaxf(80, (c0 - 420) / 5)) continue; }
+    else if (!isnan(w0) && !isnan(w1)) { if (w1 > w0 * (cold ? 0.92f : 0.88f)) continue; }
+    else if (!alone || !cold || much < 2 || len * S < 16) continue;
+    return {len, by};
+  }
+  return {};
+}
+// Asks once, then not again for two hours
+struct LeftOpen {
+  Track<130, 60> t;  // more than two hours, every minute
+  uint32_t last, askedAt;
+  bool asked;
+  void begin(uint32_t s) { asked = false, askedAt = 0; clear(s); }
+  void clear(uint32_t s) { t.clear(s); last = s; }  // another sensor, another correction, or it was away: what was before says nothing now
+  Opened feed(uint32_t s, const float* v) {
+    if (s < last || s - last > 180) clear(s);
+    last = s;
+    const uint32_t minute = t.slot;
+    t.add(s, v);
+    if (t.slot == minute || (asked && s - askedAt < 7200)) return {};
+    const Opened o = opened(t, 1, true);  // the last whole minute
+    if (o.steps) asked = true, askedAt = s;
+    return o;
+  }
+};
+// The same afterwards, from the last 24 hours: the last time that a window was open for long. Only when another sensor agrees,
+// and when it got warm again, as it does when somebody closes it. from and to: steps ago. to == 0: it still is
+struct WasOpen { int from = 0, to = 0; float by = 0; };
+inline WasOpen wasOpen(const Day& t) {
+  WasOpen r;
+  for (int a = Day::N - 8; a >= 0; a--) {
+    const Opened o = opened(t, a, false);
+    if (!o.steps) continue;
+    const float start = t.at(TEMP, a + o.steps), sign = o.by < 0 ? -1 : 1;
+    int far = a, b = a - 1;
+    bool back = false;
+    for (int gap = 0; b >= 0 && a - b < 3 * 3600 / Day::S && !back; b--) {
+      const float x = t.at(TEMP, b), most = t.at(TEMP, far);
+      if (isnan(x)) { if (++gap > 5) break; continue; }
+      gap = 0;
+      if ((x - most) * sign > 0) far = b;
+      else back = (most - x) * sign > fmaxf(0.4f, (most - start) * sign / 4);
+    }
+    if (back || far <= 5) r.from = a + o.steps, r.to = back ? far : 0, r.by = t.at(TEMP, far) - start;
+    a = b + 1 < a ? b + 1 : a;
+  }
+  return r;
+}
+
 // The longest time without light, in steps ago. from == to: there was none
 struct Spell { int from = 0, to = 0; };
 template <class T>
