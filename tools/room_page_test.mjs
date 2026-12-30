@@ -60,7 +60,16 @@ if (part('live')) { // connected
   check(p.seen.filter(l => l.startsWith('room history')).length === 14 && p.seen.filter(l => l.startsWith('room year')).length === 7, 'asks for a day, a week and a year of each value')
   await p.waitForTimeout(5500)
   check(p.seen.includes('ping'), 'stays in touch')
-  const nt = await p.locator('#facts li').first().innerText()
+  const td = (await p.locator('#facts .today p').allInnerTexts()).map(t => t.replaceAll('\n', ' / '))
+  check(p.seen.includes('today list') && (await p.locator('#facts li').first().innerText()).startsWith('What matters now\n') && td.some(t => /^Sun(rise|set) at \d+:\d\d [AP]M \/ Day: /.test(t)) && !td.some(t => /^(Last night|A window|Weather|Full in|Room can|No alarm|Plug)/.test(t)), 'what matters now comes first, without what is below anyway: ' + td.join(' | '))
+  const lines = await p.evaluate(() => { const r = { lines: [{ id: 'night', text: 'Last night: good air, 90 of 100', level: 'fine' }, { id: 'air', text: 'It is cold in here, 58 F', more: 'Heat a little, or wear more', level: 'look' }, { id: 'unusual', text: '3.6 F colder than usual', more: 'At this time it mostly is 68 F', level: 'look' }, { id: 'warm', text: 'It gets warm while it charges', more: '43 C, 109 F. A cooler place is better', level: 'fine' }, { id: 'battery', text: 'Battery at 12%, plug it in', level: 'look' }, { id: 'battery', text: 'Full in about 2 hours', level: 'fine' }, { id: 'sensor', text: 'Plug in a small sensor', level: 'tip' }, { id: 'constructor', text: 'x', level: 'constructor' }, { text: 5 }, null] }
+    return { c: todayLines(r, false, [{ name: 'Last night' }]), f: todayLines(r, true, []), old: todayLines({ error: 'unknown command, try help' }, true, []).length } })
+  check(JSON.stringify(lines.c.map(x => x.text + '/' + x.more + '/' + x.level)) === JSON.stringify(['It is cold in here, 14 °C/Heat a little, or wear more/look', '2.0 °C colder than usual/At this time it mostly is 20 °C/look', 'It gets warm while it charges/43 °C. A cooler place is better/fine', 'Battery at 12%, plug it in//look', 'x//fine']) && lines.f[1].text === 'It is cold in here, 58 °F' && lines.f[2].text === '3.6 °F colder than usual' && lines.f[3].more === '109 °F. A cooler place is better' && lines.f.length === 6 && !lines.old, 'in the units of the page, nothing twice, no tips: ' + JSON.stringify(lines.c.map(x => x.text)))
+  await p.evaluate(() => { window.was = todays; todays = { lines: [{ id: 'alarm', text: 'Alarm at 6:45 AM: plug it in', more: 'The battery may be empty before that', level: 'look' }, { id: 'stuffy', text: 'The air is very stuffy, 2130 ppm', more: 'Open a window now', level: 'bad' }, { id: 'sun', text: 'Sunset at 5:04 PM', more: 'Day: 31 seconds longer than yesterday', level: 'fine' }, { id: 'moon', text: 'Full moon today', more: 'It lights the whole night', level: 'fine' }, { id: 'warm', text: 'It gets warm while it charges', more: '43 C, 109 F. A cooler place is better', level: 'look' }, { id: 'timer', text: 'Timer: 4:12 left', level: 'fine' }] }; draw() })
+  await p.waitForFunction(() => document.querySelectorAll('.today p').length === 5)
+  await shot(p, 'today', false)
+  await p.evaluate(() => { todays = window.was; draw() })
+  const nt = await p.locator('#facts li:not(.today)').first().innerText()
   check(/^(Last night|Tonight so far)\n(Good|Fair|Poor) air, \d+ of 100, from \d+:\d\d [AP]M to \d+:\d\d [AP]M: \d+ to \d+ °F, \d+ to \d+%\. [A-Z]/.test(nt), 'last night: ' + nt.replace('\n', ' '))
   const cards = await p.locator('#charts .card h3').allInnerTexts()
   check(cards.join() === 'Temperature,Humidity,Air pressure,Inside the case,Battery', 'a graph for everything that is measured: ' + cards)
@@ -545,10 +554,10 @@ if (part('old')) { // older firmware
 if (part('loud')) { // the loudness, which nobody measures until it is turned on in Room
   const p = await open(), live = () => p.waitForFunction(() => document.querySelector('#state span').textContent === 'Live', null, { timeout: 20000 }), names = () => p.locator('#charts .card h3').allInnerTexts().then(l => l.join())
   // a version that does not know it, with everything else as it is
-  p.hit = l => /^room (history|year) loud/.test(l) ? '>{"error":"history <temp|humidity|pressure|co2|light|inside> <hours, 1 to 168>"}\r\n' : l === 'room listen' ? '>{"error":"unknown room command"}\r\n' : null
+  p.hit = l => /^room (history|year) loud/.test(l) ? '>{"error":"history <temp|humidity|pressure|co2|light|inside> <hours, 1 to 168>"}\r\n' : l === 'room listen' ? '>{"error":"unknown room command"}\r\n' : l === 'today list' ? '>{"error":"unknown command, try help"}\r\n' : null
   await p.click('#connect2')
   await live()
-  check(await names() === 'Temperature,Humidity,Air pressure,Inside the case,Battery' && await p.isHidden('#say') | /clock/.test(await text(p, '#say')) && !/dB/.test(await p.innerText('#facts')), 'loud: a version from before works as it did')
+  check(await names() === 'Temperature,Humidity,Air pressure,Inside the case,Battery' && await p.isHidden('#say') | /clock/.test(await text(p, '#say')) && !/dB/.test(await p.innerText('#facts')) && !await p.locator('.today').count(), 'loud: a version from before works as it did')
   p.hit = () => null
   await p.evaluate(() => usb.ask('room listen on'))
   for (let i = 0; i < 6; i++) p.fast()

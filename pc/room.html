@@ -80,6 +80,12 @@ button[aria-disabled=true]{opacity:.5;cursor:default}
 #facts{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:10px;margin-bottom:16px}
 #facts li{background:var(--surface);border:1px solid var(--edge);border-radius:10px;padding:10px 14px}
 #facts b{display:block;font-size:.8rem;color:var(--ink2);font-weight:500}
+#facts .today.wide{grid-column:1/-1}
+.today div{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px 18px;margin-top:6px}
+.today p{margin:0;border-left:3px solid var(--axis);padding-left:9px}
+.today p.look{border-color:var(--warn)}
+.today p.bad{border-color:var(--bad)}
+.today small{display:block;color:var(--ink2)}
 #charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,430px),1fr));gap:14px}
 #charts.old{opacity:.55}
 .card{background:var(--surface);border:1px solid var(--edge);border-radius:12px;padding:14px 16px 10px;min-width:0}
@@ -333,6 +339,14 @@ function nightWords(n, f) {
   const r = (o, k) => o ? `${num(shown(k, o.low, f), 0)} to ${num(shown(k, o.high, f), 0)}${k.unit === '%' ? '%' : ' ' + unitOf(k, f)}` : '', at = t => new Date(t * 1000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
   const l = [r(n.temp, KINDS[0]), r(n.humidity, KINDS[1]), n.co2 ? `CO2 up to ${num(n.co2.high, 0)} ppm` : '', n.loud ? `about ${num(n.loud.low, 0)} to ${num(n.loud.high, 0)} dB` : ''].filter(Boolean).join(', ')
   return { name: n.soFar ? 'Tonight so far' : 'Last night', text: `${n.what}${n.score == null ? '' : `, ${n.score} of 100`}, from ${at(n.from)} to ${at(n.to)}: ${l}. ${n.advice}.` }
+}
+// The answer to "today list": what matters now. Left out is what the page shows itself, and what runs by the second, as it asks once a minute. out: the facts that come below
+const SHOWN = { night: /^(Last night|Tonight)/, window: /^Window/, weather: /^Weather/, co2: /^Fresh air/, humidity: /^Humidity/ }
+function todayLines(r, f, out) {
+  if (!Array.isArray(r?.lines)) return []
+  const degrees = t => typeof t !== 'string' ? '' : t.replace(/(-?\d+) C, (-?\d+) F/, (_, c, g) => f ? g + ' °F' : c + ' °C').replace(/(-?[\d.]+) ([FC])\b( warmer| colder)?/g, (_, n, u, d) => `${num(d ? u === 'F' ? f ? +n : n / 1.8 : f ? n * 1.8 : +n : u === 'F' ? f ? +n : (n - 32) / 1.8 : f ? n * 1.8 + 32 : +n, d ? 1 : 0)} °${f ? 'F' : 'C'}${d || ''}`)
+  return r.lines.filter(x => typeof x?.text === 'string' && x.level !== 'tip' && !['timer', 'focus', 'stopwatch'].includes(x.id) && !(x.id === 'battery' && x.level === 'fine') && !out.some(o => Object.hasOwn(SHOWN, x.id) && SHOWN[x.id].test(o.name)))
+    .map(x => ({ level: x.level === 'bad' || x.level === 'look' ? x.level : 'fine', text: degrees(x.text), more: degrees(x.more) }))
 }
 const hourName = h => `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`
 // Apps: what the T-Embed takes as the name of one, the same rules as in toolkit/src/scripts.cpp. The names of its own apps only it knows
@@ -666,7 +680,7 @@ const $ = s => document.querySelector(s), el = (tag, text, cls) => { const e = d
 const NS = 'http://www.w3.org/2000/svg', sv = (tag, at, text) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); if (text != null) e.textContent = text; return e }
 const RANGES = [['5 min', 5 * MIN], ['1 hour', HOUR], ['6 hours', 6 * HOUR], ['24 hours', DAY], ['7 days', 7 * DAY], ['30 days', 30 * DAY], ['1 year', 365 * DAY]]
 const store = { get(k) { try { return JSON.parse(localStorage.getItem('tkit-room-' + k)) } catch { return null } }, set(k, v) { try { localStorage.setItem('tkit-room-' + k, JSON.stringify(v)); return true } catch { return false } } }
-let log = new Log(), usb = null, now = null, nowAt = 0, range = store.get('range') ?? DAY, f = store.get('f') ?? /US|LR|MM/.test(navigator.language), end = 0, invented = false, table = false, compare = false, hover = null, timers = [], unkept = false, batt = null, lastNight = null, openNews = null, joining = false
+let log = new Log(), usb = null, now = null, nowAt = 0, range = store.get('range') ?? DAY, f = store.get('f') ?? /US|LR|MM/.test(navigator.language), end = 0, invented = false, table = false, compare = false, hover = null, timers = [], unkept = false, batt = null, lastNight = null, openNews = null, todays = null, joining = false
 if (!RANGES.some(r => r[1] === range)) range = DAY
 
 const setState = (text, cls = '') => { $('#state').className = cls; $('#state span').textContent = text }
@@ -745,7 +759,7 @@ async function history() {
   draw()
   keep()
 }
-async function battery() { const r = await usb?.ask('battery status'); batt = r && !r.error && typeof r.percent === 'number' ? { ...r, at: Date.now() } : null; const n = await usb?.ask('room night'); lastNight = n && typeof n.from === 'number' ? n : null; openNews = await usb?.ask('room facts day') }
+async function battery() { const r = await usb?.ask('battery status'); batt = r && !r.error && typeof r.percent === 'number' ? { ...r, at: Date.now() } : null; const n = await usb?.ask('room night'); lastNight = n && typeof n.from === 'number' ? n : null; openNews = await usb?.ask('room facts day'); todays = await usb?.ask('today list') }
 function heard(d) {
   if (d.event !== 'room') return
   if (d.warning) return tell(`${KINDS.find(k => k.ask === d.warning)?.name || 'A value'} is past the limit you set on the T-Embed.`, true)
@@ -989,7 +1003,15 @@ function paint() {
   }
   long.show()
   hours24()
-  $('#facts').replaceChildren(...[...(usb && !end && range >= HOUR && lastNight ? [nightWords(lastNight, f)] : []), ...facts(log, from, to, fresh ? now : null, f, usb && !end ? windowTold(openNews, f) : undefined)].map(x => { const l = el('li'); l.append(el('b', x.name), x.text); return l }))
+  const said = [...(usb && !end && range >= HOUR && lastNight ? [nightWords(lastNight, f)] : []), ...facts(log, from, to, fresh ? now : null, f, usb && !end ? windowTold(openNews, f) : undefined)]
+  $('#facts').replaceChildren(...said.map(x => { const l = el('li'); l.append(el('b', x.name), x.text); return l }))
+  const today = usb && !end && !paper ? todayLines(todays, f, said) : []
+  if (today.length) {
+    const l = el('li', null, today.length > 1 ? 'today wide' : 'today'), d = el('div')
+    d.append(...today.map(x => { const p = el('p', x.text, x.level); if (x.more) p.append(el('small', x.more)); return p }))
+    l.append(el('b', 'What matters now'), d)
+    $('#facts').prepend(l)
+  }
   const old = log.oldest()
   $('#foot').textContent = invented ? 'These readings are invented. Connect a T-Embed to see real ones.' : (end ? 'From a saved table. ' : full ? 'This browser has no space left to remember more. Save as CSV keeps what is here. ' : 'This browser keeps what it saw here for a year, and sends nothing anywhere. ') + (isFinite(old) ? `The oldest value is from ${new Date(old).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}.` : '')
   if (paper) {
@@ -1059,7 +1081,7 @@ async function checkup() {
     if (ear.on) add(ear.times > 0 || a.uptime < 60, ear.times > 0 ? `The microphone listens how loud it is, ${ear.times} times so far. It takes ${num(ear.startUs / 1000, 1)} ms to start` : 'The microphone is turned on in Room, but did not start so far')
     const c = await u.ask('clock status')
     if (!c.error) add(c.time !== 'not set', c.time === 'not set' ? 'The clock is not set, so the year stays empty. Settings can set it from Wi-Fi' : 'The clock says ' + c.time)
-    for (const app of ['room', 'battery', 'clock', 'settings', 'lamp', 'sound', 'game']) {
+    for (const app of ['today', 'room', 'battery', 'clock', 'settings', 'lamp', 'sound', 'game']) {
       if (!alive()) break
       doing(`Looking at ${app}`)
       if ((await u.ask('open ' + app)).error) continue
