@@ -26,6 +26,7 @@ jobs:
       - name: Test the sensors, screens and commands on the computer
         run: |
           g++ -std=c++17 -Itoolkit/src tools/room_test.cpp -o /tmp/room_test && /tmp/room_test
+          g++ -std=c++17 -Itoolkit/src tools/sky_test.cpp -o /tmp/sky_test && /tmp/sky_test
           tools/screens.sh /tmp/screens
           tools/cmd_test.sh
       - run: pip install platformio==6.2.0 'esptool>=5,<6'
