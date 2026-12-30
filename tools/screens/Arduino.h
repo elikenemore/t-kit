@@ -130,3 +130,51 @@ struct Chip { uint32_t getHeapSize() { return 320 * 1024; } uint32_t getFreeHeap
 extern Chip ESP;
 struct Port { int available(); int read(); };  // USB. Only tools/cmd_test.cpp has one
 extern Port Serial;
+
+// ---- Words that Arduino takes for itself. A function called degrees() builds here and breaks on the ESP32, so these are taken here too.
+#define HALF_PI 1.5707963267948966192313216916398
+#define EULER 2.718281828459045235360287471352
+#define SERIAL 0x0
+#define DISPLAY 0x1
+#define LSBFIRST 0
+#define MSBFIRST 1
+#define RISING 0x01
+#define CHANGE 0x03
+#define DEFAULT 1
+#define EXTERNAL 0
+#define PULLUP 0x04
+#define PULLDOWN 0x08
+#define OPEN_DRAIN 0x10
+#define ANALOG 0xC0
+#define radians(deg) ((deg) * DEG_TO_RAD)
+#define degrees(rad) ((rad) * RAD_TO_DEG)
+#define sq(x) ((x) * (x))
+#define lowByte(w) ((uint8_t)((w) & 0xff))
+#define highByte(w) ((uint8_t)((w) >> 8))
+#define bitRead(value, b) (((value) >> (b)) & 0x01)
+#define bitSet(value, b) ((value) |= (1UL << (b)))
+#define bitClear(value, b) ((value) &= ~(1UL << (b)))
+#define bitToggle(value, b) ((value) ^= (1UL << (b)))
+#define bitWrite(value, b, v) ((v) ? bitSet(value, b) : bitClear(value, b))
+#define bit(b) (1UL << (b))
+#define _BV(b) (1UL << (b))
+#define interrupts() ((void)0)
+#define noInterrupts() ((void)0)
+// and B0 to B11111111 for numbers in twos
+#define B0 0
+#define B1 1
+#define B10 2
+#define B11 3
+#define B100 4
+#define B101 5
+#define B110 6
+#define B111 7
+#define B1000 8
+#define B1010 10
+#define B1100 12
+#define B1111 15
+#define B10000 16
+#define B100000 32
+#define B1000000 64
+#define B10000000 128
+#define B11111111 255

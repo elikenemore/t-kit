@@ -508,7 +508,7 @@ struct RoomApp : App {
       if (door && measured()) {
         if (const uint32_t who = chips.who(now); who != doorWho) { doorWho = who; corrected(); }
         const Opened o = door->feed(s, val);
-        if (o.steps && askOpen) ui::toast(degrees(o.by) + " in " + String(o.steps) + " min. Is a window open?", col::warn, 8000);
+        if (o.steps && askOpen) ui::toast(colder(o.by) + " in " + String(o.steps) + " min. Is a window open?", col::warn, 8000);
       }
       if (now - savedAt > 1200000 && calm()) save();  // every 20 minutes
       if (!yearAt || now - yearAt > 600000 || (net::timeValid() && (!year || !year->newest))) { yearAt = now | 1; fillYear(); }
@@ -1076,7 +1076,7 @@ struct RoomApp : App {
     return String(DAY[m.tm_wday]) + " " + (ui::hours24 ? ui::clockText(m.tm_hour, 0) : String(m.tm_hour % 12 ? m.tm_hour % 12 : 12) + (m.tm_hour < 12 ? " AM" : " PM"));
   }
   static String length(int steps, int step) { const int m = steps * step / 60; return m < 90 ? String(m) + " minutes" : String((m + 30) / 60) + " hours"; }
-  String degrees(float by) const { return (metric ? String(fabsf(by), 1) + " C" : String(lroundf(fabsf(by) * 1.8f)) + " F") + (by < 0 ? " colder" : " warmer"); }
+  String colder(float by) const { return (metric ? String(fabsf(by), 1) + " C" : String(lroundf(fabsf(by) * 1.8f)) + " F") + (by < 0 ? " colder" : " warmer"); }
   String warmth(float v) const { return String(conv(TEMP, v), 0); }
   template <class T>
   void readNews(const T& t) {
@@ -1093,7 +1093,7 @@ struct RoomApp : App {
       const String b = clockTime(w.to, Day::S), head = !w.to ? "A window is open since " + a : !net::timeValid() ? "A window was open " + a : "";
       const int m = (w.from - w.to) * Day::S / 60;
       if (a.length() > 3 && a.substring(a.length() - 3) == b.substring(b.length() - 3) && a.endsWith("M")) a = a.substring(0, a.length() - 3);
-      say(TEMP, m >= 30 ? NOTE : FINE, head.length() ? head : "A window was open from " + a + " to " + b, "It got " + degrees(w.by) + " in " + length(w.from - w.to, Day::S));
+      say(TEMP, m >= 30 ? NOTE : FINE, head.length() ? head : "A window was open from " + a + " to " + b, "It got " + colder(w.by) + " in " + length(w.from - w.to, Day::S));
     }
     if (has(CO2)) {
       const int bad = lasting(t, CO2, T::N, [](float v) { return v > 1200; }, &known);
