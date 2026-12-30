@@ -14,7 +14,7 @@ struct JsonNode {
   void print(std::string& o) const {
     if (kind == NUL) o += "null";
     if (kind == RAW) o += s;
-    if (kind == TEXT) { o += '"'; for (char c : s) { if (c == '"' || c == '\\') o += '\\'; if (c == '\n') o += "\\n"; else o += c; } o += '"'; }
+    if (kind == TEXT) { o += '"'; for (char c : s) { if (c == '"' || c == '\\') o += '\\'; if (c == '\n') o += "\\n"; else if ((uint8_t)c < 32) { char b[8]; snprintf(b, sizeof b, "\\u%04x", c); o += b; } else o += c; } o += '"'; }
     if (kind == LIST) { o += '['; for (size_t i = 0; i < list.size(); i++) { if (i) o += ','; list[i]->print(o); } o += ']'; }
     if (kind == MAP) { o += '{'; bool first = true; for (auto& e : map) { if (!e.second->alive()) continue; if (!first) o += ','; first = false; o += '"' + e.first + "\":"; e.second->print(o); } o += '}'; }
   }
