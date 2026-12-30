@@ -655,7 +655,8 @@ int main(int argc, char** argv) {
 
   // ---------------------------------------------------------------- a child with the knob
   srand(7);
-  for (int i = 0; i < 200000; i++) {
+  const int presses = getenv("PRESSES") ? atoi(getenv("PRESSES")) : 200000;
+  for (int i = 0; i < presses; i++) {
     Input in;
     const int r = rand() % 100;
     if (r < 40) in.turn = rand() % 9 - 4;
@@ -673,7 +674,7 @@ int main(int argc, char** argv) {
     pass(in, rand() % 60);
     if (wentHome) openApp(std::vector<const char*>{"room", "battery", "clock", "clock", "settings", "lamp", "sound", "sound", "game", "game", "game"}[rand() % 11]);
   }
-  check(true, "200000 random presses");
+  printf("ok    %d random presses\n", presses);
   printf(bad ? "%d FAILED\n" : "all good\n", bad);
   return bad != 0;
 }
