@@ -299,7 +299,7 @@ static void unpackDisk() {
   }
 }
 [[noreturn]] static void over(Boot next) {
-  if (next != BUTTON && next != TIMER) S->timerOn = S->watchOn = false, S->timerLeft = S->timerSet = 300, S->watchS = 0, S->snooze = 0;
+  if (next == POWER) S->timerOn = S->watchOn = false, S->timerLeft = S->timerSet = 300, S->watchS = 0, S->snooze = 0;
   keep();
   S->kind = next;
   fflush(stdout);
@@ -796,7 +796,7 @@ static void start() {
   canvas.createSprite(SCREEN_W, SCREEN_H);
   apps = {roomApp(), clockApp(), batteryApp()};
   pass(1.5), ms = 1500;  // the picture at the start
-  if (S->kind < BUTTON || !S->due) plan();  // the next alarm outlives sleep
+  if (S->kind == POWER || !S->due) plan();  // the next alarm outlives sleep and a restart
   const double k = rnd(), last = k < 0.35 ? rnd(5, 600) : k < 0.8 ? rnd(600, 3 * 3600) : k < 0.97 ? rnd(3, 14) * 3600 : rnd(1, 3) * 86400;
   const double until = S->t + last;
   double next = S->t + rnd(2, 1500);
@@ -818,8 +818,8 @@ static void start() {
   if (odds(0.5)) checkAll();
   const double e = rnd();
   if (e < 0.06) { say("the power goes"); powerGone(); }
-  if (e < 0.12) { unsaved(); S->t += 3, S->wall += 3, S->rtc += 3 * (1 + S->drift); over(CRASH); }
-  if (e < 0.2) { closeApps(); unsaved(); S->t += 3, S->wall += 3, S->rtc += 3 * (1 + S->drift); over(RESTART); }
+  if (e < 0.12) { unsaved(); pass(3); over(CRASH); }
+  if (e < 0.2) { closeApps(); unsaved(); pass(3); over(RESTART); }
   for (int n = -1; n != S->rings;) n = S->rings, watch();  // not in the same moment as the alarm
   if (odds(0.02) && !S->timerOn) {  // away for two weeks, and it goes on measuring
     S->space = 1 << 20;

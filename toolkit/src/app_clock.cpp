@@ -24,11 +24,24 @@ struct Weather {
   Day d[5];
 };
 
-// They outlive deep sleep, so an alarm that woke the device a little late still rings.
-RTC_DATA_ATTR time_t dueAt = 0, snoozeAt = 0;
-// And so does what the timer and the stopwatch show. All in ms; at: on the clock that goes on while it sleeps, 0 = nothing kept.
-struct Kept { int64_t at; int32_t setMs, left; uint32_t watch, focusLeft, laps[99]; uint8_t nLaps, part; bool running, swOn; };
-RTC_DATA_ATTR Kept kept = {};
+// They outlive deep sleep and a restart, so an alarm that woke the device a little late still rings. After a power cut this memory holds
+// anything, and then the second half does not fit the first.
+struct Held {
+  time_t t, not_;
+  operator time_t() const { return not_ == ~t ? t : 0; }
+  void operator=(time_t to) { t = to; not_ = ~to; }
+};
+RTC_NOINIT_ATTR Held dueAt, snoozeAt;
+// And so does what the timer and the stopwatch show, even after a crash. All in ms; at: on the clock that goes on while it sleeps, 0 = nothing kept.
+struct Kept {
+  int64_t at;
+  int32_t setMs, left;
+  uint32_t watch, focusLeft, laps[99];
+  uint8_t nLaps, part, running, swOn;
+  uint32_t sum;
+  uint32_t check() const { uint32_t h = 2166136261u; for (const uint8_t* p = (const uint8_t*)this; p < (const uint8_t*)&sum; p++) h = (h ^ *p) * 16777619u; return h; }
+};
+RTC_NOINIT_ATTR Kept kept;
 int64_t sleepClock() { return esp_clk_rtc_time() / 1000; }
 
 // ---------------------------------------------------------------- round digits
@@ -225,6 +238,7 @@ struct ClockApp : App {
   bool running = false;
   uint32_t endAt = 0, leftMs = 300000, noteAt = 0, ringStart = 0;
   int note = 0;
+  uint32_t keptAt = 0;
   // stopwatch
   bool swOn = false;
   uint32_t swStart = 0, swHeld = 0;
@@ -269,12 +283,13 @@ struct ClockApp : App {
     loaded = true;
     read();
     takeUp();
+    keep();
+    esp_register_shutdown_handler([] { clockApp()->sleeping(); });  // every restart on purpose comes past here, an update too
   }
-  // Back from deep sleep: go on where it was
+  // Back from deep sleep or a restart: go on where it was
   void takeUp() {
-    if (!kept.at) return;
+    if (kept.sum != kept.check() || !kept.at) return;
     const int64_t slept = max<int64_t>(0, sleepClock() - kept.at);
-    kept.at = 0;
     setSec = constrain(kept.setMs / 1000, 1, MAX_TIMER);
     leftMs = kept.left;
     if (kept.running) {
@@ -289,20 +304,26 @@ struct ClockApp : App {
     fPart = kept.part % 8;
     fLeft = min(kept.focusLeft, fMs(fPart));
   }
+  void keep() {
+    if (demo) return;
+    kept = {};
+    if (running || leftMs != setSec * 1000UL || watch() || fPart || fRest() != fMs(0)) {
+      kept.at = sleepClock();
+      kept.setMs = setSec * 1000;
+      kept.left = left();
+      kept.running = running;
+      kept.watch = watch();
+      kept.swOn = swOn;
+      kept.nLaps = laps.size();
+      std::copy(laps.begin(), laps.end(), kept.laps);
+      kept.part = fPart;
+      kept.focusLeft = fRest();  // focus rounds wait: whoever puts it to sleep is not working with it
+    }
+    kept.sum = kept.check();
+  }
   void sleeping() override {
     if (!loaded || demo) return;
-    kept = {};
-    if (!running && leftMs == setSec * 1000UL && !watch() && !fPart && fRest() == fMs(0)) return;
-    kept.at = sleepClock();
-    kept.setMs = setSec * 1000;
-    kept.left = left();
-    kept.running = running;
-    kept.watch = watch();
-    kept.swOn = swOn;
-    kept.nLaps = laps.size();
-    std::copy(laps.begin(), laps.end(), kept.laps);
-    kept.part = fPart;
-    kept.focusLeft = fRest();  // focus rounds wait: whoever puts it to sleep is not working with it
+    keep();
     if (!running) return;
     uint32_t s = left() / 1000 + 1;  // wake up to ring, or before that for an alarm
     if (dueAt) { const int32_t a = max<int32_t>(1, dueAt - time(nullptr)), m = margin(a); s = min<uint32_t>(s, a > m ? a - m : 1); }
@@ -375,7 +396,7 @@ struct ClockApp : App {
     return 0;
   }
   time_t nextAlarm(time_t now) const {
-    time_t best = snoozeAt > now ? snoozeAt : 0;
+    time_t best = snoozeAt > now ? (time_t)snoozeAt : 0;
     for (auto& a : alarms) { time_t t = nextOf(a, now); if (t && (!best || t < best)) best = t; }
     return best;
   }
@@ -453,6 +474,7 @@ struct ClockApp : App {
   }
   void background() override {
     load();
+    if (millis() - keptAt >= 500) { keptAt = millis(); keep(); }
     if (running && !demo && (int32_t)(millis() - endAt) >= 0) {
       running = false;
       leftMs = setSec * 1000UL;
@@ -1603,7 +1625,7 @@ struct ClockApp : App {
   }
   int demoFace = -1;
   time_t demoDue = 0;
-  time_t due() const { return demo ? demoDue : dueAt; }
+  time_t due() const { return demo ? demoDue : (time_t)dueAt; }
   void endDemo() {
     if (!demo) return;
     demo = false;
