@@ -73,6 +73,7 @@ class String {
   String substring(int a) const { return a >= (int)s.size() ? String() : String(s.substr(a)); }
   String substring(int a, int b) const { return a >= (int)s.size() || b <= a ? String() : String(s.substr(a, b - a)); }
   int indexOf(char c, int from = 0) const { return (int)s.find(c, from); }
+  int lastIndexOf(char c) const { return (int)s.rfind(c); }
   void remove(int i, int n = 1 << 30) { if (i < (int)s.size()) s.erase(i, n); }
   void replace(const String& a, const String& b) { for (size_t i = 0; a.s.size() && (i = s.find(a.s, i)) != std::string::npos; i += b.s.size()) s.replace(i, a.s.size(), b.s); }
   void toLowerCase() { for (char& c : s) c = tolower(c); }

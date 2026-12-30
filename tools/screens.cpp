@@ -28,8 +28,24 @@ size_t fs::File::size() const { return disk[s->path].size() + s->waiting.size();
 size_t fs::File::read(uint8_t* b, size_t n) { auto& f = disk[s->path]; n = std::min(n, f.size() - s->at); memcpy(b, f.data() + s->at, n); s->at += n; return n; }
 size_t fs::File::write(const uint8_t* b, size_t n) { s->waiting.append((const char*)b, n); if (s->waiting.size() > 4096) s->flush(); return n; }
 void fs::File::close() { s->flush(); s->good = false; }
+fs::File fs::File::openNextFile() {  // folders have no files of their own here: /apps is there when something is in it
+  const std::string in = s->path == "/" ? "/" : s->path + "/";
+  std::string last;
+  size_t n = 0;
+  for (auto& f : disk) {
+    if (f.first.rfind(in, 0)) continue;
+    const size_t slash = f.first.find('/', in.size());
+    const std::string name = f.first.substr(0, slash);
+    if (name == last || n++ < s->at) { last = name; continue; }
+    s->at++;
+    File r;
+    r.s->path = name, r.s->good = true, r.s->dir = slash != std::string::npos;
+    return r;
+  }
+  return File();
+}
 bool Files::exists(const char* p) { return disk.count(p); }
-fs::File Files::open(const char* p, const char* mode) { fs::File f; f.s->path = p; f.s->good = *mode == 'w' || disk.count(p); if (*mode == 'w') disk[p] = ""; return f; }
+fs::File Files::open(const char* p, const char* mode) { fs::File f; f.s->path = p; f.s->dir = !strcmp(p, "/") || !strcmp(p, "/apps"); f.s->good = *mode == 'w' || disk.count(p) || f.s->dir; if (*mode == 'w') disk[p] = ""; return f; }
 bool Files::remove(const char* p) { return disk.erase(p); }
 bool Files::rename(const char* a, const char* b) { disk[b] = disk[a]; disk.erase(a); return true; }
 
@@ -548,6 +564,25 @@ int main(int argc, char** argv) {
   openApp("room");
 
   clockTests();
+
+  disk["/apps/snake.lua"] = std::string(3000, 'x'), disk["/x.json.tmp"] = "{", disk["/apps/a.lua.new"] = "y";
+  ask(settingsApp(), "storage");
+  puts(answer.c_str());
+  check(says("\"Room, seven days of values\":16824") && says("\"snake, your app\":3000") && says("\"leftovers\":2"), "what is in the storage");
+  {
+    Input click, back;
+    click.click = back.back = true;
+    openApp("settings");
+    settingsApp()->command("demo", "6");
+    pass(back), current->loop(back), openApp("settings");
+    Input down;
+    down.turn = 1;
+    for (int i = 0; i < 9; i++) pass(down);
+    pass(click), pass(click);
+    save("storage");
+    pass(click);
+    check(!disk.count("/x.json.tmp") && !disk.count("/apps/a.lua.new") && disk.count("/apps/snake.lua") && disk.count("/room.bin"), "cleaning up takes only the leftovers");
+  }
 
   // ---------------------------------------------------------------- letters
   check(ui::ascii("Köln Žižkov Ærø “naïve” – 5 €…") == "Koln Zizkov AEro \"naive\" - 5 EUR...", "letters with dots lose only the dots");

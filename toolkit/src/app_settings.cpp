@@ -3,6 +3,7 @@
 #include <WiFi.h>
 #include <esp_sntp.h>
 #include <time.h>
+#include <algorithm>
 #include "apps.h"
 #include "core_internal.h"
 
@@ -19,7 +20,7 @@ constexpr int SLEEP_N = sizeof(SLEEPS);
 struct SettingsApp : App {
   SettingsApp() : App("settings", "Settings", "Screen, sound, time, about", Icon::Gear, rgb(148, 163, 184)) {}
   enum Row { G_LOOK, BRIGHT, FLIP, LEDS, G_SOUND, VOLUME, CLICKS, G_TIME, ZONE, SYNC, SLEEP, G_DEVICE, WIFI, ABOUT, RESTART, OFF, RESET, ROWS };
-  enum Page { LIST, EDIT, ABOUT_PAGE, ASK } page = LIST;
+  enum Page { LIST, EDIT, ABOUT_PAGE, ASK, STORAGE } page = LIST;
   int sel = BRIGHT, ask = RESTART, choice = 0;
   float scroll = 0;
   Settings before, fake;  // fake: for demo pages
@@ -47,6 +48,7 @@ struct SettingsApp : App {
     endDemo();
     if (page == EDIT) undo();
     page = LIST;
+    files.clear();
     if (syncing) { syncing = false; net::off(); }
     leds::off();
   }
@@ -119,7 +121,21 @@ struct SettingsApp : App {
         else if (in.back) { undo(); sfx::tick(); }
         else if (sel == LEDS) { for (int i = 0; i < LED_COUNT; i++) leds::hsv(i, (millis() / 20 + i * 45) % 360, 200, 255); leds::show(); }
         break;
-      case ABOUT_PAGE: if (in.click || in.back) page = LIST; break;
+      case ABOUT_PAGE:
+        if (in.back) page = LIST;
+        else if (in.click) { readFiles(); page = STORAGE; sfx::tick(); }
+        break;
+      case STORAGE: {
+        const int c = files.handle(in);
+        if (in.back) { files.clear(); page = ABOUT_PAGE; }
+        else if (c >= 0 && c == leftAt) {
+          for (auto& p : left) LittleFS.remove(p);
+          readFiles();
+          sfx::ok();
+          ui::toast("Cleaned up");
+        }
+        break;
+      }
       case ASK: {
         int n = ask == RESET ? 3 : 2;
         if (in.turn) { int was = choice; choice = constrain(choice + in.turn, 0, n - 1); if (was != choice) sfx::tick(); }
@@ -289,7 +305,57 @@ struct SettingsApp : App {
     ui::text(g, "Made " __DATE__, SCREEN_W - 12, 114, col::dim, 1, ui::R);
     ui::text(g, "Address", 12, 132, col::dim);
     ui::text(g, demo ? String("192.168.1.42") : net::connected() ? WiFi.localIP().toString() : String("not on Wi-Fi right now"), 82, 132);
-    ui::footer(g, "", "", "Back");
+    ui::footer(g, "", "Storage", "Back");
+  }
+  // ---------------------------------------------------------------- what is in the storage
+  ui::List files;
+  std::vector<String> left;  // half files from when the power went while something was saved
+  int leftAt = -1;
+  struct Part { String name; uint32_t size; };
+  static String sizeName(uint32_t n) { return n < 1024 ? String(n) + " bytes" : n < 100 * 1024 ? String(n / 1024.0f, 1) + " KB" : String(n / 1024) + " KB"; }
+  static String fileName(const String& path) {
+    static const char* const KNOWN[][2] = {{"/room.bin", "Room, seven days of values"}, {"/light.json", "Lights"}, {"/stations.json", "Radio stations"}, {"/guests.json", "Guest Wi-Fi"}, {"/quiz.json", "Quiz questions"}, {"/nfcme.json", "NFC, about you"}, {"/far.json", "Wi-Fi, places"}};
+    for (auto& k : KNOWN) if (path == k[0]) return k[1];
+    const int slash = path.lastIndexOf('/'), dot = path.lastIndexOf('.');
+    const App* a = findApp(path.substring(slash + 1, dot > slash ? dot : path.length()));
+    if (path.startsWith("/apps/")) return (a ? String(a->title) : path.substring(6, dot > 6 ? dot : path.length())) + ", your app";
+    return a ? String(a->title) : path.substring(1);
+  }
+  void lookIn(const char* dir, std::vector<Part>& all) {
+    File root = LittleFS.open(dir);
+    if (!root) return;
+    for (File f = root.openNextFile(); f; f = root.openNextFile()) {
+      const String path = f.path();
+      if (f.isDirectory()) { if (!strcmp(dir, "/")) lookIn(path.c_str(), all); continue; }
+      if (path.endsWith(".tmp") || path.endsWith(".new")) left.push_back(path);
+      else all.push_back({fileName(path), (uint32_t)f.size()});
+    }
+  }
+  std::vector<Part> parts() {
+    std::vector<Part> all;
+    left.clear();
+    if (demo) all = {{"Room, seven days of values", 16824}, {"Radio stations", 4211}, {"Snake, your app", 3105}, {"Clock", 402}, {"Battery", 380}, {"Lights", 96}};
+    else lookIn("/", all);
+    std::sort(all.begin(), all.end(), [](const Part& a, const Part& b) { return a.size > b.size; });
+    return all;
+  }
+  void readFiles() {
+    used = LittleFS.usedBytes();
+    total = LittleFS.totalBytes();
+    files.clear();
+    leftAt = -1;
+    const auto all = parts();
+    if (!left.empty()) { leftAt = 0; files.add("Clean up what a power cut left", String(left.size()), col::warn); }
+    for (auto& p : all) files.add(ui::ascii(p.name), sizeName(p.size));
+  }
+  void storageDraw(TFT_eSprite& g) {
+    ui::header(g, "Storage", color);
+    const float part = total ? (float)used / total : 0;
+    ui::bar(g, 12, 31, 130, 9, part, part > 0.9f ? col::warn : color);
+    ui::text(g, String((total - used) / 1024) + " KB free", SCREEN_W - 12, 27, part > 0.9f ? col::warn : col::text, 1, ui::R);
+    if (files.items.empty()) ui::text(g, "Nothing is saved yet", SCREEN_W / 2, 86, col::dim, 1, ui::C);
+    files.draw(g, color, 48, 102);
+    ui::footer(g, "Look", files.sel == leftAt && leftAt >= 0 ? "Clean up" : "", "Back");
   }
   void askDraw(TFT_eSprite& g) {
     static const char* const Q[] = {"Restart now?", "Turn it off completely?", "Start afresh?"};
@@ -312,11 +378,12 @@ struct SettingsApp : App {
     if (page == EDIT) editDraw(g);
     if (page == ABOUT_PAGE) aboutDraw(g);
     if (page == ASK) askDraw(g);
+    if (page == STORAGE) storageDraw(g);
   }
 
   // ---------------------------------------------------------------- commands
   const char* help() override {
-    return "show | set <brightness 1-16|lights 0-100|volume 0-10|sleep 0,1,2,5,10,30|flip on,off|clicks on,off|zone name> | zones | clock (set it from Wi-Fi) | about | restart yes | off yes | reset yes [forget] | wifi <command for the Wi-Fi app>";
+    return "show | set <brightness 1-16|lights 0-100|volume 0-10|sleep 0,1,2,5,10,30|flip on,off|clicks on,off|zone name> | zones | clock (set it from Wi-Fi) | about | storage | restart yes | off yes | reset yes [forget] | wifi <command for the Wi-Fi app>";
   }
   void showJson(JsonDocument& d) {
     d["brightness"] = settings.brightness;
@@ -379,6 +446,12 @@ struct SettingsApp : App {
       d["bigMemoryFreeKB"] = ESP.getFreePsram() / 1024;
       d["onForSeconds"] = millis() / 1000;
       if (net::connected()) d["address"] = WiFi.localIP().toString();
+    } else if (verb == "storage") {
+      d["usedKB"] = LittleFS.usedBytes() / 1024;
+      d["totalKB"] = LittleFS.totalBytes() / 1024;
+      JsonObject o = d["files"].to<JsonObject>();
+      for (auto& p : parts()) o[p.name] = p.size;
+      if (!left.empty()) d["leftovers"] = left.size();
     } else if (verb == "restart" || verb == "off" || verb == "reset") {
       if (!args.startsWith("yes")) { cmd::error(verb + " yes, to be sure"); return true; }
       if (verb == "off" && power.usb) { cmd::error("USB is plugged in, it cannot turn off. Try: sleep"); return true; }
@@ -392,8 +465,8 @@ struct SettingsApp : App {
     return true;
   }
   bool demoPage(int n) {
-    static const uint8_t WHAT[] = {BRIGHT, LEDS, VOLUME, SLEEP, ZONE, ABOUT, RESTART, OFF, RESET, BRIGHT, CLICKS, OFF};
-    if (n < 1 || n > 12) { cmd::error("demo 1 to 12"); return true; }
+    static const uint8_t WHAT[] = {BRIGHT, LEDS, VOLUME, SLEEP, ZONE, ABOUT, RESTART, OFF, RESET, BRIGHT, CLICKS, OFF, ABOUT};
+    if (n < 1 || n > 13) { cmd::error("demo 1 to 13"); return true; }
     endDemo();  // first, or it would undo to settings that were never kept
     if (page == EDIT) undo();
     demo = true;
@@ -402,7 +475,8 @@ struct SettingsApp : App {
     fake.volume = 6;
     fake.ssid = "Home";
     sel = WHAT[n - 1];
-    page = n <= 5 ? EDIT : n == 6 ? ABOUT_PAGE : n <= 9 ? ASK : LIST;
+    page = n <= 5 ? EDIT : n == 6 ? ABOUT_PAGE : n <= 9 ? ASK : n == 13 ? STORAGE : LIST;
+    if (n == 13) { readFiles(); used = 412 * 1024; total = 3520 * 1024; }
     ask = sel;
     choice = n == 9 ? 1 : 0;
     scroll = max(0, rowY(sel) - 60);
@@ -410,7 +484,7 @@ struct SettingsApp : App {
     noteActivity();
     JsonDocument d;
     d["ok"] = true;
-    d["pages"] = 12;
+    d["pages"] = 13;
     cmd::reply(d);
     return true;
   }
