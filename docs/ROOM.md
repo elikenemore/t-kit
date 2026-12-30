@@ -69,6 +69,7 @@ Download [`pc/room.html`](../pc/room.html) (the arrow at the top right of that p
 - It says what stands out: when it was coldest and warmest, how long it was damp or stuffy, whether somebody aired the room and how fast the air was replaced, how much water is in the air, and how long it was dark.
 - **Compare** draws the day, week or hours before in gray behind each graph.
 - Point at a graph, or use the arrow keys, to see all values at that time. **Save as CSV** makes a table for a spreadsheet, and **Open CSV** shows one again, also on a computer without the T-Embed.
+- **Check the T-Embed** opens its calm apps one after the other for about two minutes and says what works: sensors, battery, storage, memory and how smoothly each screen moves. Good right after installing. **Copy the result** puts it on the clipboard, without the name of your Wi-Fi.
 - Nothing leaves the computer. The page loads nothing from the internet and works without it.
 
 ## As a table on a computer

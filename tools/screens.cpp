@@ -546,7 +546,7 @@ static int wrap() {
 static int talk() {
   canvas.setColorDepth(16);
   canvas.createSprite(SCREEN_W, SCREEN_H);
-  apps = {roomApp(), batteryApp()};
+  apps = {roomApp(), batteryApp(), clockApp(), settingsApp(), lightApp()};
   power.ok = true, power.percent = 72, power.tempC = 31, power.usb = power.charging = true, power.fullMah = 1236, power.leftMah = 890, power.designMah = 1300, power.ma = 420, power.mv = 4020;
   wall = time(nullptr) ? 1798680600 : 0;
   plugIn();
@@ -558,7 +558,9 @@ static int talk() {
   while (fgets(l, sizeof l, stdin)) {
     l[strcspn(l, "\r\n")] = 0;
     if (!strncmp(l, "wait ", 5)) { for (int n = atoi(l + 5) / 100; n > 0; n--) pass(Input(), 100); puts("."); }
-    else if (!strcmp(l, "ping")) cmd::ok();
+    else if (!strcmp(l, "ping") || !strcmp(l, "home")) cmd::ok();
+    else if (!strncmp(l, "open ", 5)) { if (findApp(l + 5)) { openApp(l + 5); cmd::ok(); } else cmd::error("no such app"); }
+    else if (!strcmp(l, "info")) printf(">{\"version\":\"%s\",\"uptime\":%u,\"fps\":%d,\"heap\":141000,\"heapMin\":98000,\"stack\":3120,\"fsUsed\":421888,\"fsTotal\":3604480,\"reset\":1,\"battery\":{\"ok\":true,\"percent\":71,\"mv\":4020,\"ma\":420,\"tempC\":31}}\n", FW_VERSION, ms / 1000, current ? current->fps() : 30);
     else {
       const std::string s = l;
       const size_t a = s.find(' '), b = s.find(' ', a + 1);

@@ -35,6 +35,11 @@ h1{font-size:1.35rem;font-weight:650;margin-right:auto}
 #start{background:var(--surface);border:1px solid var(--edge);border-radius:12px;padding:26px;max-width:640px;margin:6vh auto}
 #start h2{font-size:1.15rem;margin-bottom:8px}
 #start ol{padding-left:20px;margin:10px 0 18px;color:var(--ink2)}
+#checkup{margin-bottom:16px}
+#found{list-style:none;padding:0;margin-top:8px;columns:2 380px;column-gap:28px}
+#found li{display:flex;gap:9px;padding:3px 0;break-inside:avoid}
+#found i{font-style:normal;font-weight:700;width:3.2em;flex:none;color:var(--ink2)}
+#found .look i{color:var(--ink)}
 #facts{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:10px;margin-bottom:16px}
 #facts li{background:var(--surface);border:1px solid var(--edge);border-radius:10px;padding:10px 14px}
 #facts b{display:block;font-size:.8rem;color:var(--ink2);font-weight:500}
@@ -70,9 +75,16 @@ footer{color:var(--ink2);font-size:.86rem;margin-top:18px}
 <header>
   <h1>Room</h1>
   <div id="state" role="status"><i></i><span>Not connected</span></div>
+  <button id="check" hidden>Check the T-Embed</button>
   <button id="connect" class="main">Connect</button>
 </header>
 <div id="say" class="say" role="alert" hidden></div>
+<section id="checkup" class="card" hidden>
+  <h3>Check of the T-Embed</h3>
+  <p id="doing" role="status"></p>
+  <ul id="found"></ul>
+  <div class="row" style="margin:12px 0 4px"><button id="copy" class="main" disabled>Copy the result</button><button id="done">Close</button></div>
+</section>
 <section id="start">
   <h2>What your T-Embed measures, as graphs</h2>
   <p>Temperature, humidity, air pressure, CO2 and light from the sensors plugged into it, and how warm its case is.</p>
@@ -425,7 +437,7 @@ function keep() {
   if (store.set('past', log.keep()) && store.set('days', log.keepDays())) unkept = false
 }
 
-function buttons() { for (const b of [$('#connect'), $('#connect2')]) b.textContent = usb ? 'Disconnect' : 'Connect'; $('#connect').hidden = !usb && !$('#start').hidden }
+function buttons() { for (const b of [$('#connect'), $('#connect2')]) b.textContent = usb ? 'Disconnect' : 'Connect'; $('#connect').hidden = !usb && !$('#start').hidden; $('#check').hidden = !usb }
 function pick() {
   const old = ending() - log.oldest()
   $('#ranges').replaceChildren(...RANGES.filter(r => r[1] <= 7 * DAY || old > r[1] / 4).filter(r => !(end && r[1] < HOUR)).map(([name, ms]) => { const b = el('button', name); b.setAttribute('aria-pressed', ms === range); b.onclick = () => { range = ms; store.set('range', ms); pick(); draw() }; return b }))
@@ -561,6 +573,67 @@ function showAt(t, x, y) {
 }
 function unpoint() { hover = null; $('#tip').hidden = true; for (const o of cards.values()) for (const e of [o.hair, o.dot]) e?.setAttribute('visibility', 'hidden') }
 
+// ---------------------------------------------------------------- does everything work: one minute, for somebody who just installed it
+let settle = 1300  // ms on each page: the pictures are counted over a second
+const CALM = { battery: 8, clock: 8, room: 11, lamp: 10 }, RESET = { 1: 'power', 3: 'a restart on purpose', 4: 'a crash', 5: 'the watchdog', 6: 'the watchdog', 7: 'the watchdog', 8: 'sleep', 9: 'too little voltage' }
+let checking = false, result = ''
+async function checkup() {
+  if (!usb || checking) return
+  checking = true
+  const u = usb, lines = [], pause = ms => new Promise(r => setTimeout(r, ms)), ul = $('#found'), doing = t => { $('#doing').textContent = t }
+  ul.replaceChildren()
+  $('#checkup').hidden = false
+  $('#copy').disabled = $('#check').disabled = true
+  const add = (ok, text) => { lines.push((ok ? 'ok    ' : 'LOOK  ') + text); const l = el('li', null, ok ? '' : 'look'); l.append(el('i', ok ? 'ok' : 'look'), el('span', text)); ul.append(l) }
+  const alive = () => usb === u && !u.shut
+  doing('It opens its apps one after the other. Leave the knob alone for about two minutes.')
+  const a = await u.ask('info')
+  if (a.error) add(false, 'It does not answer: ' + a.error)
+  else {
+    add(true, `Version ${a.version}, on for ${hours((a.uptime || 0) * 1000)}`)
+    if (RESET[a.reset]) add(![4, 5, 6, 7, 9].includes(a.reset), 'The last start came from ' + RESET[a.reset])
+    const b = a.battery || {}
+    add(!!b.ok, b.ok ? `Battery chip: ${b.percent}%, ${b.mv} mV, ${b.ma} mA, ${b.tempC} °C inside` : 'The battery chip does not answer')
+    add(a.fsUsed < a.fsTotal * 0.9, `Storage: ${Math.round(a.fsUsed / 1024)} of ${Math.round(a.fsTotal / 1024)} KB used`)
+    const s = await u.ask('room sensors'), list = Array.isArray(s.sensors) ? s.sensors : []
+    if (!list.length) add(false, 'No sensor plugged in, or in the other socket: ' + (s.error || 'try both sockets on the side'))
+    for (const x of list) add(!x.waking && !(x.secondsAgo > 30), `${x.name} at ${x.address}: ${x.raw ? Object.entries(x.raw).map(([k, v]) => k + ' ' + v).join(', ') : 'no reading yet'}`)
+    const c = await u.ask('clock status')
+    if (!c.error) add(c.time !== 'not set', c.time === 'not set' ? 'The clock is not set, so the year stays empty. Settings can set it from Wi-Fi' : 'The clock says ' + c.time)
+    for (const app of ['room', 'battery', 'clock', 'settings', 'lamp', 'sound', 'game']) {
+      if (!alive()) break
+      doing(`Looking at ${app}`)
+      if ((await u.ask('open ' + app)).error) continue
+      await pause(settle / 2)
+      const rate = [], first = await u.ask(app + ' demo 1')
+      if (!first.pages) { add(true, `${app}: left out, ${first.error || 'it has no pictures'}`); continue }
+      for (let n = 1; n <= first.pages && alive(); n++) { if (n > 1) await u.ask(`${app} demo ${n}`); await pause(settle); const f = (await u.ask('info')).fps; if (f > 0) rate.push([f, n]) }
+      const slow = rate.sort((x, y) => x[0] - y[0])[0], least = CALM[app] || 14
+      if (slow) add(slow[0] >= least, `${app}: ${first.pages} pages, the slowest (${slow[1]}) has ${Math.round(slow[0])} pictures a second` + (slow[0] < least ? `, ${least} is the least that feels good` : ''))
+      await u.ask('home')
+      await pause(400)
+    }
+    const z = alive() ? await u.ask('info') : { error: 'gone' }
+    if (z.error) add(false, 'It was gone at the end: ' + z.error)
+    else {
+      add(z.uptime >= a.uptime, z.uptime >= a.uptime ? 'It did not restart meanwhile' : 'It restarted meanwhile, from ' + (RESET[z.reset] || 'an unknown cause'))
+      const lost = Math.round((a.heap - z.heap) / 1024)
+      add(lost < 8, lost < 8 ? `Memory came back: ${Math.round(z.heap / 1024)} KB free, ${Math.round(z.heapMin / 1024)} KB at the least` : `${lost} KB of memory did not come back`)
+      add(z.stack > 1000, `${z.stack} bytes of stack were never used`)
+    }
+    if (alive()) await u.ask('room stream 2')
+  }
+  const looks = lines.filter(l => l.startsWith('LOOK')).length
+  doing(looks ? `${looks} thing${looks > 1 ? 's' : ''} to look at.` : 'Everything works.')
+  result = `T-Embed check, ${stamp(Date.now()).slice(0, 16)}\n` + lines.join('\n')
+  $('#copy').disabled = $('#check').disabled = checking = false
+}
+async function copyResult(e) {
+  try { await navigator.clipboard.writeText(result) } catch { const t = el('textarea', result); document.body.append(t); t.select(); document.execCommand('copy'); t.remove() }
+  e.target.textContent = 'Copied'
+  setTimeout(() => { e.target.textContent = 'Copy the result' }, 1500)
+}
+
 // ---------------------------------------------------------------- tables, and a look around without a T-Embed
 function save() {
   const to = ending(), r = log.rows(to - range, to)
@@ -621,6 +694,9 @@ $('#demo').onclick = invent
 $('#open').onclick = $('#open2').onclick = () => $('#file').click()
 $('#file').onchange = e => { if (e.target.files[0]) openFile(e.target.files[0]); e.target.value = '' }
 $('#save').onclick = save
+$('#check').onclick = checkup
+$('#copy').onclick = copyResult
+$('#done').onclick = () => { $('#checkup').hidden = true }
 $('#table').onclick = e => { table = !table; e.target.setAttribute('aria-pressed', table); e.target.textContent = table ? 'Hide the table' : 'Show as table'; $('#list').hidden = !table; draw() }
 $('#compare').onclick = e => { compare = !compare; e.target.setAttribute('aria-pressed', compare); draw() }
 $('#units').onclick = e => { if (e.target.dataset.u) { f = e.target.dataset.u === 'f'; store.set('f', f); draw() } }
