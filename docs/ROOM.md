@@ -91,6 +91,16 @@ With a sensor plugged in, the home screen shows temperature and humidity at the 
 - Room uses no radio. It pauses while the NFC app is open, because the tag reader is on the same wires.
 - A CO2 sensor uses a lot of power. Room stops it when the T-Embed goes to sleep. High up in the mountains it reads too little unless it knows the air pressure, so add a pressure sensor or set the height of your place.
 
+## The battery over the months
+
+The **Battery** app writes down one line for every day, for a year: how much the battery holds, the lowest and highest charge, the warmest moment in the case, how long the cable was in, and what was used. It also keeps the last 20 charges.
+
+- **Over the months** draws how much the battery holds, with the value of a new one as a dashed line. After about 30 days it says how fast the battery ages, but only when the loss is bigger than the ups and downs that the battery chip always has. Before that it says from which day on it can tell.
+- **Last charges** shows when, from how many percent to how many, how long it took and how warm it got. A charge counts when the battery got at least 3% fuller, or 8% when the T-Embed slept through all of it. Then it does not know how long it took.
+- **Good to know** comes after a few charges: how long a full battery lasts the way you use it, how long filling it takes, and whether it is often warm or often full on the cable. Both age a battery faster. It says two things at most, and only what it really saw.
+- It needs the right time for the days. Settings gets it from Wi-Fi, and the page below sets it too.
+- It writes to the flash about once a day and when a charge is over. If the battery runs all the way down, up to a day can be missing.
+
 ## Live graphs on a computer
 
 Download [`pc/room.html`](../pc/room.html) (the arrow at the top right of that page), open it in Chrome or Edge, plug the T-Embed in and press **Connect**. Close other programs that use it first, like the T-Kit window on the computer.
@@ -100,7 +110,7 @@ Download [`pc/room.html`](../pc/room.html) (the arrow at the top right of that p
 <sub>Invented readings, from the button "Look around with invented readings".</sub>
 
 - Five minutes to seven days, and new values every two seconds. 30 days and one year show up when there is enough: the T-Embed knows the lowest and highest of every day, and the browser keeps what it saw for a year.
-- The charge of the battery is there too, with how long until it is full, what the T-Embed takes, and how much the battery still holds.
+- The charge of the battery is there too, with how long until it is full, what the T-Embed takes, and how much the battery still holds. **Over the months, and the last charges** opens below it.
 - It says what stands out: when it was coldest and warmest, how long it was damp or stuffy, whether somebody aired the room and how fast the air was replaced, from when to when a window was open, how much water is in the air, and how long it was dark.
 - **Compare** draws the day, week or hours before in gray behind each graph.
 - **Hour by hour** shows each day as a row of 24 squares, darker where it was more, and says at which hour it is usually highest and lowest. With 30 days there are up to 30 rows, from what this browser has seen.
@@ -108,11 +118,11 @@ Download [`pc/room.html`](../pc/room.html) (the arrow at the top right of that p
 - **Print**, or Ctrl+P, gives one or two pages on Letter or A4: what stands out, all graphs of the chosen time and the hours, in light colors also when the screen is dark.
 - **Check the T-Embed** opens its calm apps one after the other for about two minutes and says what works: sensors, battery, storage, memory and how smoothly each screen moves. Good right after installing. **Copy the result** puts it on the clipboard, without the name of your Wi-Fi.
 - **Apps and backup** lists the small [Lua apps](SCRIPTING.md) on the T-Embed: open one, save a copy of it, remove it, or add one from a .lua file, also by dropping it on the page.
-- **Save a backup**, in the same place, makes one file. **Bring back** reads it and puts back what you tick. For the history, Room, Clock, Lights and the games the T-Embed restarts once, by itself.
+- **Save a backup**, in the same place, makes one file. **Bring back** reads it and puts back what you tick. For the histories, Room, Clock, Lights and the games the T-Embed restarts once, by itself.
 
   | In the backup | Left out |
   |---|---|
-  | The history of Room: seven days and the year. One from the version before this fits too. Up to 20 minutes can be missing, as it is written that often | Everything that can hold a password, a code or a key: Wi-Fi, the phone link, guests, Bluetooth, radio, infrared, NFC, smart home |
+  | The history of Room: seven days and the year. One from the version before this fits too. Up to 20 minutes can be missing, as it is written that often. The history of the battery, up to the last day or charge that was over | Everything that can hold a password, a code or a key: Wi-Fi, the phone link, guests, Bluetooth, radio, infrared, NFC, smart home |
   | The settings of Room, the alarms and the town of the clock, the lamp, the records of the games | Timers that are running |
   | Brightness, lights, volume, sleep, screen direction, clicks, time zone | |
   | Your Lua apps and what they saved. If you typed a password into one of them, it is in the file | |

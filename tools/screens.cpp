@@ -9,6 +9,7 @@
 #include <map>
 #include "../toolkit/src/apps.h"
 #include "screens/fake_mic.h"
+#include "../toolkit/src/battery_core.h"
 #include "../toolkit/src/core_internal.h"
 #include "../toolkit/src/extender.h"
 #include "../toolkit/src/guest.h"
@@ -75,6 +76,8 @@ App* findApp(const String& id) { for (App* a : apps) if (id == a->id) return a; 
 void noteActivity() {}
 void sleepNow(uint32_t) { for (App* a : apps) a->sleeping(); }
 void powerOff() {}
+static bool goingOff = false;
+bool switchingOff() { return goingOff; }
 void closeApps() { for (App* a : apps) a->sleeping(); }
 void wakeWithin(uint32_t) {}
 bool screenDark() { return false; }
@@ -567,6 +570,230 @@ static void sunTests() {
   check(wentHome, "and the way back leads home");
   wentHome = false;
   at(usual.c_str(), 1798680600);
+}
+
+// The long record of the battery: first only the reckoning, then the app with its file. tools/soak.cpp plays months of it
+static int32_t dayIn(int64_t t) { return t / 86400; }
+static void batteryReckoning() {
+  using namespace cell;
+  constexpr int64_t D0 = 20800, T0 = D0 * 86400;
+  auto book = std::make_unique<Book>();
+  Live v;
+  uint32_t s = 5000;
+  int64_t epoch = T0 + 8 * 3600;
+  auto go = [&](int seconds, int percent, bool usb, bool full = false, int every = 4, bool set = true, float warm = 25) {
+    for (int i = 0; i < seconds; i += every) { s += every, epoch += every; v.look({s, set ? epoch : 0, percent, usb ? 400 : -100, 1200, 12 * percent, warm, usb, full}, dayIn); }
+  };
+  auto file = [&] { v.into(*book, s, epoch, dayIn); v.saved(s); };
+  auto day = [&](int n) { static Day none; none.clear(0); const Day* d = book->at(D0 + n); return d ? *d : none; };
+  // a clock that is three days ahead for a while
+  v.begin(), book->clear();
+  go(3600, 80, false);
+  epoch += 3 * 86400;
+  go(3600, 70, false);
+  file();
+  check(day(0).day == 0 && day(3).lo == 70 && day(3).hi == 80, "a clock three days ahead: it goes by what the clock says");
+  epoch -= 3 * 86400;
+  go(3600, 60, false);
+  file();
+  check(day(0).lo == 60 && day(0).hi == 60 && day(0).used == 100, "set right again: the day is this one");
+  for (int d = 1; d < 4; d++) { go(86400, 50, false, false, 60); file(); }
+  check(day(3).lo == 50 && day(3).hi == 50 && day(3).day == D0 + 3, "and when that day really comes, it begins afresh");
+  // the clock is set later
+  v.begin(), book->clear();
+  epoch = T0 + 9 * 3600;
+  go(7200, 66, false, false, 4, false);
+  file();
+  check(!day(0).day && v.open[0].lo == 66, "without the time nothing is counted for a day");
+  go(8, 65, false);
+  file();
+  check(day(0).hi == 66 && day(0).used == 200, "set two hours later: they belong to today");
+  v.begin(), book->clear();
+  epoch = T0 + 23 * 3600;
+  go(7200, 66, false, false, 4, false);
+  go(8, 40, false);
+  file();
+  check(!day(0).day && day(1).hi == 40, "over midnight nobody knows: they are left out");
+  // asleep from Friday to Monday
+  v.begin(), book->clear();
+  epoch = T0 + 12 * 3600;
+  go(60, 60, false);
+  s += 3 * 86400, epoch += 3 * 86400;
+  go(60, 54, false);
+  file();
+  check(abs(day(0).used - 14) < 3 && abs(day(1).used - 24) < 2 && abs(day(2).used - 24) < 2 && day(1).lo == NO && day(3).hi == 54, "what it takes asleep is spread over the days");
+  // charges
+  v.begin(), book->clear();
+  auto charge = [&](int from, int to, int minutes, bool out = true) { for (int i = 0; i <= minutes * 15; i++) go(4, from + (to - from) * i / (minutes * 15), true, i == minutes * 15 && to == 100); if (out) go(200, to, false); };
+  go(600, 20, false);
+  charge(20, 100, 120, false);
+  go(5 * 3600, 100, true);
+  go(40, 100, false), go(600, 100, true), go(200, 100, false);  // loose
+  check(v.dones == 1 && v.done[0].minutes == 120 && v.done[0].from == 20 && v.done[0].flags == (SEEN | FILLED | FIRST), "a charge until it is full, though the cable stays in and was loose");
+  go(3600, 90, false), charge(90, 91, 10);
+  check(v.dones == 1, "a cable for data is no charge");
+  go(3600, 60, false);
+  s += 3600, epoch += 3600;
+  check(!v.look({s, epoch, 64, -100, 1200, 768, 25, false, false}, dayIn) && v.dones == 1, "a few percent more after a rest are no charge");
+  go(3600, 60, false);
+  s += 4 * 3600, epoch += 4 * 3600;
+  check(v.look({s, epoch, 97, -100, 1200, 1164, 25, false, false}, dayIn) && v.dones == 2 && v.done[1].from == 60 && v.done[1].to == 97 && v.done[1].flags == ASLEEP && !v.done[1].at, "charged while it slept: seen from what is in it now");
+  file();
+  check(book->charges == 2 && book->charge[0].at == T0 + 12 * 3600 + 3 * 86400 + 120 + 600 + 4 && !v.waiting(), "and written down with the time");
+  for (int i = 0; i < 30; i++) { go(600, 30, false), charge(30, 80, 30); file(); }
+  check(book->charges == 20 && book->charge[19].from == 30 && !(book->charge[0].flags & FIRST), "only the last twenty stay");
+
+  // how it ages
+  auto years = [&](int days, const std::function<int(int)>& mah) { book->clear(); for (int a = 0; a <= days; a++) if (const int m = mah(a)) book->make(D0 - a).full = m; return aging(*book, D0, 1300); };
+  srand(4);
+  auto noise = [](int most) { return rand() % (2 * most + 1) - most; };
+  check(years(0, [](int) { return 0; }).word == Aging::NOTHING && years(12, [](int) { return 1236; }).wait == 18, "too early after 12 days");
+  check(years(40, [](int a) { return a % 4 ? 0 : 1236; }).word == Aging::EARLY, "and with too few days known");
+  int cried = 0, missed = 0;
+  float worst = 0;
+  for (int i = 0; i < 300; i++) {
+    const int days = 30 + rand() % 330;
+    cried += years(days, [&](int) { return 1236 + noise(12); }).word != Aging::STEADY;
+    const Aging r = years(days, [&](int a) { return 1236 + a * 40 / days + noise(6); });
+    missed += r.word != Aging::LOSES;
+    worst = std::max(worst, fabsf(r.change + 40));
+  }
+  printf("     300 batteries: %d times a false alarm, %d times nothing seen, at most %.0f mAh off\n", cried, missed, worst);
+  check(!cried && !missed && worst < 16, "it tells a battery that ages from one where only the chip is unsure");
+  check(years(200, [](int a) { return a % 50 == 7 ? 640 : 1236; }).word == Aging::STEADY, "a few odd days do not matter");
+  check(years(100, [](int a) { return 1290 - a; }).word == Aging::GAINS, "a chip that learns says more");
+  // habits
+  book->clear();
+  check(!habits(*book, D0).lastsH && !habits(*book, D0).fillMin && !habits(*book, D0).fullMin && !habits(*book, D0).hot, "a new one: nothing to say");
+  auto add = [&](int from, int minutes, int restHours, int warm) { static uint32_t t = 0; if (!book->charges) t = T0; Charge c = {}; c.at = t, c.out = t + minutes * 60, c.minutes = minutes, c.from = from, c.to = 100, c.warm = warm, c.flags = SEEN | FILLED; t = c.out + restHours * 3600; book->take(c); };
+  add(20, 150, 40, 34), add(20, 160, 40, 34);
+  check(!habits(*book, D0).lastsH && !habits(*book, D0).fillMin, "two charges are too few");
+  add(20, 140, 40, 34), add(20, 150, 40, 41), add(20, 150, 40, 34);
+  Habits h = habits(*book, D0);
+  check(fabsf(h.lastsH - 50) < 0.1f && h.fillMin == 150 && h.fillFrom == 20 && !h.hot, "80% in 40 hours: a full one lasts 50, and once warm is not often");
+  book->charge[2].flags |= FIRST, book->charge[4].flags |= FIRST;
+  check(!habits(*book, D0).lastsH, "a time that it did not see does not count");
+  book->clear();
+  for (int m : {30, 150, 400, 60, 300}) add(20, m, m / 4, 42);
+  h = habits(*book, D0);
+  check(!h.lastsH && !h.fillMin && h.hot == 5 && h.hotMost == 42, "every time another one: it says nothing about how long, but it was warm");
+  for (int a = 0; a < 13; a++) { Day& d = book->make(D0 - a); d.lo = 90, d.hi = 100, d.fullCable = 600; }
+  check(!habits(*book, D0).fullMin, "13 days are too few for often");
+  { Day& d = book->make(D0 - 13); d.lo = 90, d.hi = 100, d.fullCable = 180; }
+  check(habits(*book, D0).fullMin == 570, "14 are enough");
+  printf("     %d bytes in the memory for sleep, %d in the file\n", (int)sizeof(Live), (int)sizeof(Book));
+  check(sizeof(Live) <= 300, "small");
+}
+static void batteryTests() {
+  batteryReckoning();
+  App* b = batteryApp();
+  const Power was = power;
+  auto live = [&](float hours, int from, int to) {  // the other apps rest meanwhile
+    const int n = hours * 900;
+    for (int i = 1; i <= n; i++) { ms += 4000; power.percent = from + (to - from) * i / n; power.full = power.usb && power.percent == 100; power.leftMah = 12 * power.percent; b->background(); }
+  };
+  auto cable = [&](bool in) { power.usb = power.charging = in; power.full = false; power.ma = in ? 500 : -90; };
+  if (current) current->exit();
+  current = nullptr;
+  power.ok = true, power.fullMah = 1236, power.designMah = 1300, power.tempC = 31;
+  // one look too many in the same moment
+  cable(false);
+  live(0.5f, 60, 58);
+  ms = ms / 2 * 2;
+  auto eaten = [&] { ask(b, "apps"); const char* p = strstr(answer.c_str(), "\"id\":\"home\""); p = p ? strstr(p, "\"mah\":") : p; return p ? atof(p + 6) : 0; };
+  power.ma = -3600;
+  const double before = eaten();
+  for (int i = 0; i < 50; i++) { ms += 4000; b->background(), b->background(); }
+  check(fabs(eaten() - before - 200) < 1, "two looks in the same moment count once");
+  power.ma = -90;
+  // a name longer than what is kept of it
+  check(install("my-long-timer", "-- title: Long timer\nfunction draw() end"), "a Lua app with a long name");
+  openApp("my-long-timer");
+  live(0.3f, 58, 57);
+  ask(b, "apps");
+  check(says("\"name\":\"Long timer\""), "is still found by it");
+  current->exit(), current = nullptr;
+  // charged while it slept
+  rtc0 += 4 * 3600;
+  live(0.01f, 95, 95);
+  check(eaten() < 1, "charged while it slept: what the apps took counts from there");
+  // days and charges
+  disk.erase("/battery.bin");
+  const int days = 6;
+  for (int i = 0; i < days; i++) { live(20, 95, 30); cable(true); live(2, 30, 100); live(1, 100, 100); cable(false); live(1, 100, 96); }
+  check(disk["/battery.bin"].size() == sizeof(cell::Book) && !disk.count("/battery.tmp"), "it is written down");
+  ask(b, "days");
+  puts(answer.c_str());
+  check(says("\"cableMinutes\":[") && says("\"usedMah\":[") && says("It can tell from "), "the days");
+  ask(b, "charges");
+  puts(answer.c_str());
+  check(says("\"from\":30,\"to\":100,\"minutes\":120,\"full\":true,\"warmC\":31") && says("A full battery lasts about 30 hours") && says("Filling it takes about 2 h"), "the charges");
+  openApp("battery");
+  for (const char* p : {"5", "6", "7"}) { ask(b, std::string("page ") + p); pass(Input()); save(std::string("battery_real_") + p); }
+  // turning the knob comes to all pages, and a click on the list goes on in it
+  Input turn, click;
+  turn.turn = 1, click.click = true;
+  ask(b, "page 1");
+  for (int i = 0; i < 9; i++) pass(turn);
+  turn.turn = -1;
+  pass(turn);
+  const uint16_t* px = (const uint16_t*)canvas.getPointer();
+  std::vector<uint16_t> one(px, px + SCREEN_W * SCREEN_H);
+  pass(click);
+  check(memcmp(one.data(), px, one.size() * 2), "older ones");
+  save("battery_real_older");
+  current->exit(), current = nullptr;
+  // nothing is lost when the storage is full, and it is not tried all the time
+  const std::string whole = disk["/battery.bin"];
+  space = 2000;
+  live(30, 96, 40);
+  check(disk["/battery.bin"] == whole && !disk.count("/battery.tmp"), "no space: the old file stays whole");
+  ask(b, "days");
+  check(says("\"notSaved\":true"), "and it says so");
+  space = 1 << 20;
+  live(2, 40, 38);
+  ask(b, "days");
+  check(disk["/battery.bin"] != whole && !says("notSaved"), "space again: saved, with the day from before");
+  // only a day or a charge that is over is worth a write
+  const std::string then = disk["/battery.bin"];
+  live(1, 38, 37);
+  b->sleeping();
+  check(disk["/battery.bin"] == then, "going to sleep writes nothing when nothing is over");
+  goingOff = true;
+  b->sleeping();
+  goingOff = false;
+  check(disk["/battery.bin"] != then, "but it does before it is switched off");
+  // a damaged file
+  for (int kind = 0; kind < 3; kind++) {
+    const std::string good = disk["/battery.bin"];
+    if (kind == 0) disk["/battery.bin"].resize(3000); else if (kind == 1) disk["/battery.bin"][4000] ^= 4; else disk["/battery.bin"].clear();
+    check(!batteryFileGood("/battery.bin"), "a damaged file is seen");
+    ask(b, "charges");
+    check(says("\"charges\":[]"), "and left alone");
+    disk["/battery.bin"] = good;
+    check(batteryFileGood("/battery.bin"), "a good one is good");
+  }
+  // without the time
+  const time_t real = wall;
+  wall = 0;
+  ask(b, "days");
+  check(says("\"lastDay\":\"20"), "without the time it still shows the days up to the last one");
+  openApp("battery");
+  ask(b, "page 5");
+  pass(Input());
+  const std::string keepFile = disk["/battery.bin"];
+  disk.erase("/battery.bin");
+  live(0.1f, 37, 37);
+  ask(b, "days");
+  check(says("the clock is not set yet"), "a new one without the time says why there is nothing");
+  ask(b, "page 5");
+  pass(Input());
+  save("battery_no_clock");
+  current->exit(), current = nullptr;
+  disk["/battery.bin"] = keepFile;
+  wall = real;
+  power = was;
+  openApp("room");
 }
 
 // Slept for this many minutes and woke up: the memory for that and its clock went on. Awake for 10 minutes each time
@@ -1207,6 +1434,8 @@ int main(int argc, char** argv) {
   wall = 1798680600 - ms / 1000;  // Dec 30, 2026
   power.ok = true, power.percent = 72, power.tempC = 30.4f, power.fullMah = 1236, power.leftMah = 890, power.designMah = 1300, power.ma = -124, power.mv = 3910;
 
+  ask(batteryApp(), "history 1");
+  check(std::count(answer.begin(), answer.end(), 'n') >= 14, "asked before its first look, the battery knows nothing");
   home::enter();
   for (int i = 0; i < 40; i++) { ms += 33; frame(); }
   canvas.fillSprite(col::bg);
@@ -1387,6 +1616,7 @@ int main(int argc, char** argv) {
   luaTests(argc > 0 && getenv("REPO") ? getenv("REPO") : ".");
   sunTests();  // before the next one lets seven weeks go by
   clockTests();
+  batteryTests();
   peeksTest(argv[0], 12);
   peeksTest(argv[0], 110);
   check(!system((std::string(argv[0]) + " year1").c_str()) && !system((std::string(argv[0]) + " year2").c_str()), "a year");

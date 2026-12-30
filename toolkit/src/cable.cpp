@@ -127,10 +127,11 @@ void update(const String& args) {
 // ---------------------------------------------------------------- saved files that come back
 // The apps have these in memory and would write them again before a restart. So the computer puts each one beside the real one, as NAME.new,
 // "file restore" looks at all of them and calls them NAME.back, and the next start takes them before any app reads something.
-static const char* const KEPT[] = {"room.bin", "year.bin", "room.json", "clock.json", "light.json", "game.json"};  // nothing else, and nothing with a password in it
+static const char* const KEPT[] = {"room.bin", "year.bin", "battery.bin", "room.json", "clock.json", "light.json", "game.json"};  // nothing else, and nothing with a password in it
 
 static bool isWhole(const char* name, const String& path) {
   if (!LittleFS.exists(path)) return false;
+  if (!strcmp(name, "battery.bin")) return batteryFileGood(path.c_str());
   if (String(name).endsWith(".bin")) return roomFileGood(path.c_str(), !strcmp(name, "year.bin"));
   File f = LittleFS.open(path, "r");
   const bool fits = f && !f.isDirectory() && f.size() < 16384;
@@ -150,7 +151,7 @@ void restore(const String& names) {
     from = to + 1;
     const char* found = nullptr;
     for (const char* k : KEPT) if (one == k) found = k;
-    if (!found) return cmd::error("file restore takes room.bin, year.bin, room.json, clock.json, light.json and game.json");
+    if (!found) return cmd::error("file restore takes room.bin, year.bin, battery.bin, room.json, clock.json, light.json and game.json");
     if (std::find(list.begin(), list.end(), found) == list.end()) list.push_back(found);
   }
   if (list.empty()) return cmd::error("file restore <name> ...");

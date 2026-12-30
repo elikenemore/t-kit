@@ -67,6 +67,21 @@ if (part('live')) { // connected
   const r = await p.evaluate(() => { const l = log.points('tempC', Date.now() - DAY, Date.now()); return { n: l.length, live: log.live.length, t: now.tempC, first: l[0].v, lo: Math.min(...l.map(x => x.v)), hi: Math.max(...l.map(x => x.v)), seaming: Math.max(...l.slice(1).map((x, i) => x.t - l[i].t)) } })
   check(r.n > 300 && r.live >= 3 && r.lo > 18.5 && r.hi < 23.5 && r.seaming < 15 * 60000, 'the day is there without holes: ' + JSON.stringify(r))
   check(/^Battery\n7\d\n%\nCharging, full in/.test(await p.locator('#charts .card').last().innerText()), 'the battery too: ' + (await p.locator('#charts .card').last().innerText()).replaceAll('\n', ' '))
+  await p.waitForSelector('.long:not([hidden])')
+  check(await p.locator('.long').evaluate(e => !e.open && e.closest('.card').querySelector('h3').textContent.startsWith('Battery')), 'the long record of the battery is there, and closed')
+  await p.evaluate(() => { usb.asked = usb.ask; usb.ask = async l => l === 'battery charges' ? { charges: [{ start: 1798600000, out: 1798610000, from: 22, to: 100, minutes: 150, full: true, warmC: 35 }, { out: 1798400000, from: 40, to: 90, asleep: true }, { from: 'x' }, null], facts: ['It gets warm while it charges. Up to 43 C, 109 F the last times.', 5] } : l === 'battery days' ? { lastDay: '2026-12-30', designMah: 1300, fullMah: [1290, null, ...Array(98).fill(1270), 1250], aging: ['It lost about 3% in 3 months', 'At this pace about 11% in a year'] } : usb.asked(l) })
+  await p.evaluate(async () => long.has(await usb.ask('battery days'), await usb.ask('battery charges')))
+  await p.click('.long summary')
+  const lng = (await text(p, '.long')).replace(/\s+/g, ' ')
+  check(/gets warm while it charges\. Up to 109 °F the last/.test(lng) && /3% in 3 months\. At this pace about 11% in a year\./.test(lng) && /22 to 100% 2\.5 hours 95 °F/.test(lng) && await p.locator('.long tr').count() === 3 && await p.locator('.long svg path').count() === 1, 'what is in it: ' + lng)
+  await p.locator('.long').scrollIntoViewIfNeeded(); await shot(p, 'battery_long')
+  await p.click('[data-u=c]'); await p.waitForTimeout(100)
+  check(await p.locator('.long').evaluate(e => e.open) && /43 °C the last.*35 °C/.test((await text(p, '.long')).replace(/\s+/g, ' ')), 'it stays open, in Celsius too')
+  await p.click('[data-u=f]'); await p.click('.long summary')
+  await p.evaluate(() => long.has({ error: 'unknown battery command' }, { error: 'unknown battery command' }))
+  check(!await p.isVisible('.long'), 'an older version does not know it: nothing shows')
+  await p.evaluate(async () => { usb.ask = usb.asked; long.has(await usb.ask('battery days'), await usb.ask('battery charges')) })
+  check(await p.isVisible('.long summary'), 'and the real one: ' + JSON.stringify(await p.evaluate(() => [long.d?.lastDay, long.d?.fullMah.length, long.c?.charges.length])))
   check(/°F/.test(await text(p, '#charts .card .now')), 'Fahrenheit here')
   const clock = p.seen.find(l => l.startsWith('time ')), shown = await p.locator('#facts li', { hasText: /^Window/ }).innerText()
   const open_ = await p.evaluate(() => { const l = log.points('tempC', Date.now() - DAY, Date.now()); let at = l[0].t, most = 0; for (let i = 15; i < l.length; i++) if (l[i - 15].v - l[i].v > most) { most = l[i - 15].v - l[i].v; at = l[i].t } return new Date(at).getHours() })
@@ -74,9 +89,10 @@ if (part('live')) { // connected
   check(/^time \d{10} CST6CDT,M3\.2\.0,M11\.1\.0$/.test(clock) && Math.abs(clock.split(' ')[1] - Date.now() / 1000) < 60, 'sets the clock and the time zone: ' + clock)
   check(Math.abs(hour - open_) <= 1 || Math.abs(hour - open_) >= 23, `the T-Embed and the graph mean the same hour: ${shown.replace('\n', ' ')} The graph falls at ${open_} o'clock`)
   await p.evaluate(() => { window.real = Storage.prototype.setItem; Storage.prototype.setItem = () => { throw new Error('full') }; unkept = true; keep(); draw() })
-  check(/no space left/.test(await text(p, '#foot')), 'says when the browser has no room for more')
+  const foot = s => p.waitForFunction(s => document.querySelector('#foot').textContent.includes(s), s, { timeout: 3000 }).then(() => true, () => false)  // it draws a moment later
+  check(await foot('no space left'), 'says when the browser has no room for more')
   await p.evaluate(() => { Storage.prototype.setItem = window.real; keep(); draw() })
-  check(/keeps what it saw/.test(await text(p, '#foot')), 'and when it has again')
+  check(await foot('keeps what it saw'), 'and when it has again')
   check(await text(p, '#say') === 'The clock of the T-Embed was wrong. It goes by this computer now.', 'says so when the clock was wrong')
   await shot(p, 'day')
   await p.hover('#charts .card svg >> nth=0', { position: { x: 300, y: 80 } })
@@ -231,7 +247,7 @@ if (part('apps')) { // the apps that somebody made
   await p.setInputFiles('#copyFile', { name: 'c.json', mimeType: 'application/json', buffer: all.bytes })
   await p.waitForSelector('#mineCopy:not([hidden])')
   const ticks = await p.locator('#mineCopy li').evaluateAll(l => l.map(x => x.innerText.replace(/\n/g, ' ') + ' ' + x.querySelector('input').checked))
-  check(ticks.length === 7 && ticks.filter(t => t.endsWith('true')).length === 2 && ticks.filter(t => /Replaces/.test(t)).every(t => t.endsWith('false')) && /^Settings /.test(ticks[0]) && /^History of Room /.test(ticks[1]) && await text(p, '#copyBack') === 'Bring back 2', 'apps: shows what is in the copy: ' + ticks.join(' | '))
+  check(ticks.length === 8 && ticks.filter(t => t.endsWith('true')).length === 2 && ticks.filter(t => /Replaces/.test(t)).every(t => t.endsWith('false')) && /^Settings /.test(ticks[0]) && /^History of Room /.test(ticks[1]) && /^History of the battery /.test(ticks[2]) && await text(p, '#copyBack') === 'Bring back 2', 'apps: shows what is in the copy: ' + ticks.join(' | '))
   await shot(p, 'apps_back_dark')
   await p.emulateMedia({ colorScheme: 'light' })
   await shot(p, 'apps_back')
@@ -284,7 +300,7 @@ if (part('apps')) { // the apps that somebody made
   check(await told('older version'), 'apps: an older firmware is explained')
   p.hit = () => null
   const touched = [...new Set(p.seen.filter(l => /^(file|script)/.test(l)).map(l => l.split(' ')).map(l => l[0] === 'file' ? l[2] : l[3]).filter(Boolean))]
-  check(touched.every(f => /^\/(new\.lua|room\.bin|year\.bin|apps\/[a-z][a-z0-9_-]*\.(lua|json))$/.test(f)) && !p.seen.some(l => /^file (write|remove) \/(room|year)/.test(l)), 'apps: touches only its own files: ' + touched.join(' '))
+  check(touched.every(f => /^\/(new\.lua|room\.bin|year\.bin|battery\.bin|apps\/[a-z][a-z0-9_-]*\.(lua|json))$/.test(f)) && !p.seen.some(l => /^file (write|remove) \/(room|year|battery)/.test(l)), 'apps: touches only its own files: ' + touched.join(' '))
   const s = await p.evaluate(() => ({ n: log.live.length, ids: ['Tea Timer.lua', '2048.lua', 'set.lua', '日本.lua', 'A very long name for an app.lua', 'x_y-1.LUA'].map(idFrom) }))
   check(s.n - before >= (Date.now() - began) / 1000 / 2 * 0.6, `apps: new values kept coming: ${s.n - before} in ${Math.round((Date.now() - began) / 1000)} s`)
   check(s.ids.join() === 'tea-timer,my-2048,my-set,my-app,a-very-long-name-for,x_y-1', 'apps: names from files: ' + s.ids)
@@ -455,9 +471,9 @@ if (part('backup')) { // a backup of everything
   await idle()
   const all = readFileSync(await d.path()), j = JSON.parse(all), room = Buffer.from(j.files['room.bin'], 'base64')
   check(/^Saved the settings, the history and 1 app as T-Embed backup .*Left out, as it can't be read: Records of the games/.test(await text(p, '#mineSay')), 'backup: ' + await text(p, '#mineSay'))
-  check(Object.keys(j.files).join() === 'room.bin,year.bin,room.json,clock.json,light.json' && room.length > 15000 && Buffer.from(j.files['clock.json'], 'base64').toString() === clock && j.apps.length === 1 && JSON.parse(j.apps[0].saved).n === 1, 'backup: has ' + Object.keys(j.files))
+  check(Object.keys(j.files).join() === 'room.bin,year.bin,battery.bin,room.json,clock.json,light.json' && room.length > 15000 && Buffer.from(j.files['clock.json'], 'base64').toString() === clock && j.apps.length === 1 && JSON.parse(j.apps[0].saved).n === 1, 'backup: has ' + Object.keys(j.files))
   check(JSON.stringify(j.settings) === '{"bright":7,"leds":33,"volume":2,"sleep":120,"flip":0,"clicks":1,"dim":1,"zone":"Eastern"}', 'backup: the settings ' + JSON.stringify(j.settings))
-  check(!all.includes(SECRET) && !all.includes(Buffer.from(SECRET).toString('base64').slice(2, 14)) && p.seen.slice(from).filter(l => l.startsWith('file read')).every(l => /^file read \/(room\.bin|year\.bin|room\.json|clock\.json|light\.json|game\.json|apps\/tally\.(lua|json)) /.test(l)), 'backup: nothing else was even read')
+  check(!all.includes(SECRET) && !all.includes(Buffer.from(SECRET).toString('base64').slice(2, 14)) && p.seen.slice(from).filter(l => l.startsWith('file read')).every(l => /^file read \/(room\.bin|year\.bin|battery\.bin|room\.json|clock\.json|light\.json|game\.json|apps\/tally\.(lua|json)) /.test(l)), 'backup: nothing else was even read')
   await shot(p, 'backup')
   // everything changes, then comes back
   await put64('/clock.json', '{"face":0}')
@@ -469,9 +485,9 @@ if (part('backup')) { // a backup of everything
   await p.setInputFiles('#copyFile', { name: 'b.json', mimeType: 'application/json', buffer: all })
   await p.waitForSelector('#mineCopy:not([hidden])')
   const rows = await p.locator('#mineCopy li').allInnerTexts()
-  check(rows.length === 6 && ['Settings', 'History of Room', 'Settings of Room', 'Clock', 'Lights', 'Tally'].every((t, i) => rows[i].startsWith(t)) && await text(p, '#copyBack') === 'Bring back 1', 'backup: shows what is in it: ' + rows.join(' | ').replaceAll('\n', ' '))
+  check(rows.length === 7 && ['Settings', 'History of Room', 'History of the battery', 'Settings of Room', 'Clock', 'Lights', 'Tally'].every((t, i) => rows[i].startsWith(t)) && await text(p, '#copyBack') === 'Bring back 1', 'backup: shows what is in it: ' + rows.join(' | ').replaceAll('\n', ' '))
   await p.click('#copyTick')
-  check(await text(p, '#copyBack') === 'Bring back 6' && await text(p, '#copyTick') === 'Tick none', 'backup: ticks all')
+  check(await text(p, '#copyBack') === 'Bring back 7' && await text(p, '#copyTick') === 'Tick none', 'backup: ticks all')
   await shot(p, 'backup_back')
   await p.emulateMedia({ colorScheme: 'dark' }); await p.setViewportSize({ width: 390, height: 800 })
   check(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'backup: fits a phone')
@@ -479,14 +495,14 @@ if (part('backup')) { // a backup of everything
   await p.emulateMedia({ colorScheme: 'light' }); await p.setViewportSize({ width: 1280, height: 900 })
   const at = p.seen.length
   await p.click('#copyBack')
-  check(await told('^Brought back 6 things\\.$', 60000), 'backup: ' + await text(p, '#mineSay'))
+  check(await told('^Brought back 7 things\\.$', 60000), 'backup: ' + await text(p, '#mineSay'))
   await idle()
   const s = await ask('settings show'), c = await ask('clock status'), al = await ask('clock alarms'), h = (await ask('room history temp 24')).values.filter(v => v != null).length
   check(s.brightness === 7 && s.volume === 2 && s.sleep === 120 && s.dim === true && s.zone === 'Eastern', 'backup: the settings are back ' + JSON.stringify(s))
   check(empty < 5 && h > 600, `backup: the history is back, ${h} values instead of ${empty}`)
   check(JSON.stringify(al).includes('6:45') || JSON.stringify(al).includes('"m":45'), 'backup: the alarm is back ' + JSON.stringify(al))
   check(await p.evaluate(async () => JSON.parse(new TextDecoder().decode(await get(usb, '/apps/tally.json'))).n) === 1 && !(await p.evaluate(async () => Object.keys((await usb.ask('files')).files))).some(f => /\.(new|back)$/.test(f)), 'backup: the app too, and nothing is left lying around')
-  check(p.seen.filter(l => /^file (write|remove|restore)/.test(l) && p.seen.indexOf(l) >= at).every(l => /^file (write|remove|restore) (\/new\.lua|\/apps\/tally\.json|\/(room|year)\.bin\.new|\/(room|clock|light)\.json\.new|room\.bin year\.bin room\.json clock\.json light\.json)/.test(l)), 'backup: never writes over a file that is in use')
+  check(p.seen.filter(l => /^file (write|remove|restore)/.test(l) && p.seen.indexOf(l) >= at).every(l => /^file (write|remove|restore) (\/new\.lua|\/apps\/tally\.json|\/(room|year|battery)\.bin\.new|\/(room|clock|light)\.json\.new|room\.bin year\.bin battery\.bin room\.json clock\.json light\.json)/.test(l)), 'backup: never writes over a file that is in use')
   // a history that was changed by hand, and names that do not belong there
   const bend = f => { const x = structuredClone(j); f(x); return p.setInputFiles('#copyFile', { name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(x)) }) }
   await bend(x => { const b = Buffer.from(room); b[5000] ^= 1; x.files = { 'room.bin': b.toString('base64'), 'wifi.json': 'e30=', '../x': 'e30=', 'clock.json': 5, 'light.json': 'W10=' }; x.settings = { bright: 99, volume: '5', zone: 'a\nset bright 1', wifi: 'x' }; x.apps = [] })
@@ -497,6 +513,16 @@ if (part('backup')) { // a backup of everything
   check(await told('^History of Room is damaged or from another version, so nothing was changed'), 'backup: a damaged history is refused')
   await idle()
   check((await ask('room history temp 24')).values.filter(v => v != null).length > 600, 'backup: and the one on it stays')
+  // a version that does not know the record of the battery yet
+  await p.waitForTimeout(3000)  // two restarts in two seconds would look like one
+  p.hit = l => /^file restore.* battery\.bin/.test(l) ? '>{"error":"file restore takes room.bin, year.bin, room.json, clock.json, light.json and game.json"}\r\n' : null
+  await bend(x => { x.apps = []; x.settings = {}; x.files = { 'battery.bin': x.files['battery.bin'], 'light.json': x.files['light.json'] } })
+  await p.waitForSelector('#mineCopy:not([hidden])')
+  await p.click('#copyTick')
+  await p.click('#copyBack')
+  check(await told('^Brought back 1 thing\\. History of the battery is left out', 60000), 'backup: an older version takes the rest: ' + await text(p, '#mineSay'))
+  await idle()
+  p.hit = () => null
   // the cable comes out with the restart, and stays out
   await p.evaluate(() => { beat = 20 })
   p.hit = l => l.startsWith('file restore') ? (p.evaluate(() => unplug()), '') : null
@@ -571,6 +597,8 @@ if (part('look')) for (const colorScheme of ['light', 'dark']) { // a look aroun
   await p.click('#demo')
   await p.waitForTimeout(400)
   await shot(p, 'demo_' + colorScheme)
+  await p.click('.long summary'); await p.locator('.long').screenshot({ path: path.join(out, 'battery_' + colorScheme + '.png') })
+  check(/A full battery lasts about 3 days/.test(await text(p, '.long')), 'the invented battery has a past too'); await p.click('.long summary')
   for (const r of ['1 hour', '6 hours', '30 days', '1 year', '7 days']) { await p.click(`#ranges >> text="${r}"`); await p.waitForTimeout(150); await shot(p, 'demo_' + colorScheme + '_' + r.replace(' ', '')) }
   await p.click('text=24 hours'); await p.click('#compare'); await p.waitForTimeout(150); await shot(p, 'demo_' + colorScheme + '_compare')
   check(await p.locator('path.b').count() === 8 && /than the 24 hours before|same as the 24 hours before/.test(await p.locator('.sum').first().innerText()), 'compares with the day before: ' + (await p.locator('.sum').first().innerText()).replaceAll('\n', ' '))

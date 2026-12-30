@@ -416,7 +416,10 @@ static void down() {
   esp_deep_sleep_start();
 }
 
+static bool goingOff = false;
+bool switchingOff() { return goingOff; }
 void powerOff() {
+  goingOff = true;
   closeApps();
   radiosOff();
   quiet();

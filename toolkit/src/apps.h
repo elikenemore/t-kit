@@ -11,6 +11,7 @@ App* soundApp();     // app_sound.cpp
 App* lightApp();     // app_light.cpp
 App* clockApp();     // app_clock.cpp
 App* batteryApp();   // app_battery.cpp
+bool batteryFileGood(const char* path);  // is this really its record of days and charges, from this version?
 App* roomApp();      // app_room.cpp: temperature, humidity, pressure from plugged-in sensors
 String roomGlance(bool brief = false); // the same: "71 F  48%" for the home screen, "" without a sensor. brief: only the temperature
 uint32_t roomPeekEvery();              // app_room.cpp, while it sleeps: seconds between two looks at the sensors, 0 = never

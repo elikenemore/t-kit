@@ -64,6 +64,13 @@ struct Shared {
   double timerLeft, timerSet, watchS;
   int checks, starts, peeks, powerCuts, tornWrites, rings, timers, saves;
   int bad;
+  // the long record of the battery
+  double battSave;           // when its file was written last
+  int battSaves;
+  double shaky;              // the clock jumped: until then a day may count for another one
+  double napAt; int napPercent; bool napCable;  // it fell asleep then
+  struct Nap { double from, to, mah; bool sure; } nap[3000];
+  int naps;
   double midnight[5][1000];  // worked out once
 };
 static Shared* S;
@@ -74,9 +81,13 @@ static int32_t* wrong;             // the device's clock minus the real one in t
 static uint8_t* zone;              // the time zones that this minute was put into a day with, one bit for each
 static uint8_t* charge;            // percent
 static bool* cable;
+static uint8_t* felt;              // the battery app was awake in that minute. 1: that has to be in the record, 2: it may be
+struct Plug { int in, out, full; };  // minutes. full: the first one at 100 %, or -1
+static std::vector<Plug> plugs;    // each time it was charged, really
 static int minutes;
 static const char* const NAME[] = {"temp", "humidity", "pressure", "co2", "light", "inside", "loud"};
 static const char* const ZONES[] = {"MST7MDT,M3.2.0,M11.1.0", "CET-1CEST,M3.5.0,M10.5.0/3", "AEST-10AEDT,M10.1.0,M4.1.0/3", "IST-5:30", "EST5EDT,M3.2.0,M11.1.0"};
+static bool hard = false;           // seeds from 101 on: a battery as people really use it, and its record is hit too. The others stay the lives they were
 static bool loud = false;
 static uint32_t ms = 0, bornMs = 0;
 
@@ -129,10 +140,13 @@ extern "C" time_t mktime(struct tm* m) noexcept {
 }
 
 static std::map<std::string, std::string> disk;
+static double told = -1;  // when the timer or the stopwatch was last told something
 static int tearAt = -1;  // the power goes at this piece of writing from now on
 static void powerGone();
 static void savedRoom();
-static bool tears(const std::string& p) { return tearAt >= 0 && (p == "/room.tmp" || p == "/year.tmp") && !tearAt--; }
+static void unsaved();
+[[noreturn]] static void over(Boot next);
+static bool tears(const std::string& p) { return tearAt >= 0 && (p == "/room.tmp" || p == "/year.tmp" || (hard && p == "/battery.tmp")) && !tearAt--; }
 Files LittleFS;
 bool Files::begin(bool, const char*, int, const char*) { return true; }
 void fs::File::State::flush() {
@@ -157,6 +171,8 @@ bool Files::rename(const char* a, const char* b) {
   disk.erase(a);
   S->saves++;
   if (!strcmp(b, "/room.bin")) savedRoom();
+  if (!strcmp(b, "/battery.bin")) S->battSave = S->t, S->battSaves++;
+  if (hard && !strcmp(b, "/battery.bin") && S->t - told > 2 && odds(0.05)) { say("it crashes in the middle of that"); unsaved(); pass(3); over(CRASH); }  // the memory still has what is in the file now
   if (tears(a)) { S->tornWrites++; powerGone(); }
   return true;
 }
@@ -212,6 +228,7 @@ void error(const String& s) { answer = "error: " + s.s; }
 void ok() { answer = "ok"; }
 bool listening() { return true; }
 }
+namespace scripts { const std::vector<App*>& all() { static std::vector<App*> none; return none; } }
 namespace guest { bool on() { return false; } int phones() { return 0; } }
 namespace extender { bool on() { return false; } int count() { return 0; } }
 
@@ -270,10 +287,11 @@ int i2s_read(int, void* to, size_t n, size_t* got, int) {
   micRead += k, *got = k * 2;
   return ESP_OK;
 }
+static int fullAt(int m) { return 1290 - m * 45 / 144000 + (m / 1440 / 9 * 7) % 5 * 3; }  // it ages by half a mAh a day, and the chip is never sure
 static void feelPower() {
   const int m = std::min(minutes - 1, (int)(S->t / 60));
   power.ok = true, power.percent = charge[m], power.usb = power.charging = cable[m], power.tempC = now(5);
-  power.mv = 3240 + 10 * power.percent, power.ma = power.usb ? 500 : -130, power.fullMah = 1236, power.designMah = 1300, power.leftMah = 1236 * power.percent / 100;
+  power.mv = 3240 + 10 * power.percent, power.full = power.usb && power.percent == 100, power.ma = power.usb ? 500 : -130, power.fullMah = fullAt(m), power.designMah = 1300, power.leftMah = 1236 * power.percent / 100;
 }
 
 // ================================================================ what must be true
@@ -298,6 +316,7 @@ static void mark(bool peek) {
     if (peek ? measures(c, 0, true) : ms > 240000 && measures(c, 240)) seen[c][m] = 1;
     else if (!peek && (measures(c, 0) || lately(c))) seen[c][m] = 2;
   }
+  if (!peek && felt[m] != 1) felt[m] = S->t < S->shaky || !net::timeValid() || S->space < 100000 ? 2 : 1;
   wrong[m] = net::timeValid() ? (int32_t)lround(offBy()) : INT32_MIN;
   zone[m] |= 1 << S->tz;
 }
@@ -346,8 +365,13 @@ static void adopt() {
 static void unsaved() {  // whatever is not in the file by now is lost
   if (!S->file.there) forget(0); else if (S->t - S->file.t > 6) forget(S->file.t);
 }
+static void doubt(double from) {  // what the battery did since then may be missing in its record
+  for (int m = std::max(0, (int)(from / 60) - 1); m < minutes && m <= S->t / 60; m++) if (felt[m]) felt[m] = 2;
+  for (int i = 0; i < S->naps; i++) if (S->nap[i].to > from - 60) S->nap[i].sure = false;
+}
 static void powerGone() {
   unsaved();
+  doubt(S->battSave), S->napAt = 0;
   const double k = rnd(), off = k < 0.4 ? rnd(2, 3600) : k < 0.8 ? rnd(3600, 2 * 86400) : k < 0.95 ? rnd(2, 6) * 86400 : rnd(6, 12) * 86400;
   say("no power for %.1f hours", off / 3600);
   S->t += off, S->rtc = 0, S->wall = 0, S->due = 0, S->powerCuts++;
@@ -554,6 +578,106 @@ static void checkBattery() {
   }
   ask(batteryApp(), "status"), ask(batteryApp(), "apps");
 }
+// The long record: every day of it, and the last charges
+static void checkBatteryDays() {
+  if (!net::timeValid() || !ask(batteryApp(), "days")) return;
+  int y, mo, d;
+  const size_t at = answer.find("\"lastDay\":\"");
+  if (at == std::string::npos || sscanf(answer.c_str() + at + 11, "%d-%d-%d", &y, &mo, &d) != 3) return fail("days of the battery without a day");
+  const int32_t last = room::dayNumber(y, mo, d);
+  static const char* const COL[] = {"fullMah", "low", "high", "warmC", "cableMinutes", "fullMinutes", "usedMah"};
+  std::vector<double> v[7];
+  for (int i = 0; i < 7; i++) v[i] = list(COL[i]);
+  const int n = v[0].size();
+  for (auto& x : v) if (x.size() != n || n > 366) return fail("%zu and %d days of the battery", x.size(), n);
+  if (const char* lost = strstr(answer.c_str(), "It lost about ")) {
+    double percent = atof(lost + 14), time = atof(strstr(lost, " in ") + 4) * (strstr(lost, " months") ? 30.4 : 1);
+    if (fabs(percent - time * 0.45 / 13) > 2) fail("it ages wrongly: %s", std::string(lost, 60).c_str());
+  }
+  for (int k = 0; k < 366; k++) {
+    double from, latest, end, endLatest;
+    if ((last - k - START / 86400) * 86400.0 < -86400) break;
+    bounds(last - k, from, latest), bounds(last - k + 1, end, endLatest);
+    const double tol = 120;
+    struct { int lo = 101, hi = -1, n = 0, cable = 0, full = 0, nearly = 0, free = 0; double warm = -99, used = 0; int least = 9999, most = 0; } may, must;
+    auto sum = [&](auto& w, double a, double b, bool sure) {
+      for (int m = std::max(0, (int)(a / 60)); m < b / 60 && m <= S->t / 60 && m < minutes; m++) {
+        if (!felt[m] || (sure && felt[m] != 1)) continue;
+        w.n++, w.lo = std::min<int>(w.lo, charge[m]), w.hi = std::max<int>(w.hi, charge[m]), w.warm = std::max<double>(w.warm, world[room::INSIDE][m]);
+        if (cable[m]) w.cable++, w.full += charge[m] == 100, w.nearly += charge[m] >= 95; else w.free++;
+        w.least = std::min(w.least, fullAt(m)), w.most = std::max(w.most, fullAt(m));
+      }
+      w.used = w.free * 130 / 60.0;
+      for (int i = 0; i < S->naps; i++) if (S->nap[i].sure || !sure) w.used += S->nap[i].mah * std::max(0.0, std::min(b, S->nap[i].to) - std::max(a, S->nap[i].from)) / (S->nap[i].to - S->nap[i].from);
+    };
+    sum(may, from - tol, endLatest + tol, false);
+    sum(must, latest + tol, std::min(end - tol, S->battSave < S->t - 2 * 86400 ? S->battSave : S->t - 60), true);
+    auto x = [&](int c) { return k < n ? v[c][n - 1 - k] : NAN; };
+    if (!std::isnan(x(1))) {
+      if (!may.n) { fail("battery, %d days ago: %.0f to %.0f %%, when it was not on at all", k, x(1), x(2)); continue; }
+      if (x(1) < may.lo || x(2) > may.hi || x(3) > lround(may.warm) + 1) fail("battery, %d days ago: %.0f to %.0f %%, %.0f C, but it was %d to %d and %.1f C", k, x(1), x(2), x(3), may.lo, may.hi, may.warm);
+      if (x(4) > may.cable + 3 + may.cable * 0.02 || x(5) > may.nearly + 3 + may.nearly * 0.02) fail("battery, %d days ago: %.0f minutes on the cable, %.0f of them full, but it was %d and %d", k, x(4), x(5), may.cable, may.nearly);
+      if (x(0) < may.least || x(0) > may.most) fail("battery, %d days ago: holds %.0f mAh, but the chip said %d to %d", k, x(0), may.least, may.most);
+    }
+    if (!std::isnan(x(6)) && x(6) > may.used * 1.02 + 10) fail("battery, %d days ago: %.0f mAh used, but it was at most %.0f", k, x(6), may.used);
+    if (must.n < 2) continue;
+    if (std::isnan(x(1))) { fail("battery: the day %d days ago is missing, with %d minutes awake", k, must.n); continue; }
+    if (x(1) > must.lo + 1 || x(2) < must.hi - 1 || x(3) < lround(must.warm) - 1) fail("battery, %d days ago: only %.0f to %.0f %%, %.0f C, but it was %d to %d and %.1f C", k, x(1), x(2), x(3), must.lo, must.hi, must.warm);
+    if (x(4) < must.cable * 0.98 - 4 || x(5) < must.full * 0.98 - 4) fail("battery, %d days ago: only %.0f minutes on the cable, %.0f of them full, but it was %d and %d", k, x(4), x(5), must.cable, must.full);
+    if (x(6) < must.used * 0.98 - 10) fail("battery, %d days ago: only %.0f mAh used, but it was %.0f", k, x(6), must.used);
+  }
+}
+static void checkCharges() {
+  if (!ask(batteryApp(), "charges")) return fail("no charges: %s", answer.c_str());
+  static std::vector<bool> taken;
+  taken.assign(plugs.size(), false);
+  double oldest = INFINITY;
+  int n = 0;
+  const size_t stop = answer.find("\"now\"");
+  for (size_t at = answer.find("\"from\":"), was = 0; at != std::string::npos && at < stop; n++) {
+    size_t a = answer.rfind('{', at), z = answer.find('}', at);
+    const std::string one = answer.substr(a, z - a + 1);
+    auto num = [&](const char* k) { const size_t i = one.find(std::string("\"") + k + "\":"); return i == std::string::npos ? NAN : atof(one.c_str() + i + strlen(k) + 3); };
+    at = answer.find("\"from\":", z);
+    const double in = num("start"), out = num("out"), from = num("from"), to = num("to"), minutes_ = num("minutes"), warm = num("warmC");
+    if (to < from + 3 || to > 100) fail("a charge from %.0f to %.0f %%", from, to);
+    if (std::isnan(in) && std::isnan(out)) continue;
+    const bool asleep = one.find("\"asleep\":") != std::string::npos;  // then it can have been more than one
+    // One of the real ones has to be this, with one of the clocks that it had then
+    bool found = false;
+    for (int i = 0; i < (int)plugs.size() && plugs[i].in * 60.0 < S->t && !found; i++) {
+      const Plug& p = plugs[i];
+      int lo = lround(offBy()), hi = lo;
+      for (int m = p.in; m < minutes && m <= S->t / 60 && m < p.out + 4000; m++) if (wrong[m] != INT32_MIN) lo = std::min(lo, wrong[m]), hi = std::max(hi, wrong[m]);
+      const double tol = 130 + fabs(S->drift) * 60 * (p.out - p.in + 1500), b = p.out * 60.0;
+      if (taken[i] || (!std::isnan(out) && (out - START < b + lo - tol || out - START > b + hi + tol)) || (!std::isnan(in) && !(asleep && !std::isnan(out)) && (in - START < p.in * 60.0 + lo - tol || in - START > p.in * 60.0 + hi + tol))) continue;
+      const int top = charge[std::max(0, p.out - 1)], began = charge[std::max(0, p.in - 1)];
+      if (fabs(to - top) > 1 || (!asleep && from < began - 1)) continue;
+      found = taken[i] = true;
+      oldest = std::min(oldest, b);
+      if (asleep) continue;
+      double hot = -99;
+      for (int m = p.in; m < p.out; m++) if (felt[m]) hot = std::max<double>(hot, world[room::INSIDE][m]);
+      if (warm > hot + 1.1) fail("a charge that got %.0f C warm, but it was %.1f", warm, hot);
+      if (std::isnan(minutes_)) continue;
+      const double real = (p.full >= 0 ? p.full : p.out) - p.in;
+      if (from > charge[p.in] + 1 || fabs(minutes_ - real) > 3 + real * 0.01) fail("a charge from %.0f %% in %.0f minutes, but it was from %d in %.0f", from, minutes_, began, real);
+      if ((one.find("\"full\":true") != std::string::npos) != (p.full >= 0)) fail("a charge that was %sfull", p.full >= 0 ? "" : "never ");
+    }
+    if (!found) {
+      fail("a charge that never was: %s", one.c_str());
+      if (loud) for (const Plug& p : plugs) if (fabs(p.out * 60.0 - (out - START)) < 3 * 86400) say("really: %d to %d %%, %s to %s", charge[std::max(0, p.in - 1)], charge[p.out - 1], when(p.in * 60.0).c_str(), when(p.out * 60.0).c_str());
+    }
+  }
+  if (n > 20) fail("%d charges", n);
+  for (int i = 0; i < (int)plugs.size() && plugs[i].out * 60.0 < S->t - 400; i++) {  // and none that it saw is missing
+    const Plug& p = plugs[i];
+    if (taken[i] || p.in < 3 || charge[p.out - 1] < charge[p.in] + 5 || (n == 20 && p.out * 60.0 < oldest + 86400)) continue;
+    bool saw = true;
+    for (int m = p.in - 2; m <= p.out + 4 && saw; m++) saw = felt[m] == 1;
+    if (saw) fail("the charge at %s is missing, from %d to %d %%", when(p.in * 60.0).c_str(), charge[p.in], charge[p.out - 1]);
+  }
+}
 static void checkClock() {
   ask(clockApp(), "status");
   const size_t t = answer.find("\"timer\""), w = answer.find("\"stopwatch\"");
@@ -569,10 +693,12 @@ static void checkAll() {
   S->checks++;
   for (int c = 0; c < CHANNELS; c++) checkHistory(c, false), checkHistory(c, true), checkYear(c), checkDays(c);
   checkBattery();
+  checkBatteryDays();
+  checkCharges();
   checkClock();
   for (const char* q : {"facts day", "facts week", "night", "now", "sensors"}) ask(roomApp(), q);
   for (auto& f : disk) if (f.first.find(".tmp") != std::string::npos && (f.first != "/year.tmp" || net::timeValid())) fail("%s is left over", f.first.c_str());
-  if (disk.size() > 6) fail("%zu files", disk.size());
+  if (disk.size() > 7) fail("%zu files", disk.size());
 }
 
 // ---------------------------------------------------------------- alarms
@@ -687,6 +813,7 @@ void closeApps() { if (current) current->exit(); current = nullptr; for (App* a 
   S->peekS = power.percent <= 5 && !power.usb ? 0 : roomPeekEvery();
   if (S->due > S->wall && net::timeValid() && (!wakeS || S->wall + wakeS > S->due + 1)) fail("asleep for %u s, but the alarm rings in %.0f s", wakeS, S->due - S->wall);
   if (S->timerOn && (!wakeS || wakeS > S->timerLeft + 2)) fail("asleep for %u s, but the timer rings in %.0f s", wakeS, S->timerLeft);
+  S->napAt = S->t, S->napPercent = power.percent, S->napCable = power.usb;
   S->pressAt = S->t + most;
   S->cutAt = !sure && odds(0.12) ? S->t + rnd(0, most) : INFINITY;
   say("asleep%s, for %.1f hours at most", S->peekS ? " with looks at the sensors" : "", most / 3600);
@@ -698,6 +825,7 @@ void sleepNow(uint32_t) {  // the battery is empty
   sleep(rnd(600, 86400));
 }
 void powerOff() {}
+bool switchingOff() { return false; }
 
 static void look() {  // a start only to look at the sensors, as peekBoot() in core.cpp
   S->peeks++;
@@ -712,6 +840,7 @@ static void look() {  // a start only to look at the sensors, as peekBoot() in c
 }
 static void setClock(double err) {
   watch();
+  if (net::timeValid() && fabs(err - offBy()) > 60) doubt(S->t - 26 * 3600), S->shaky = S->t + 26 * 3600;
   if (!net::timeValid()) say("the clock is set, %.0f s wrong", err); else say("the clock is corrected by %.0f s", err - offBy());
   S->wall = START + S->t + err;
   if (S->due && S->wall >= S->due) return;  // it is time for the alarm, or too late
@@ -719,14 +848,14 @@ static void setClock(double err) {
   watch();
   plan();
 }
-static void setZone(int z) { S->tz = z; settings.tz = ZONES[z]; setenv("TZ", ZONES[z], 1); tzset(); }
+static void setZone(int z) { if (S->tz != z) doubt(S->t - 26 * 3600), S->shaky = S->t + 26 * 3600; S->tz = z; settings.tz = ZONES[z]; setenv("TZ", ZONES[z], 1); tzset(); }
 static void useScreen() {
   go(findApp(std::vector<const char*>{"room", "room", "room", "battery", "clock"}[pick(5)]));
   App* a = current;
   if (a == roomApp() && odds(0.3)) ask(a, odds(0.5) ? "units c" : "units f");
   for (int p = 1; p <= 11 && current == a; p++) {
     if (a == roomApp()) ask(a, "page " + std::to_string(p));
-    if (a == batteryApp() && p < 5) ask(a, "page " + std::to_string(p));
+    if (a == batteryApp() && p < (hard ? 8 : 5)) ask(a, "page " + std::to_string(p));
     for (int i = 0; i < 2; i++) watch(Input(), 0.3);
     if (current == a) { canvas.fillSprite(0); a->draw(canvas); }
   }
@@ -808,7 +937,11 @@ static void start() {
   S->starts++;
   extern char __start_rtcmem[], __stop_rtcmem[], __start_rtcdata[], __stop_rtcdata[];
   srand(raw());
-  if (S->kind == POWER) for (char* p = __start_rtcmem; p < __stop_rtcmem; p++) *p = raw();
+  if (S->kind == POWER) {  // noise. As many draws as it always was, or the seeds would be other lives whenever an app keeps more in there
+    uint8_t noise[1144];
+    for (auto& b : noise) b = raw();
+    for (char* p = __start_rtcmem; p < __stop_rtcmem; p++) *p = noise[(p - __start_rtcmem) % sizeof noise] + (p - __start_rtcmem) / sizeof noise;
+  }
   else memcpy(__start_rtcmem, S->noinit, __stop_rtcmem - __start_rtcmem);
   if (S->kind >= BUTTON) memcpy(__start_rtcdata, S->data, __stop_rtcdata - __start_rtcdata);
   unpackDisk();
@@ -826,7 +959,14 @@ static void start() {
     forget(isRoom ? S->t - 8 * 86400 : 0);
     if (isRoom) S->file.there = false;
   }
+  if (hard && odds(0.01) && disk.count("/battery.bin")) {
+    std::string& f = disk["/battery.bin"];
+    if (odds(0.5) && f.size()) f[pick(f.size())] ^= 1 << pick(8); else f.resize(pick(f.size() + 1) / 2);
+    say("/battery.bin is broken");
+    doubt(0);
+  }
   if (S->file.there) for (int m = std::max(0.0, S->file.t / 60 - 8 * 1440); m <= S->file.t / 60; m++) zone[m] |= 1 << S->tz;  // before a gap it brings the year up to date from the file
+  if (S->space < 100000) doubt(S->battSave);  // the memory for sleep keeps three days
   if (S->space < 100000) forget(std::min(S->t, S->file.t) - 8 * 86400);  // the year may not get into the file then
   if (const bool on = disk.count("/room.json") && disk["/room.json"].find("\"loud\":true") != std::string::npos; on != S->listens) S->listens = on, S->listensAt = S->t;  // the power went while it wrote that down
   adopt();
@@ -835,6 +975,9 @@ static void start() {
   canvas.createSprite(SCREEN_W, SCREEN_H);
   apps = {roomApp(), clockApp(), batteryApp()};
   pass(1.5), ms = 1500;  // the picture at the start
+  feelPower();
+  if (S->napAt && S->t - S->napAt > 118 && !power.usb && !S->napCable && power.percent < S->napPercent && S->naps < 3000) S->nap[S->naps++] = {S->napAt, S->t, (S->napPercent - power.percent) * 12.36 + 1, net::timeValid() && S->t > S->shaky && S->space > 100000};
+  S->napAt = 0;
   if (S->kind == POWER || !S->due) plan();  // the next alarm outlives sleep and a restart
   const double k = rnd(), last = k < 0.35 ? rnd(5, 600) : k < 0.8 ? rnd(600, 3 * 3600) : k < 0.97 ? rnd(3, 14) * 3600 : rnd(1, 3) * 86400;
   const double until = S->t + last;
@@ -872,6 +1015,28 @@ static void start() {
 }
 
 // ================================================================ the world
+// The battery: hours or days without the cable, then one or two hours with it, mostly until it is full, and often it stays in much longer.
+// Now and then only for a minute, for data, or it is loose
+static void batteryLife(int seed) {
+  plugs.clear();
+  uint64_t x = 1234567891234567ull ^ (uint64_t)seed * 7777777;
+  auto r = [&] { x ^= x << 13, x ^= x >> 7, x ^= x << 17; return (x >> 11) / 9007199254740992.0; };
+  for (int i = 0; i < 20; i++) r();
+  double level = 70;
+  for (int m = 0; m < minutes;) {
+    const double low = std::max(1.0, std::min(level - 7, r() < 0.1 ? 1 : 8 + 50 * r())), per = (level - low) / (60 * (4 + 40 * r()));
+    const int data = r() < 0.3 ? 60 + 400 * r() : 0;
+    for (int k = 0; m < minutes && level > low; m++, k++) level -= per, charge[m] = std::max(1.0, level), cable[m] = data && k >= data && k < data + 2;
+    const double to = r() < 0.7 ? 100 : level + 2 + (98 - level) * r(), gain = 0.5 + 0.8 * r();
+    const int stay = to < 100 ? 0 : r() < 0.4 ? 600 * r() : 20 * r(), loose = r() < 0.3 ? 10 + 30 * r() : 0, from = m;
+    plugs.push_back({m, 0, -1});
+    for (int k = 0; m < minutes && (level < to || m - from < stay + (to - low) / gain); m++, k++) {
+      level = std::min(to, level + gain), charge[m] = level, cable[m] = !(loose && k == loose);
+      if (level >= 100 && plugs.back().full < 0) plugs.back().full = m;
+    }
+    plugs.back().out = m;
+  }
+}
 static void make(int seed) {
   std::vector<double> knot;
   auto noise = [&](double hours, int salt) {  // soft hills between -1 and 1, one every so many hours
@@ -900,7 +1065,11 @@ static void make(int seed) {
     world[room::LOUD][m] = 52 + 20 * h[m];
     charge[m] = std::max(1.0, std::min(100.0, 53.0 + 58 * g[m]));
     cable[m] = m && g[m] > g[m - 1];
+    if (cable[m] && !cable[m - 1]) plugs.push_back({m, minutes, -1});
+    if (cable[m] && charge[m] == 100 && plugs.back().full < 0) plugs.back().full = m;
+    if (!cable[m] && m && cable[m - 1]) plugs.back().out = m;
   }
+  if (hard) batteryLife(seed);
   for (int c = 0; c < CHANNELS; c++) for (int m = 0; m < minutes; m++) {
     const float *from = world[c] + std::max(0, m - 16), *to = world[c] + std::min(minutes, m + 17);
     most[c][m] = *std::max_element(from, to), least[c][m] = *std::min_element(from, to);
@@ -908,6 +1077,7 @@ static void make(int seed) {
 }
 int main(int argc, char** argv) {
   const int seed = argc > 1 ? atoi(argv[1]) : 1;
+  hard = seed > 100;
   loud = getenv("LOG");
   setvbuf(stdout, nullptr, _IOLBF, 1 << 16);
   auto shared = [](size_t n) { void* p = mmap(nullptr, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0); if (p == MAP_FAILED) { perror("mmap"); exit(2); } return p; };
@@ -917,7 +1087,7 @@ int main(int argc, char** argv) {
   for (auto& w : world) w = (float*)shared(minutes * sizeof(float));
   for (int c = 0; c < CHANNELS; c++) most[c] = (float*)shared(minutes * sizeof(float)), least[c] = (float*)shared(minutes * sizeof(float));
   for (auto& w : seen) w = (uint8_t*)shared(minutes);
-  wrong = (int32_t*)shared(minutes * 4), zone = (uint8_t*)shared(minutes), charge = (uint8_t*)shared(minutes), cable = (bool*)shared(minutes);
+  wrong = (int32_t*)shared(minutes * 4), zone = (uint8_t*)shared(minutes), charge = (uint8_t*)shared(minutes), cable = (bool*)shared(minutes), felt = (uint8_t*)shared(minutes);
   for (int m = 0; m < minutes; m++) wrong[m] = INT32_MIN;
   make(seed);
   S->rng = 0x9E3779B97F4A7C15ull * (seed + 1);
@@ -935,6 +1105,7 @@ int main(int argc, char** argv) {
     if (how) { fail("the program stopped, %s %d", WIFSIGNALED(how) ? "signal" : "code", WIFSIGNALED(how) ? WTERMSIG(how) : WEXITSTATUS(how)); break; }
     if (S->t <= was) { fail("time stands still"); break; }
   }
-  printf("%s  seed %d: %.0f days, %d starts and %d looks asleep, %d power cuts (%d while writing), %d alarms, %d timers, %d files written, %d checks\n", S->bad ? "FAIL" : "ok  ", seed, S->t / 86400, S->starts - S->peeks, S->peeks, S->powerCuts, S->tornWrites, S->rings, S->timers, S->saves, S->checks);
+  if (S->battSaves > S->t / 86400 * 1.5 + plugs.size() * S->t / 60 / minutes + 5) fail("the record of the battery was written %d times", S->battSaves);
+  printf("%s  seed %d: %.0f days, %d starts and %d looks asleep, %d power cuts (%d while writing), %d alarms, %d timers, %d files written, %d of the battery, %d checks\n", S->bad ? "FAIL" : "ok  ", seed, S->t / 86400, S->starts - S->peeks, S->peeks, S->powerCuts, S->tornWrites, S->rings, S->timers, S->saves, S->battSaves, S->checks);
   return S->bad != 0;
 }

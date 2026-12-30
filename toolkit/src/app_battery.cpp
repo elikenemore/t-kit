@@ -1,10 +1,13 @@
-// Battery: what is in it, how long it lasts, a day of history, its health, and turning the device off.
+// Battery: what is in it, how long it lasts, a day of history, its health over the months, the last charges, and turning the device off.
+#include <LittleFS.h>
+#include <esp_heap_caps.h>
 #include <esp_sleep.h>
 #include <soc/rtc.h>
 #include <esp_private/esp_clk.h>
 #include <time.h>
 #include <algorithm>
 #include "apps.h"
+#include "battery_core.h"
 #include "core_internal.h"
 #include "room_core.h"
 
@@ -23,6 +26,19 @@ struct Eaten { uint32_t magic; Eater e[EATERS]; };
 RTC_NOINIT_ATTR Eaten eaten;
 constexpr uint32_t EATEN_MAGIC = 0xEA7E0001;
 
+// The days and charges that are not in the file yet, 180 bytes. The file is written when a day or a charge is over, so about once a day
+RTC_NOINIT_ATTR cell::Live live;
+constexpr const char *BOOK = "/battery.bin", *BOOK_TMP = "/battery.tmp";
+const char* const MON[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+uint32_t rtcNow() { return esp_clk_rtc_time() / 1000000; }
+int64_t epochNow() { return net::timeValid() ? (int64_t)time(nullptr) : 0; }
+int32_t dayAt(int64_t epoch) {  // the day it is then where this device is
+  const time_t t = (time_t)epoch;
+  struct tm m;
+  localtime_r(&t, &m);
+  return room::dayNumber(m.tm_year + 1900, m.tm_mon + 1, m.tm_mday);
+}
+
 String span(int min) {
   if (min < 55) return String(min) + " min";
   int h = (min + 5) / 60, m = (min + 5) % 60 / 10 * 10;
@@ -32,7 +48,7 @@ String span(int min) {
 
 struct BatteryApp : App {
   BatteryApp() : App("battery", "Battery", "Charge, health, power off", Icon::Battery, rgb(163, 230, 53)) {}
-  enum Page { NOW, PAST, APPS, HEALTH, POWER, OFF } page = NOW;
+  enum Page { NOW, PAST, APPS, HEALTH, MONTHS, CHARGES, FACTS, POWER, OFF } page = NOW;
   ui::List acts;
   ui::Trace trace;       // power use, one value every 4 s
   float use = NAN;       // the same, smoothed over about a minute, + is charging
@@ -42,8 +58,16 @@ struct BatteryApp : App {
   room::LastDrop last;
   int range = 1;
   bool demo = false;
-  uint32_t pluggedAt = 0;
+  uint32_t startedAt = 0, triedAt = 0;  // triedAt: when saving did not work
+  bool begun = false;
   Eaten* demoEaten = nullptr;
+  cell::Book* demoBook = nullptr;
+  cell::Book* book = nullptr;  // a copy to look at, with what is not in the file yet
+  uint32_t bookAt = 0;
+  cell::Aging age;
+  cell::Habits habit;
+  int older = 0;               // the list of charges begins with this one
+  bool metric = false;         // as chosen in Room
   Power fake;
   History* demoHist = nullptr;
   const History& shown() const { return demoHist ? *demoHist : hist; }
@@ -61,8 +85,9 @@ struct BatteryApp : App {
   void background() override {
     if (at && millis() - at < 4000) return;
     const float dt = at ? min<uint32_t>(millis() - at, 10000) / 1000.0f : 0;
-    at = millis() | 1;
+    at = max<uint32_t>(1, millis());  // not one later than now: a second look in the same moment would count ten seconds
     note();
+    keep();
     if (demo || !power.ok) return;
     switch (last.feed(power.ok, power.usb, power.percent, power.mv)) {
       case room::LastDrop::LOW_NOW: case room::LastDrop::VERY_LOW:
@@ -73,10 +98,7 @@ struct BatteryApp : App {
       default: break;
     }
     if (eaten.magic != EATEN_MAGIC) { memset(&eaten, 0, sizeof eaten); eaten.magic = EATEN_MAGIC; }
-    if (power.usb && !pluggedAt) pluggedAt = at;
-    if (!power.usb) {
-      if (pluggedAt && at - pluggedAt > 600000) memset(eaten.e, 0, sizeof eaten.e);  // charged for more than ten minutes: count from here
-      pluggedAt = 0;
+    if (!power.usb && dt > 0) {
       const App* a = currentApp();
       if (power.ma < 0) eat(a ? a->id : "home", -power.ma * dt / 3600, dt);
     }
@@ -84,6 +106,88 @@ struct BatteryApp : App {
     use = isnan(use) ? power.ma : use + (power.ma - use) * 0.12f;
     trace.push(abs(power.ma));
   }
+  // ---------------------------------------------------------------- the long record
+  void keep() {
+    if (!begun) {
+      begun = true;
+      startedAt = millis();
+      if (LittleFS.exists(BOOK_TMP)) LittleFS.remove(BOOK_TMP);  // the power went while it was saving. The one before is whole
+      if (!live.whole() || live.lastS > rtcNow()) live.begin();
+      if (live.taken) {  // it stopped between the last byte and the word that all is saved
+        cell::Book* b = load();
+        if (b && b->sum == live.taken) live.saved(rtcNow()); else live.taken = 0, live.seal();
+        free(b);
+      }
+    }
+    if (!power.ok) return;
+    cell::Look n;
+    n.s = rtcNow(), n.epoch = epochNow();
+    n.percent = constrain(power.percent, 0, 100), n.ma = power.ma, n.fullMah = power.fullMah, n.leftMah = power.leftMah, n.warm = power.tempC;
+    n.usb = power.usb, n.full = power.full || (power.usb && power.percent >= 100);
+    if (live.look(n, dayAt)) memset(eaten.e, 0, sizeof eaten.e);  // it was charged: count from here
+    if (live.waiting() && calm() && millis() - startedAt > 15000 && (!triedAt || millis() - triedAt > 3600000)) write();
+  }
+  // Writing to the flash stops everything for a moment, which the other apps must not feel
+  static bool calm() {
+    const App* a = currentApp();
+    if (sfx::busy()) return false;
+    for (const char* id : {"battery", "room", "settings", "clock", "lamp"}) if (a && !strcmp(a->id, id)) return true;
+    return !a;
+  }
+  void sleeping() override {
+    if (!begun) return;
+    live.rest();
+    // The memory for sleep keeps the rest, unless there will be no power for it
+    const bool last = switchingOff() || (power.ok && !power.usb && power.percent <= 5 && rtcNow() - live.savedS > 3600);
+    if (live.waiting() || last) write();
+  }
+  static bool whole(File& f, cell::Book* b) { return f && f.size() == sizeof(cell::Book) && f.read((uint8_t*)b, sizeof(cell::Book)) == sizeof(cell::Book) && b->whole(); }
+  static cell::Book* load(const char* path = BOOK, bool* good = nullptr) {  // an empty one if there is none, or a broken one. nullptr: no memory
+    cell::Book* b = (cell::Book*)heap_caps_malloc(sizeof(cell::Book), MALLOC_CAP_SPIRAM);
+    if (!b) return nullptr;
+    File f = LittleFS.exists(path) ? LittleFS.open(path, "r") : File();
+    const bool fine = whole(f, b);
+    if (f) f.close();
+    if (!fine) b->clear();
+    if (good) *good = fine;
+    return b;
+  }
+  bool write() {
+    cell::Book* b = load();
+    if (!b) return false;
+    const uint32_t s = rtcNow();
+    live.into(*b, s, epochNow(), dayAt);
+    b->seal();
+    live.taken = b->sum;
+    live.seal();
+    File f = LittleFS.open(BOOK_TMP, "w");
+    size_t n = 0;
+    if (f) { n = f.write((const uint8_t*)b, sizeof(cell::Book)); f.close(); }
+    free(b);
+    const bool good = n == sizeof(cell::Book) && store::swap(BOOK_TMP, BOOK, n);
+    if (good) live.saved(s);
+    else { if (LittleFS.exists(BOOK_TMP)) LittleFS.remove(BOOK_TMP); live.taken = 0, live.seal(); }
+    triedAt = good ? 0 : max<uint32_t>(1, millis());
+    bookAt = 0;
+    return good;
+  }
+  // What the pages and commands show
+  int32_t today() const { return demo ? demoBook ? demoBook->newest() : 0 : net::timeValid() ? dayAt(epochNow()) : book ? book->newest() : 0; }
+  const cell::Book* look(bool fresh = false) {
+    if (demo && demoBook) return demoBook;
+    if (demo) return nullptr;
+    if (book && bookAt && !fresh && millis() - bookAt < 60000) return book;
+    free(book);
+    book = load();
+    if (!book) return nullptr;
+    if (live.whole()) live.into(*book, rtcNow(), epochNow(), dayAt);
+    think(*book);
+    bookAt = max<uint32_t>(1, millis());
+    return book;
+  }
+  void think(const cell::Book& b) { age = cell::aging(b, today(), p().designMah), habit = cell::habits(b, today()); }
+  void forgetBook() { free(book); book = nullptr; bookAt = 0; }
+
   static void eat(const char* id, float mah, float s) {
     Eater* to = nullptr;
     for (auto& e : eaten.e) if (e.s && !strncmp(e.id, id, sizeof e.id - 1)) to = &e;
@@ -106,8 +210,9 @@ struct BatteryApp : App {
   }
   static String nameOf(const Eater& e) {
     if (!strcmp(e.id, "home")) return "Home screen";
-    const App* a = findApp(e.id);
-    return a ? a->title : e.id;
+    if (const App* a = findApp(e.id)) return a->title;
+    for (const std::vector<App*>* l : {(const std::vector<App*>*)&apps, &scripts::all()}) for (const App* a : *l) if (!strncmp(a->id, e.id, sizeof e.id - 1)) return a->title;  // only the first letters of a long name are kept
+    return e.id;
   }
   void appsDraw(TFT_eSprite& g) {
     const Eater* e[EATERS];
@@ -130,19 +235,24 @@ struct BatteryApp : App {
     if (!demo) page = NOW;
     openedAt = millis();
     level = 0;
+    older = 0;
+    bookAt = 0;
+    JsonDocument j;
+    metric = store::load("/room.json", j) && (j["metric"] | false);
     acts.clear();
     acts.add("Sleep", "side button wakes it");
     acts.add("Power off", "only USB wakes it", col::bad);
   }
-  void exit() override { endDemo(); acts.clear(); leds::off(); }
+  void exit() override { endDemo(); acts.clear(); forgetBook(); leds::off(); }
   int fps() override { return page == NOW ? 24 : 10; }
 
   void loop(const Input& in) override {
     if (demo && in.any()) { endDemo(); page = NOW; return; }
-    if (page <= HEALTH) {
-      if (in.turn) { int was = page; page = (Page)constrain(page + in.turn, NOW, HEALTH); if (page != was) sfx::tick(); }
+    if (page <= FACTS) {
+      if (in.turn) { int was = page; page = (Page)constrain(page + in.turn, NOW, lastPage()); older = 0; if (page != was) sfx::tick(); }
       if (in.back) { goHome(); return; }
       if (in.click && page == PAST) { range = (range + 1) % 4; sfx::tick(); }
+      else if (in.click && page == CHARGES && moreCharges()) { older = older + ROWS < charges() ? older + ROWS : 0; sfx::tick(); }
       else if (in.click) { page = POWER; acts.sel = 0; sfx::tick(); }
       return;
     }
@@ -192,7 +302,7 @@ struct BatteryApp : App {
   static uint16_t tint(int pct) { return pct > 30 ? col::good : pct > 12 ? col::warn : col::bad; }
 
   // ---------------------------------------------------------------- drawing
-  void dots(TFT_eSprite& g) { for (int i = 0; i < 4; i++) g.fillSmoothCircle(142 + i * 12, 146, i == page ? 3 : 2, i == page ? color : col::line, col::bg); }
+  void dots(TFT_eSprite& g) { const int n = lastPage() + 1; for (int i = 0; i < n; i++) g.fillSmoothCircle(SCREEN_W / 2 - 6 * (n - 1) + i * 12, 146, i == page ? 3 : 2, i == page ? color : col::line, col::bg); }
   void nowDraw(TFT_eSprite& g) {
     const int x = 12, y = 34, w = 128, h = 60;
     int pct = constrain(p().percent, 0, 100);
@@ -218,7 +328,7 @@ struct BatteryApp : App {
     bool habit = false;
     int m = minutes(&habit);
     if (m >= 0) {
-      ui::text(g, "About " + span(m), tx, 53, col::text);
+      ui::text(g, "About " + span(max(1, m)), tx, 53, col::text);
       ui::text(g, p().usb ? "until it is full" : habit ? "left, as on other days" : "left at this pace", tx, 69, col::dim);
     } else {
       ui::text(g, p().full ? "You can unplug it" : p().usb ? "Not charging now" : "Working out how", tx, 53, col::text);
@@ -303,8 +413,146 @@ struct BatteryApp : App {
     ui::text(g, String(p().mv / 1000.0f, 2) + " V" + (p().usb ? ", USB gives " + String(p().vbusMv / 1000.0f, 1) + " V" : String()), x, 124, col::dim);
     ui::footer(g, "Pages", "Sleep, off");
   }
+
+  // ---------------------------------------------------------------- over the months
+  static String percentOf(float part, float all) { const float v = fabsf(part) * 100 / max(1.0f, all); return String(v, v < 2.95f ? 1 : 0) + "%"; }
+  static String months(int days) { return days < 60 ? String(days) + " days" : String((int)lroundf(days / 30.4f)) + " months"; }
+  static String dateName(int32_t day, bool whole = false) {
+    static const char* const LONG[] = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"};
+    int y, m, d;
+    room::dateOf(day, y, m, d);
+    return String(whole ? LONG[m - 1] : MON[m - 1]) + " " + String(d);
+  }
+  // How it ages, in two lines
+  void ageWords(String& a, String& b) const {
+    const float all = p().designMah ? p().designMah : p().fullMah;
+    switch (age.word) {
+      case cell::Aging::LOSES:
+        a = "It lost about " + percentOf(age.change, all) + " in " + months(age.days);
+        b = age.days >= 90 ? "At this pace about " + percentOf(age.change * 365 / age.days, all) + " in a year" : String("Too early to say how it goes on");
+        break;
+      case cell::Aging::GAINS: a = "The chip says " + percentOf(age.change, all) + " more than at first", b = "It is still learning this battery"; break;
+      case cell::Aging::STEADY: a = "No loss that shows in " + months(age.days), b = "The chip is never exact, small steps mean nothing"; break;
+      case cell::Aging::EARLY: a = "Too early to say how fast it ages", b = "It can tell from " + dateName(today() + age.wait, true) + " on"; break;
+      default: a = net::timeValid() || demo ? "Nothing written down yet" : "It does not know the day", b = net::timeValid() || demo ? "Every day adds a point. Look again tomorrow." : "Settings can set the clock from Wi-Fi.";
+    }
+  }
+  void monthsDraw(TFT_eSprite& g) {
+    const cell::Book* bk = look();
+    if (!bk) { ui::message(g, "No memory left for this", "", col::bad); return; }
+    String a, b;
+    ageWords(a, b);
+    if (age.word == cell::Aging::NOTHING) { ui::message(g, a, b, color); return; }
+    const int32_t now = today();
+    const int x = 42, y = 47, w = 268, h = 49, fresh = p().designMah;
+    int lo = 65535, hi = 0, newest = 0, first = 0, last = 0;
+    for (int k = cell::Book::N - 1; k >= 0; k--) {
+      const cell::Day* d = bk->at(now - k);
+      if (!d || !d->full) continue;
+      lo = min<int>(lo, d->full), hi = max<int>(hi, d->full), newest = d->full, last = k;
+      first = max(first, k);
+    }
+    ui::text(g, "It holds " + String(newest) + " mAh", x, 27, col::text);
+    if (fresh) ui::text(g, String(min(100, newest * 100 / fresh)) + "% of new", SCREEN_W - 10, 27, col::dim, 1, ui::R);
+    const int days = max(30, first), top = max(hi, fresh), least = max(80, top / 8), step = lroundf(room::niceStep(max(least, top - lo) * 1.2f, 3));
+    const float up = top + (top - min(lo, top - least)) * 0.32f, down = min(lo, top - least) - (top - min(lo, top - least)) * 0.05f;
+    auto px = [&](int ago) { return x + (w - 1) * (days - ago) / days; };
+    auto py = [&](float v) { return y + h - 1 - (int)((h - 1) * (v - down) / (up - down)); };
+    for (int v = (int)ceilf(down / step) * step; v <= up; v += step) {
+      g.drawFastHLine(x, py(v), w, col::panel2);
+      ui::text(g, String(v), x - 5, py(v) - 4, col::dim, 0, ui::R);
+    }
+    g.drawFastHLine(x, y + h, w, col::line);
+    if (fresh) {
+      for (int q = 0; q < w; q += 7) g.drawFastHLine(x + q, py(fresh), 4, col::dim);
+      ui::text(g, "when new", x + w, py(fresh) - 10, col::dim, 0, ui::R);
+    }
+    int qx = -1, qy = 0;
+    for (int k = first; k >= last; k--) {
+      const cell::Day* d = bk->at(now - k);
+      if (!d || !d->full) continue;
+      const int cx = px(k), cy = py(d->full);
+      if (qx >= 0) g.drawWideLine(qx, qy, cx, cy, 2.2f, color);
+      qx = cx, qy = cy;
+    }
+    g.fillSmoothCircle(qx, qy, 3, col::text, col::bg);
+    for (int k = days - 1, was = -99; k >= 0; k--) {  // the first of a month, and in a short time every tenth day
+      int yy, m, d;
+      room::dateOf(now - k, yy, m, d);
+      if (d != 1 && (days > 70 || d % 10 || d == 30)) continue;
+      const int cx = px(k);
+      if (cx - was < (days > 70 ? 26 : 40) || cx > SCREEN_W - 22 || cx < x + 10) continue;
+      was = cx;
+      ui::text(g, days > 70 ? String(MON[m - 1]) : dateName(now - k), cx, y + h + 4, col::dim, 0, ui::C);
+    }
+    ui::text(g, a, 10, 108, col::text);
+    ui::text(g, ui::fit(g, b, SCREEN_W - 20), 10, 124, col::dim);
+  }
+
+  // ---------------------------------------------------------------- the last charges
+  static constexpr int ROWS = 4;
+  bool running() const { return !demo && live.in && power.usb && live.to >= live.from + cell::LEAST_RISE; }
+  int charges() { const cell::Book* b = look(); return b ? b->charges + running() : 0; }
+  bool moreCharges() { return charges() > ROWS; }
+  String warmth(int c) const { return metric ? String(c) + " C" : String((int)lroundf(c * 1.8f + 32)) + " F"; }
+  static String whenName(uint32_t t) {  // Dec 29, 9:10 PM
+    const time_t at = (time_t)t;
+    struct tm m;
+    localtime_r(&at, &m);
+    return String(MON[m.tm_mon]) + " " + String(m.tm_mday) + ", " + ui::clockText(m.tm_hour, m.tm_min);
+  }
+  void chargesDraw(TFT_eSprite& g) {
+    const cell::Book* b = look();
+    const int n = charges();
+    if (!b || !n) { ui::message(g, "No charge written down yet", "The next one shows up here\nwhen the cable comes out.", color); return; }
+    older = min(older, n - 1);
+    for (int i = 0; i < ROWS && older + i < n; i++) {
+      const int k = older + i, y = 25 + i * 29;
+      const bool now = running() && !k;
+      cell::Charge c;
+      if (now) {
+        memset(&c, 0, sizeof c);
+        c.from = live.from, c.to = live.to, c.warm = live.warm, c.flags = live.flags, c.minutes = min<uint32_t>(65535, ((live.fullS ? live.fullS : rtcNow()) - live.inS) / 60);
+        if (live.fullS) c.flags |= cell::FILLED;
+      } else c = b->charge[b->charges - 1 - k + running()];
+      const bool hot = c.warm >= cell::HOT;
+      ui::text(g, now ? String(live.fullS ? "Now, full" : "Now, charging") : c.at || c.out ? whenName(c.at ? c.at : c.out) : String(c.flags & cell::ASLEEP ? "While it slept" : "Some time ago"), 10, y, now ? col::good : col::text);
+      ui::text(g, String(c.from) + " to " + String(c.to) + "%", SCREEN_W - 10, y, col::text, 1, ui::R);
+      String how = c.flags & cell::SEEN ? span(max<int>(1, c.minutes)) + (c.flags & cell::FILLED ? " until it was full" : now ? " so far" : ", then the cable came out") : String(c.flags & cell::ASLEEP ? "it slept, so how long is not known" : "it did not see the start");
+      ui::text(g, how, 10, y + 16, col::dim, 0);
+      if (c.warm != cell::NO_HEAT) ui::text(g, "up to " + warmth(c.warm), SCREEN_W - 10, y + 16, hot ? col::warn : col::dim, 0, ui::R);
+    }
+  }
+
+  // ---------------------------------------------------------------- what follows from it
+  struct Fact { String head, more; bool look; };
+  static constexpr int FACTS_MOST = 2;
+  static String lasting(float h) { return h < 36 ? String(max(1, (int)lroundf(h))) + (h < 1.5f ? " hour" : " hours") : h < 72 ? String(lroundf(h / 12) / 2.0f, lroundf(h / 12) % 2 ? 1 : 0) + " days" : String((int)lroundf(h / 24)) + " days"; }
+  int facts(Fact* to) {
+    int n = 0;
+    if (!look()) return 0;
+    auto say = [&](const String& head, const String& more, bool look_) { if (n < FACTS_MOST) to[n].head = head, to[n].more = more, to[n++].look = look_; };
+    if (habit.fullMin) say("It is often full on the cable", "About " + lasting(habit.fullMin / 60.0f) + " a day. That ages a battery faster. Better take it off when it is full.", true);
+    if (habit.hot) say("It gets warm while it charges", "Up to " + String(habit.hotMost) + " C, " + String((int)lroundf(habit.hotMost * 1.8f + 32)) + " F the last times. A cooler place is better for the battery.", true);
+    if (habit.lastsH > 0) say("A full battery lasts about " + lasting(habit.lastsH), "The way you use it, worked out from the last charges.", false);
+    if (habit.fillMin) say("Filling it takes about " + span(habit.fillMin), "From around " + String(habit.fillFrom) + "% until it is full.", false);
+    return n;
+  }
+  Page lastPage() { return look() && (habit.fullMin || habit.hot || habit.lastsH > 0 || habit.fillMin) ? FACTS : CHARGES; }
+  void factsDraw(TFT_eSprite& g) {
+    Fact f[FACTS_MOST];
+    const int n = facts(f);
+    if (!n) { ui::message(g, "Nothing to say yet", "It needs a few charges for that.", color); return; }
+    for (int i = 0; i < n; i++) {
+      const int y = 28 + i * 58;
+      g.fillRoundRect(8, y + 1, 4, 48, 2, f[i].look ? col::warn : col::good);
+      ui::text(g, ui::fit(g, f[i].head, SCREEN_W - 30), 20, y - 1, f[i].look ? col::warn : col::text);
+      ui::paragraph(g, f[i].more, 20, y + 16, SCREEN_W - 30, 2, col::dim);
+    }
+  }
+
   void draw(TFT_eSprite& g) override {
-    static const char* const T[] = {"Battery", "Battery history", "What uses it", "Battery health", "Sleep or off", "Power off"};
+    static const char* const T[] = {"Battery", "Battery history", "What uses it", "Battery health", "Over the months", "Last charges", "Good to know", "Sleep or off", "Power off"};
     ui::header(g, T[page], page == OFF ? col::bad : color);
     if (page == POWER) { acts.draw(g, color); ui::text(g, "Asleep it uses very little and starts fast.", 12, 96, col::dim); ui::text(g, "Off it uses next to nothing.", 12, 114, col::dim); ui::footer(g, "Choose", "Do it"); return; }
     if (page == OFF) {
@@ -320,14 +568,18 @@ struct BatteryApp : App {
     if (page == PAST) pastDraw(g);
     if (page == APPS) { appsDraw(g); ui::footer(g, "Pages", "Sleep, off"); }
     if (page == HEALTH) healthDraw(g);
+    if (page == MONTHS) { monthsDraw(g); ui::footer(g, "Pages", "Sleep, off"); }
+    if (page == CHARGES) { chargesDraw(g); ui::footer(g, "Pages", !moreCharges() ? "Sleep, off" : older + ROWS < charges() ? "Older ones" : "Newest"); }
+    if (page == FACTS) { factsDraw(g); ui::footer(g, "Pages", "Sleep, off"); }
     dots(g);
   }
 
   // ---------------------------------------------------------------- commands
-  const char* help() override { return "status | history [hours] | apps | page <1-4> | off yes (USB must be unplugged, only USB starts it again)"; }
+  const char* help() override { return "status | history [hours] | apps | days | charges | page <1-7> | off yes (USB must be unplugged, only USB starts it again)"; }
   bool command(const String& verb, const String& args) override {
     if (verb == "demo") return demoPage(args.toInt());
     if (demo) endDemo();
+    if (hist.magic != MAGIC) note();  // asked before the first look: what is in there is noise
     JsonDocument d;
     if (verb == "status") {
       if (!power.ok) { cmd::error("the battery chip is not answering, a restart may help"); return true; }
@@ -359,13 +611,70 @@ struct BatteryApp : App {
       for (int i = 0; i < n; i++) {
         JsonObject o = l.add<JsonObject>();
         o["id"] = String(e[i]->id);
+        o["name"] = nameOf(*e[i]);
         o["mah"] = serialized(String(e[i]->mah, 1));
         o["minutes"] = lroundf(e[i]->s / 60.0f);
         o["ma"] = lroundf(e[i]->mah * 3600 / e[i]->s);
       }
+    } else if (verb == "days") {
+      const cell::Book* b = look(true);
+      if (!b) { cmd::error("no memory"); return true; }
+      const int32_t last = today();
+      const int from = last ? b->oldest(last) : -1;
+      if (!last) { cmd::error("the clock is not set yet, so it does not know the days"); return true; }
+      int y, m, dd;
+      char text[16];
+      room::dateOf(last, y, m, dd);
+      snprintf(text, sizeof text, "%d-%02d-%02d", y, m, dd);
+      d["lastDay"] = String(text);
+      d["designMah"] = power.designMah;
+      static const char* const NAME[] = {"fullMah", "low", "high", "warmC", "cableMinutes", "fullMinutes", "usedMah"};
+      for (int k = 0; k < 7; k++) {  // oldest first, null = not known
+        JsonArray v = d[NAME[k]].to<JsonArray>();
+        for (int a = from; a >= 0; a--) {
+          const cell::Day* q = b->at(last - a);
+          if (!q || (k == 0 && !q->full) || (k > 0 && k < 6 && q->lo == cell::NO) || (k == 3 && q->warm == cell::NO_HEAT)) { v.add(nullptr); continue; }
+          v.add(k == 0 ? q->full : k == 1 ? q->lo : k == 2 ? q->hi : k == 3 ? q->warm : k == 4 ? q->cable : k == 5 ? q->fullCable : q->used);
+        }
+      }
+      String one, two;
+      ageWords(one, two);
+      JsonArray w = d["aging"].to<JsonArray>();
+      w.add(one), w.add(two);
+      if (triedAt) d["notSaved"] = true;
+      if (!isOpen(this)) forgetBook();
+    } else if (verb == "charges") {
+      const cell::Book* b = look(true);
+      if (!b) { cmd::error("no memory"); return true; }
+      JsonArray l = d["charges"].to<JsonArray>();  // the newest first
+      for (int i = (int)b->charges - 1; i >= 0; i--) {
+        const cell::Charge& c = b->charge[i];
+        JsonObject o = l.add<JsonObject>();
+        if (c.at) o["start"] = c.at;  // seconds since 1970
+        if (c.out) o["out"] = c.out;
+        o["from"] = (int)c.from;
+        o["to"] = (int)c.to;
+        if (c.flags & cell::SEEN) o["minutes"] = c.minutes;
+        o["full"] = (c.flags & cell::FILLED) != 0;
+        if (c.flags & cell::ASLEEP) o["asleep"] = true;
+        if (c.warm != cell::NO_HEAT) o["warmC"] = (int)c.warm;
+      }
+      if (running()) {
+        JsonObject o = d["now"].to<JsonObject>();
+        o["from"] = (int)live.from;
+        o["to"] = (int)live.to;
+        if (live.flags & cell::SEEN) o["minutes"] = ((live.fullS ? live.fullS : rtcNow()) - live.inS) / 60;
+        o["full"] = live.fullS != 0;
+      }
+      Fact f[FACTS_MOST];
+      const int n = facts(f);
+      JsonArray w = d["facts"].to<JsonArray>();
+      for (int i = 0; i < n; i++) w.add(f[i].head + ". " + f[i].more);
+      if (triedAt) d["notSaved"] = true;
+      if (!isOpen(this)) forgetBook();
     } else if (verb == "page") {
       int n = args.toInt();
-      if (n < 1 || n > 4) { cmd::error("page 1 now, 2 history, 3 apps, 4 health"); return true; }
+      if (n < 1 || n > 7) { cmd::error("page 1 now, 2 history, 3 apps, 4 health, 5 months, 6 charges, 7 good to know"); return true; }
       if (!isOpen(this)) { cmd::error("open battery first"); return true; }
       page = (Page)(n - 1);
       d["ok"] = true;
@@ -382,7 +691,8 @@ struct BatteryApp : App {
 
   // Invented data for pictures. The real history goes on by itself.
   bool demoPage(int n) {
-    if (n < 1 || n > 8) { cmd::error("demo 1 to 8"); return true; }
+    constexpr int DEMOS = 14;
+    if (n < 1 || n > DEMOS) { cmd::error("demo 1 to " + String(DEMOS)); return true; }
     endDemo();
     demoHist = (History*)ps_malloc(sizeof(History));
     if (!demoHist) { cmd::error("no memory"); return true; }
@@ -413,7 +723,8 @@ struct BatteryApp : App {
       demoEaten->magic = EATEN_MAGIC;
       memcpy(demoEaten->e, E, sizeof E);
     }
-    static const Page P[] = {NOW, NOW, PAST, HEALTH, POWER, OFF, OFF, APPS};
+    static const Page P[] = {NOW, NOW, PAST, HEALTH, POWER, OFF, OFF, APPS, MONTHS, CHARGES, FACTS, MONTHS, FACTS, CHARGES};
+    if ((demoBook = (cell::Book*)heap_caps_malloc(sizeof(cell::Book), MALLOC_CAP_SPIRAM))) inventBook(*demoBook, n), think(*demoBook);
     page = P[n - 1];
     if (n == 3) range = 3;
     level = fake.percent;
@@ -422,9 +733,34 @@ struct BatteryApp : App {
     noteActivity();
     JsonDocument d;
     d["ok"] = true;
-    d["pages"] = 8;
+    d["pages"] = DEMOS;
     cmd::reply(d);
     return true;
+  }
+  // 9: months of a battery that ages, 12: a new one. 11 and 13: what follows from two ways to use it. 14: nothing yet
+  void inventBook(cell::Book& b, int n) const {
+    b.clear();
+    if (n == 14) return;
+    const int32_t now = net::timeValid() ? dayAt(epochNow()) : room::dayNumber(2026, 12, 30);
+    const int days = n == 12 ? 11 : 262;
+    for (int a = days; a >= 0; a--) {
+      if (a % 37 == 5 || (a > 140 && a < 151)) continue;  // off for a while
+      cell::Day& d = b.make(now - a);
+      d.full = 1236 + (n == 12 ? a / 5 : a * 48 / 262 + (a / 9 * 7) % 5 * 3);
+      d.lo = 20 + a * 7 % 40, d.hi = 88 + a % 13, d.warm = 31 + a % 6, d.cable = 200, d.fullCable = n == 13 ? 480 + a % 90 : 30, d.used = 420 + a * 13 % 200;
+    }
+    const uint32_t t = (uint32_t)now * 86400u;
+    for (int i = 0; i < (n == 12 ? 0 : 9); i++) {
+      cell::Charge c;
+      memset(&c, 0, sizeof c);
+      c.at = t - (9 - i) * 172800u + i * 5 % 7 * 2400u + 7200;
+      c.from = 18 + i * 11 % 23, c.to = i == 5 ? 81 : 100;
+      c.minutes = (c.to - c.from) * 2 + 7 * (i % 3), c.out = c.at + c.minutes * 60u + i * 900u;
+      c.warm = n == 13 ? 41 + i % 3 : i == 7 ? 41 : 33 + i % 5;
+      c.flags = cell::SEEN | (i == 5 ? 0 : cell::FILLED);
+      if (i == 6) c.flags = cell::ASLEEP | cell::FILLED, c.at = 0;
+      b.take(c);
+    }
   }
   void endDemo() {
     if (!demo) return;
@@ -433,6 +769,9 @@ struct BatteryApp : App {
     demoHist = nullptr;
     free(demoEaten);
     demoEaten = nullptr;
+    free(demoBook);
+    demoBook = nullptr;
+    bookAt = 0;
     trace.clear();
     use = NAN;
     at = 0;
@@ -442,3 +781,8 @@ struct BatteryApp : App {
 };
 }  // namespace
 App* batteryApp() { static BatteryApp a; return &a; }
+bool batteryFileGood(const char* path) {
+  bool good = false;
+  free(BatteryApp::load(path, &good));
+  return good;
+}

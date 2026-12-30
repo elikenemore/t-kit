@@ -89,6 +89,13 @@ button[aria-disabled=true]{opacity:.5;cursor:default}
 .card .now span{color:var(--ink2)}
 .card .now em{font-style:normal;margin-left:auto;text-align:right;color:var(--ink2)}
 .card .sum{color:var(--ink2);font-size:.86rem}
+.long{margin-top:8px;font-size:.86rem;color:var(--ink2)}
+.long summary{cursor:pointer;color:var(--ink)}
+.long p{margin:8px 0 0}
+.long svg{height:auto;margin-top:8px}
+.long .scroll{max-height:230px;border-radius:8px;margin:10px 0 4px}
+.long th,.long td{padding:4px 9px}
+@media print{.long{display:none}}
 svg{display:block;width:100%;height:190px;touch-action:pan-y;outline-offset:-2px}
 svg text{fill:var(--ink2);paint-order:stroke;stroke:var(--surface);stroke-width:4px;stroke-linejoin:round;font-size:11.5px;font-variant-numeric:tabular-nums}
 .g{stroke:var(--grid)}.a{stroke:var(--axis)}.l{stroke:var(--line);stroke-width:2;fill:none;stroke-linejoin:round;stroke-linecap:round}
@@ -348,6 +355,7 @@ const makeCopy = (apps, date, settings = {}, files = {}) => JSON.stringify({ wha
 // The files of the T-Embed that belong in a backup: only these, each one looked at in its source, and none can hold a password, a code or a key. cable.cpp has the same list
 const KEPT = [
   { title: 'History of Room', files: ['room.bin', 'year.bin'], note: 'The seven days and the year that the T-Embed remembers.' },
+  { title: 'History of the battery', files: ['battery.bin'], note: 'Its days for a year, and the last charges.' },
   { title: 'Settings of Room', files: ['room.json'], note: 'Units, corrections, height and warnings.' },
   { title: 'Clock', files: ['clock.json'], note: 'Alarms, the face, and the town for the weather.' },
   { title: 'Lights', files: ['light.json'], note: 'Color, mood and brightness of the lamp.' },
@@ -678,7 +686,7 @@ async function join(port) {  // 'old': it answers, but it is too old for this pa
   const mine = new Usb(port, heard, () => { if (usb === mine) { usb = null; stopTimers(); setState('The cable was pulled out'); buttons() } })
   setState('Connecting', 'wait')
   try { await mine.open() } catch { setState('Not connected'); return tell('The T-Embed is busy. Close other programs or pages that use it, then press Connect again.', true) }
-  if (invented || end) { log = new Log(); log.back(store.get('past')); log.backDays(store.get('days')); invented = false; end = 0 }
+  if (invented || end) { log = new Log(); log.back(store.get('past')); log.backDays(store.get('days')); invented = false; end = 0; long.has() }
   usb = mine
   buttons()
   const first = await mine.ask('room now', 5000)
@@ -732,6 +740,7 @@ async function history() {
     if (r.what === k.ask && Array.isArray(r.values) && r.everyMinutes > 0) log.take(k.key, r.everyMinutes, r.values, Date.now())
     draw()
   }
+  if (u && usb === u) { const days = await u.ask('battery days', 15000), charges = await u.ask('battery charges', 15000); if (usb === u) long.has(days, charges) }
   for (const k of KINDS.filter(k => k.ask)) { if (!u || usb !== u) return; const r = await u.ask(`room year ${k.ask}`, 15000); if (r.what === k.ask) log.takeDays(k.key, r) }
   draw()
   keep()
@@ -750,6 +759,59 @@ function batteryMore(b) {  // what the battery chip says about itself
   p.style.display = 'block'
   return [p]
 }
+// What the T-Embed wrote down about its battery over the months: how much it holds, and the last charges. One small part of the card, closed at first.
+// An older version does not know it, then nothing shows
+const long = {
+  el: Object.assign(el('details', null, 'long'), { hidden: true }), d: null, c: null, f: null,
+  has(d, c) {
+    const all = JSON.stringify([d, c])
+    if (all === this.all) return
+    this.all = all
+    this.d = Array.isArray(d?.fullMah) && /^\d{4}-\d\d-\d\d$/.test(d.lastDay) ? d : null
+    this.c = Array.isArray(c?.charges) ? c : null
+    this.show(true)
+  },
+  show(anew) {  // again only when something is new, so that it does not close or scroll away
+    this.el.hidden = !!end || !(this.d || this.c)
+    if (this.el.hidden || !anew && this.f === f) return
+    this.f = f
+    const { d, c } = this, texts = l => (Array.isArray(l) ? l : []).filter(t => typeof t === 'string'), list = (c?.charges || []).filter(x => x && Number.isFinite(x.from) && Number.isFinite(x.to))
+    const kids = [el('summary', 'Over the months, and the last charges')]
+    for (const t of texts(c?.facts)) kids.push(el('p', this.degrees(t)))
+    const pts = (d?.fullMah || []).map((v, i, l) => ({ v, ago: l.length - 1 - i })).filter(p => p.v > 0)
+    if (pts.length > 1) kids.push(this.line(pts, d))
+    if (texts(d?.aging).length) kids.push(el('p', texts(d.aging).map(t => t.replace(/\.$/, '')).join('. ') + '.'))
+    if (list.length) {
+      const t = el('table'), h = el('tr'), box = el('div', null, 'scroll'), day = s => new Date(s * 1000).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+      h.append(...['Charged', 'From, to', 'Took', 'Warmest'].map(x => el('th', x)))
+      t.append(h, ...list.map(x => { const r = el('tr'); r.append(el('td', x.start ? day(x.start) : x.out ? day(x.out) : x.asleep ? 'While it slept' : 'Some time ago'), el('td', `${x.from} to ${x.to}%`), el('td', x.minutes ? hours(x.minutes * MIN) : ''), el('td', Number.isFinite(x.warmC) ? `${Math.round(shown(KINDS[0], x.warmC, f))} ${unitOf(KINDS[0], f)}` : '')); return r }))
+      box.tabIndex = 0
+      box.append(t)
+      kids.push(box)
+    } else kids.push(el('p', 'The next charge shows up here when the cable comes out.'))
+    this.el.replaceChildren(...kids)
+  },
+  degrees: t => t.replace(/(-?\d+) C, (-?\d+) F/, (_, c, g) => f ? g + ' °F' : c + ' °C'),
+  line(pts, d) {
+    const w = Math.max(240, this.el.clientWidth || 400), h = 120, l = 40, r = 8, top = 16, low = 18, back = Math.max(30, pts[0].ago), fresh = d.designMah > 0 ? d.designMah : 0
+    const hi = Math.max(fresh, ...pts.map(p => p.v)), lo = Math.min(hi * 0.9, ...pts.map(p => p.v)), pad = (hi - lo) * 0.08
+    const X = ago => l + (w - l - r) * (back - ago) / back, Y = v => h - low - (h - low - top) * (v - lo + pad) / (hi - lo + 2 * pad), [ts] = ticks(lo, hi, 3)
+    const g = sv('svg', { viewBox: `0 0 ${w} ${h}`, role: 'img', 'aria-label': `The battery holds ${num(pts.at(-1).v, 0)} mAh now, and ${num(pts[0].v, 0)} ${pts[0].ago} days ago.` + (fresh ? ` A new one has ${num(fresh, 0)}.` : '') })
+    for (const v of ts) g.append(sv('line', { class: 'g', x1: l, x2: w - r, y1: Y(v), y2: Y(v) }), sv('text', { x: l - 6, y: Y(v) + 4, 'text-anchor': 'end' }, num(v, 0)))
+    if (fresh) g.append(sv('line', { class: 'ref', x1: l, x2: w - r, y1: Y(fresh), y2: Y(fresh) }), sv('text', { x: w - r, y: Y(fresh) - 5, 'text-anchor': 'end' }, 'mAh when new'))
+    g.append(sv('path', { class: 'l', d: pts.map((p, i) => (i ? 'L' : 'M') + X(p.ago).toFixed(1) + ' ' + Y(p.v).toFixed(1)).join('') }))
+    const [y, m, day] = d.lastDay.split('-').map(Number)
+    let was = -99
+    for (let ago = back; ago >= 0; ago--) {
+      const t = new Date(y, m - 1, day - ago), x = X(ago)
+      if (t.getDate() !== 1 && (back > 70 || t.getDate() % 10 || t.getDate() === 30) || x - was < 44 || x < l + 16 || x > w - 24) continue
+      was = x
+      g.append(sv('text', { x, y: h - 3, 'text-anchor': 'middle' }, t.toLocaleDateString('en-US', back > 70 ? { month: 'short' } : { month: 'short', day: 'numeric' })))
+    }
+    return g
+  },
+}
+long.el.ontoggle = () => { if (long.el.open) long.show(true) }  // now it knows how wide it is
 function got(d) { if (batt && Date.now() - batt.at < 70000) d.battery = batt.percent; now = d; nowAt = Date.now(); log.add(nowAt, d); unkept = true }
 // The seven days that the device remembers stay in this browser, so over time it is a year
 let full = false  // the browser has no room left for it
@@ -789,6 +851,7 @@ function card(k) {
   n.append(v, u, w)
   head.append(on)
   c.append(head, n, g, sum)
+  if (k.key === 'battery') c.append(long.el)
   const o = { k, on, el: c, v, u, w, g, sum, pts: [] }
   g.addEventListener('pointermove', e => point(o, e.clientX, e.clientY))
   g.addEventListener('pointerleave', () => unpoint())
@@ -924,6 +987,7 @@ function paint() {
     graph(o, from, to)
     if (k.key === 'battery' && !end && !paper) o.sum.append(...batteryMore(now?.battery_ || batt))
   }
+  long.show()
   hours24()
   $('#facts').replaceChildren(...[...(usb && !end && range >= HOUR && lastNight ? [nightWords(lastNight, f)] : []), ...facts(log, from, to, fresh ? now : null, f, usb && !end ? windowTold(openNews, f) : undefined)].map(x => { const l = el('li'); l.append(el('b', x.name), x.text); return l }))
   const old = log.oldest()
@@ -1349,20 +1413,29 @@ const bringBack = () => job(async u => {
     bar(n / list.length)
   }
   await readApps(u)
-  let gone = false
+  let gone = false, older = ''
   if (files.length) {  // beside the real ones, as the apps have those in memory. The next start takes them, and it starts right away
-    const names = files.flatMap(a => a.files)
+    let names = files.flatMap(a => a.files)
     for (const name of names) { sayApps('Bringing back: ' + files.find(a => a.files.includes(name)).title); await put(u, `/${name}.new`, c.files[name]) }
-    const r = await u.ask('file restore ' + names.join(' '), 15000)
+    let r = await u.ask('file restore ' + names.join(' '), 15000)
+    if (/^file restore takes/.test(r.error) && names.includes('battery.bin')) {  // an older version, that does not write that down yet
+      await u.ask('file remove /battery.bin.new')
+      const a = files.splice(files.findIndex(a => a.files.includes('battery.bin')), 1)[0]
+      a.tick.checked = false
+      older = ` ${a.title} is left out: this T-Embed has an older version that doesn't keep one.`
+      names = files.flatMap(a => a.files)
+      r = names.length ? await u.ask('file restore ' + names.join(' '), 15000) : {}
+    }
     if (/unknown|file read\|write/.test(r.error)) { for (const name of names) await u.ask(`file remove /${name}.new`); oops('This T-Embed has an older version that can\'t take these back. Install the new one first.') }
     if (r.error && !u.shut && !/started again|not answer/.test(r.error)) oops(plain(r.error.replace(/^\w+\.(bin|json)/, n => KEPT.find(k => k.files.includes(n))?.title || n)))
-    sayApps('The T-Embed restarts')
-    if (await backAgain(i)) { files.forEach(did); if (usb) await readApps(usb) } else gone = true
+    if (names.length) sayApps('The T-Embed restarts')
+    if (!names.length) await readApps(u)
+    else if (await backAgain(i)) { files.forEach(did); if (usb) await readApps(usb) } else gone = true
   }
   n += (set ? 1 : 0) + files.length
   if (gone) return sayApps('The T-Embed has what you brought back, and restarted for it. But it isn\'t connected any more: press Connect, or unplug it and plug it in again first.', true)
   if (!bad) { const inside = $('#mineCopy').contains(document.activeElement); dropCopy(); if (inside || document.activeElement === document.body) $('#mineBack').focus() }
-  sayApps((n ? list.length === ticked.length ? `Brought back ${count(n)}.` : `Brought back ${n} ${n === 1 ? 'thing' : 'things'}.` : '') + (bad ? ` ${count(bad)} didn't work, see below.` : ''), bad)
+  sayApps((n ? list.length === ticked.length ? `Brought back ${count(n)}.` : `Brought back ${n} ${n === 1 ? 'thing' : 'things'}.` : '') + (bad ? ` ${count(bad)} didn't work, see below.` : '') + older, bad || older)
 })
 
 // ---------------------------------------------------------------- a new version over the cable, see toolkit/src/cable.cpp
@@ -1579,6 +1652,8 @@ function invent() {
   }
   for (let t = t1 - 8 * DAY; t < t1 - 6 * MIN; t += 2 * MIN) log.add(t, at(t))
   for (const k of KINDS.filter(k => k.ask)) for (let i = 8; i < 366; i++) if (i < 90 || i > 104) { const v = [6, 14, 22].map(h => at(t1 - i * DAY - (new Date().getHours() - h) * HOUR)[k.key] + (k.key === 'tempC' || k.key === 'caseC' ? 3.4 * Math.cos((i - 160) / 58) + Math.sin(i * 0.4) : 0)); log.days[k.key].set(new Date(t1 - i * DAY).setHours(12, 0, 0, 0), [(v[0] + v[1] + v[2]) / 3, 1, Math.min(...v), Math.max(...v)]) }
+  long.has({ lastDay: stamp(t1).slice(0, 10), designMah: 1300, fullMah: Array.from({ length: 240 }, (_, i) => i > 90 && i < 99 ? null : Math.round(1291 - i * 0.18 + i * 7 % 5 * 2)), aging: ['It lost about 3% in 8 months', 'At this pace about 5% in a year'] },
+    { charges: Array.from({ length: 9 }, (_, i) => ({ start: Math.round((t1 - (i * 2 + 1) * DAY - i * 5 % 7 * HOUR) / 1000), from: 18 + i * 11 % 23, to: i === 5 ? 81 : 100, minutes: 122 + i * 17 % 31, warmC: 33 + i % 4 })), facts: ['A full battery lasts about 3 days. The way you use it, worked out from the last charges.', 'Filling it takes about 2 h 20 min. From around 29% until it is full.'] })
   log.live = []
   const next = () => { const v = at(Date.now()); now = { ...v, comfort: 'Comfortable', air: v.co2 > 1200 ? 'Stuffy' : 'Okay', outlook: 'No big change', dewC: 9.6, battery_: { state: 'On battery', minutesLeft: v.battery * 14, ma: -92, mv: 3870, fullMah: 1248, designMah: 1300, cycles: 21 } } }
   for (let t = t1 - 5 * MIN; t < t1; t += 2000) log.add(t, at(t))

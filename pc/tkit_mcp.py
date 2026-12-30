@@ -108,7 +108,7 @@ FREE = {
     "knob": "status",
     "sound": "level show spectrum tuner stop tone metronome note play claps",
     "clock": "status face hours timer stopwatch focus alarms alarm snooze stop weather sun",
-    "battery": "status history page",
+    "battery": "status history apps days charges page",
     "settings": "show zones clock about",
     "radio": "status pause stop picked favs fav genre country state near search more surprise sleep",
     "lamp": "state fx color colour pale brightness on off flash mood dance",
