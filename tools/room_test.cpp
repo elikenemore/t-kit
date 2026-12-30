@@ -328,6 +328,11 @@ int main() {
   { Weather w = pressure([](float h) { return 990 - h; }, 20); check(isnan(w.change) && w.minutes == 38, "40 minutes are too little"); }
   { Weather w = pressure([](float h) { return h > 0.5f && h < 1.2f ? NAN : 990 - h * 0.5f; }, 90); check(near(w.change, 1.5, 0.1) && !w.moved, "a gap does no harm"); }
 
+  { auto w = std::make_unique<Week>(); const int today = 14 * 3600 + 40 * 60; w->clear(today + 86400 * 30);  // 2:40 PM
+    for (int a = 0; a < Week::N; a++) { const int s = ((today / 900 - a) % 96 + 96) % 96; w->v[TEMP][Week::N - 1 - a] = pack(TEMP, (a > today / 900 ? 20 : 99) + s * 0.05f); }
+    const Range r = usualAt(*w, TEMP, 32, today), late = usualAt(*w, TEMP, 95, today), first = usualAt(*w, TEMP, 0, today);
+    check(r.n == 18 && near(r.mean, 21.6, 0.02) && near(r.lo, 21.55, 0.02) && near(r.hi, 21.65, 0.02), "8 AM on a usual day, without today");
+    check(late.n >= 15 && late.hi < 30 && first.n == 18 && first.hi < 30, "just before and at midnight too"); }
   puts("-- what it means");
   check(near(dewPoint(20, 50), 9.26, 0.05) && near(dewPoint(25, 100), 25, 0.05), "dew point");
   check(near(waterGrams(20, 50), 8.65, 0.08), "water in the air");

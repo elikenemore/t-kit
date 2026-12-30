@@ -38,6 +38,7 @@ When two sensors measure the same thing, the more exact one is shown.
 | **Now** | Everything at once, with the last three hours in small |
 | **History** | One hour to seven days. Hold the knob for the next value. A dotted line means that it was asleep or off |
 | **Day by day** | The lowest and highest of each of the last seven days. The white dot is now |
+| **A usual day** | From midnight to midnight: the band is what the last six days had at that time, the line in it is their mean, and the white line is today. It needs the clock to be set |
 | **30 days, 90 days, a year** | One column for every day, from its lowest to its highest, with the mean as a line. It needs the clock to be set |
 | **The last 24 hours** | What stood out, in words: how long it was stuffy, damp or dry, when somebody aired, whether it is warmer than usual at this time, how long it was dark. Click for the last 7 days |
 | **Comfort** | Where you are between too cold, too hot, too dry and too damp, and where you came from in the last six hours |
@@ -69,9 +70,10 @@ Download [`pc/room.html`](../pc/room.html) (the arrow at the top right of that p
 <sub>Invented readings, from the button "Look around with invented readings".</sub>
 
 - Five minutes to seven days, and new values every two seconds. 30 days and one year show up when there is enough: the T-Embed knows the lowest and highest of every day, and the browser keeps what it saw for a year.
-- The charge of the battery is there too, with how long until it is full.
+- The charge of the battery is there too, with how long until it is full, what the T-Embed takes, and how much the battery still holds.
 - It says what stands out: when it was coldest and warmest, how long it was damp or stuffy, whether somebody aired the room and how fast the air was replaced, how much water is in the air, and how long it was dark.
 - **Compare** draws the day, week or hours before in gray behind each graph.
+- **Hour by hour** shows each day as a row of 24 squares, darker where it was more, and says at which hour it is usually highest and lowest. With 30 days there are up to 30 rows, from what this browser has seen.
 - Point at a graph, or use the arrow keys, to see all values at that time. **Save as CSV** makes a table for a spreadsheet, and **Open CSV** shows one again, also on a computer without the T-Embed.
 - **Check the T-Embed** opens its calm apps one after the other for about two minutes and says what works: sensors, battery, storage, memory and how smoothly each screen moves. Good right after installing. **Copy the result** puts it on the clipboard, without the name of your Wi-Fi.
 - Nothing leaves the computer. The page loads nothing from the internet and works without it.

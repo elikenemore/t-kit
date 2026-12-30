@@ -528,6 +528,22 @@ inline Usual usual(const Week& t, Ch c) {
   u.spread = sqrtf(u.spread);
   return u;
 }
+// What the last six days had at one quarter of an hour of the day, today left out. quarter: 0 is midnight, 95 is 11:45 PM
+inline Range usualAt(const Week& t, Ch c, int quarter, int todayS) {
+  Range r;
+  double sum = 0;
+  for (int k = 1; k <= 6; k++) for (int q = quarter - 1; q <= quarter + 1; q++) {  // with its neighbors, for a calm curve
+    const int ago = todayS / Week::S - q + k * 86400 / Week::S;
+    const float x = ago > todayS / Week::S && ago < Week::N ? t.at(c, ago) : NAN;
+    if (isnan(x)) continue;
+    if (isnan(r.lo) || x < r.lo) r.lo = x;
+    if (isnan(r.hi) || x > r.hi) r.hi = x;
+    sum += x;
+    r.n++;
+  }
+  if (r.n) r.mean = sum / r.n;
+  return r;
+}
 // Is that something to talk about? least: smaller differences never are
 inline bool strange(const Usual& u, float now, float least) { return u.days >= 3 && fabsf(now - u.mean) > fmaxf(least, 2 * u.spread); }
 

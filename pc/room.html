@@ -9,6 +9,15 @@
 <title>T-Embed Room</title>
 <style>
 :root{color-scheme:light;--plane:#f9f9f9;--surface:#fff;--ink:#191919;--ink2:#666;--grid:#e7e7e7;--axis:#c2c2c2;--edge:rgba(11,11,11,.1);--line:#257de0;--wash:rgba(37,125,224,.13);--good:#0aac23;--warn:#fbb315;--bad:#dc3c3d}
+#hours{margin-top:14px}
+#hours .row{margin:0 0 10px}
+#hours h3{margin-right:auto}
+#hours .seg button{padding:4px 10px;font-size:.88rem}
+#hours svg{height:auto}
+#hours rect.none{fill:none;stroke:var(--grid)}
+#hours rect.on{stroke:var(--ink);stroke-width:2}
+#hours .scale{display:flex;align-items:center;gap:8px;color:var(--ink2);font-size:.86rem;margin-top:8px}
+#hours .scale i{width:120px;height:9px;border-radius:5px;background:linear-gradient(90deg in oklab,color-mix(in oklab,var(--line) 8%,var(--surface)),var(--line))}
 @media (prefers-color-scheme:dark){:root{color-scheme:dark;--plane:#0b0b0b;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;--grid:#303030;--axis:#474747;--edge:rgba(255,255,255,.1);--line:#338ced;--wash:rgba(51,140,237,.16)}}
 *{box-sizing:border-box;margin:0}
 [hidden]{display:none!important}
@@ -103,6 +112,12 @@ footer{color:var(--ink2);font-size:.86rem;margin-top:18px}
   </div>
   <ul id="facts" aria-label="What stands out"></ul>
   <div id="charts"></div>
+  <section id="hours" class="card" hidden>
+    <div class="row"><h3>Hour by hour</h3><div class="seg" id="which" role="group" aria-label="What to show"></div></div>
+    <svg id="grid" role="img" tabindex="0"></svg>
+    <div class="scale"><span></span><i></i><span></span></div>
+    <p class="sum"></p>
+  </section>
   <div id="list" class="scroll" hidden tabindex="0"></div>
   <footer id="foot"></footer>
 </main>
@@ -202,6 +217,22 @@ class Log {
     return { kinds: cols.map(c => c[0]), rows: [...at].sort((a, b) => a[0] - b[0]) }
   }
 }
+// The mean of every hour of the last days, newest day first, and what is usual at each hour
+function hourly(log, key, to, days) {
+  const day0 = new Date(to).setHours(0, 0, 0, 0), rows = [], usual = Array.from({ length: 24 }, () => [0, 0])
+  for (let i = 0; i < days; i++) { const d = new Date(day0); d.setDate(d.getDate() - i); rows.push({ day: +d, v: Array(24).fill(null), n: Array(24).fill(0) }) }
+  const at = new Map(rows.map(r => [r.day, r])), from = rows[days - 1].day
+  for (const [slot, o] of log.coarse[key]) {
+    const t = slot * 15 * MIN
+    if (t < from || t > to + 15 * MIN) continue
+    const d = new Date(t), h = d.getHours(), r = at.get(d.setHours(0, 0, 0, 0))
+    if (r) r.v[h] = (r.v[h] ?? 0) + (o[0] - (r.v[h] ?? 0)) / ++r.n[h]
+  }
+  for (const r of rows) r.v.forEach((v, h) => { if (v != null) { const u = usual[h]; u[0] += (v - u[0]) / ++u[1] } })
+  while (rows.length > 1 && rows[rows.length - 1].v.every(v => v == null)) rows.pop()
+  return { rows, usual: usual.map(u => u[1] > 2 ? u[0] : null) }  // three days make it usual
+}
+const hourName = h => `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`
 const two = n => String(n).padStart(2, '0')
 const stamp = t => { const d = new Date(t); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}` }
 const csvOf = r => [['time', ...r.kinds.map(k => k.key)], ...r.rows.map(([t, v]) => [stamp(t), ...v.map(x => x == null ? '' : +x.toFixed(2))])].map(l => l.join(',')).join('\r\n') + '\r\n'
@@ -427,6 +458,12 @@ function heard(d) {
   draw()
 }
 const batteryWords = b => !b ? '' : b.minutesToFull ? `${b.state}, full in ${hours(b.minutesToFull * MIN)}` : b.minutesLeft ? `${hours(b.minutesLeft * MIN)} left` : b.state || ''
+function batteryMore(b) {  // what the battery chip says about itself
+  if (!b || b.fullMah == null) return []
+  const p = el('span', `${b.ma > 0 ? 'Charging with' : 'Using'} ${num(Math.abs(b.maAverage ?? b.ma), 0)} mA at ${num(b.mv / 1000, 2)} V. Holds ${num(b.fullMah, 0)} of ${num(b.designMah, 0)} mAh` + (b.cycles != null ? `, after ${b.cycles} charges.` : '.'))
+  p.style.display = 'block'
+  return [p]
+}
 function got(d) { if (batt && Date.now() - batt.at < 70000) d.battery = batt.percent; now = d; nowAt = Date.now(); log.add(nowAt, d); unkept = true }
 // The seven days that the device remembers stay in this browser, so over time it is a year
 function keep() {
@@ -522,6 +559,58 @@ function graph(o, from, to) {
   g.replaceChildren(...kids)
   g.setAttribute('aria-label', `${k.name}. ${o.sum.textContent}. Use the arrow keys for single values.`)
 }
+// Rows of days and columns of hours, darker where it is more
+let which = store.get('which') || 'tempC', cells = [], cell = null, aimed = []
+function hours24() {
+  const known = KINDS.filter(k => log.coarse[k.key].size > 8), k = known.find(k => k.key === which) || known[0], box = $('#hours')
+  const days = range > 8 * DAY ? 30 : 7, { rows, usual } = k ? hourly(log, k.key, ending(), days) : { rows: [] }
+  box.hidden = range < DAY || rows.length < 2
+  if (box.hidden) return cells = []
+  $('#which').replaceChildren(...known.map(x => { const b = el('button', x.name); b.setAttribute('aria-pressed', x === k); b.onclick = () => { which = x.key; store.set('which', which); draw() }; return b }))
+  const g = $('#grid'), w = Math.max(280, g.clientWidth || 900), left = 58, hh = days > 7 ? 15 : 21, gap = 2, cw = (w - left) / 24, all = rows.flatMap(r => r.v).filter(v => v != null), top = 4
+  let lo = Math.min(...all), hi = Math.max(...all)
+  const low = lo, high = hi
+  if (hi - lo < k.span / 2) hi = lo + k.span / 2
+  const some = usual.some(v => v != null), lines = [...rows.map(r => ({ name: new Date(r.day).toLocaleDateString('en-US', days > 7 ? { month: 'short', day: 'numeric' } : { weekday: 'short', day: 'numeric' }), day: r.day, v: r.v })), ...(some ? [{ name: 'Usual', v: usual }] : [])], kids = []
+  cells = []
+  lines.forEach((l, i) => {
+    const y = top + i * (hh + gap) + (l.day ? 0 : 8)
+    if (!l.day || days <= 7 || i % 2 === 0) kids.push(sv('text', { x: 0, y: y + hh / 2 + 4 }, l.name))
+    l.v.forEach((v, h) => {
+      const c = sv('rect', { x: (left + h * cw).toFixed(1), y, width: (cw - gap).toFixed(1), height: hh, rx: 3 })
+      if (v == null) c.setAttribute('class', 'none')
+      else c.setAttribute('style', `fill:color-mix(in oklab,var(--line) ${Math.round(8 + 92 * (v - lo) / (hi - lo))}%,var(--surface))`)
+      kids.push(c)
+      cells.push({ i, h, v, c, text: v == null ? 'nothing measured' : say(k, v, f), name: l.day ? `${new Date(l.day).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}, ${hourName(h)}` : `Usual at ${hourName(h)}` })
+    })
+  })
+  const height = top + lines.length * (hh + gap) + (some ? 8 : 0) + 18
+  for (let h = 0; h < 24; h += w < 620 ? 6 : 3) kids.push(sv('text', { x: left + h * cw, y: height - 4 }, hourName(h)))
+  g.setAttribute('viewBox', `0 0 ${w} ${height}`)
+  g.replaceChildren(...kids)
+  const [a, b] = box.querySelectorAll('.scale span')
+  a.textContent = say(k, low, f)
+  b.textContent = say(k, high, f)
+  const u = usual.map((v, h) => [v, h]).filter(x => x[0] != null), sum = box.querySelector('.sum')
+  if (u.length > 11) { const max = u.reduce((a, b) => b[0] > a[0] ? b : a), min = u.reduce((a, b) => b[0] < a[0] ? b : a); sum.textContent = max[0] - min[0] < k.span / 4 ? 'About the same at every hour.' : `Usually highest around ${hourName(max[1])} (${say(k, max[0], f)}) and lowest around ${hourName(min[1])} (${say(k, min[0], f)}).` } else sum.textContent = 'After three days it also says what is usual at each hour.'
+  g.setAttribute('aria-label', `${k.name}, hour by hour. ${sum.textContent} Use the arrow keys for single hours.`)
+  if (cell) aim(cells.find(c => c.i === cell.i && c.h === cell.h), ...aimed)
+}
+function aim(c, x, y) {
+  for (const o of cells) if (o.c.classList.contains('on')) o.c.classList.remove('on')
+  cell = c || null
+  aimed = [x, y]
+  const tip = $('#tip')
+  if (!c) return tip.hidden = true
+  c.c.classList.add('on')
+  const one = el('div')
+  one.append(el('b', c.text))
+  tip.replaceChildren(el('p', c.name), one)
+  tip.hidden = false
+  if (x == null) { const b = c.c.getBoundingClientRect(); x = b.right; y = b.bottom }
+  tip.style.left = Math.max(6, x + 16 + tip.offsetWidth > innerWidth ? x - 16 - tip.offsetWidth : x + 16) + 'px'
+  tip.style.top = Math.max(6, Math.min(innerHeight - tip.offsetHeight - 6, y + 14)) + 'px'
+}
 let asked = 0
 function draw() { if (!asked) asked = requestAnimationFrame(() => { asked = 0; paint() }) }
 function paint() {
@@ -537,7 +626,9 @@ function paint() {
     o.w.textContent = v == null ? (end ? '' : 'no reading right now') : k.key === 'tempC' ? now.tempGuessed ? 'guessed from the case' : now.comfort || '' : k.key === 'co2' ? now.air || '' : k.key === 'hPa' ? now.outlook || '' : k.key === 'battery' ? batteryWords(now.battery_ || batt) : k.key === 'humidity' && now.dewC != null ? `dew point ${say(KINDS[0], now.dewC, f)}` : ''
     o.sum.textContent = ''
     graph(o, from, to)
+    if (k.key === 'battery' && !end) o.sum.append(...batteryMore(now?.battery_ || batt))
   }
+  hours24()
   $('#facts').replaceChildren(...facts(log, from, to, fresh ? now : null, f).map(x => { const l = el('li'); l.append(el('b', x.name), x.text); return l }))
   const old = log.oldest()
   $('#foot').textContent = invented ? 'These readings are invented. Connect a T-Embed to see real ones.' : (end ? 'From a saved table. ' : 'This browser keeps what it saw here for a year, and sends nothing anywhere. ') + (isFinite(old) ? `The oldest value is from ${new Date(old).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}.` : '')
@@ -677,7 +768,7 @@ function invent() {
   for (let t = t1 - 8 * DAY; t < t1 - 6 * MIN; t += 2 * MIN) log.add(t, at(t))
   for (const k of KINDS.filter(k => k.ask)) for (let i = 8; i < 366; i++) if (i < 90 || i > 104) { const v = [6, 14, 22].map(h => at(t1 - i * DAY - (new Date().getHours() - h) * HOUR)[k.key] + (k.key === 'tempC' || k.key === 'caseC' ? 3.4 * Math.cos((i - 160) / 58) + Math.sin(i * 0.4) : 0)); log.days[k.key].set(new Date(t1 - i * DAY).setHours(12, 0, 0, 0), [(v[0] + v[1] + v[2]) / 3, 1, Math.min(...v), Math.max(...v)]) }
   log.live = []
-  const next = () => { const v = at(Date.now()); now = { ...v, comfort: 'Comfortable', air: v.co2 > 1200 ? 'Stuffy' : 'Okay', outlook: 'No big change', dewC: 9.6, battery_: { state: 'On battery', minutesLeft: v.battery * 14 } } }
+  const next = () => { const v = at(Date.now()); now = { ...v, comfort: 'Comfortable', air: v.co2 > 1200 ? 'Stuffy' : 'Okay', outlook: 'No big change', dewC: 9.6, battery_: { state: 'On battery', minutesLeft: v.battery * 14, ma: -92, mv: 3870, fullMah: 1248, designMah: 1300, cycles: 21 } } }
   for (let t = t1 - 5 * MIN; t < t1; t += 2000) log.add(t, at(t))
   next()
   $('#start').hidden = true
@@ -700,6 +791,16 @@ $('#done').onclick = () => { $('#checkup').hidden = true }
 $('#table').onclick = e => { table = !table; e.target.setAttribute('aria-pressed', table); e.target.textContent = table ? 'Hide the table' : 'Show as table'; $('#list').hidden = !table; draw() }
 $('#compare').onclick = e => { compare = !compare; e.target.setAttribute('aria-pressed', compare); draw() }
 $('#units').onclick = e => { if (e.target.dataset.u) { f = e.target.dataset.u === 'f'; store.set('f', f); draw() } }
+$('#grid').addEventListener('pointermove', e => { const c = cells.find(c => c.c === e.target); if (c) aim(c, e.clientX, e.clientY) })
+for (const e of ['pointerleave', 'blur']) $('#grid').addEventListener(e, () => aim())
+$('#grid').addEventListener('keydown', e => {
+  if (e.key === 'Escape') return aim()
+  const d = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] }[e.key]
+  if (!d) return
+  e.preventDefault()
+  const c = cell ? cells.find(c => c.i === cell.i + d[0] && c.h === cell.h + d[1]) : cells.find(c => !c.i && c.h === new Date(ending()).getHours())
+  if (c) aim(c)
+})
 addEventListener('resize', draw)
 addEventListener('pagehide', keep)
 document.addEventListener('dragover', e => e.preventDefault())

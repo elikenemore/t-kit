@@ -166,6 +166,17 @@ for (const colorScheme of ['light', 'dark']) { // a look around
   await p.click('#compare'); await p.click('text=7 days'); await p.waitForTimeout(100)
   check(await p.locator('#facts li').count() >= 4 && !/NaN|undefined|Infinity/.test(await p.locator('body').innerText()), 'what stands out: ' + (await p.locator('#facts li').allInnerTexts()).join(' | ').replaceAll('\n', ': '))
   check(await p.evaluate(() => localStorage.getItem('tkit-room-past')) === null, 'invented readings are not kept')
+  await p.click('#which >> text=CO2')
+  await p.click('text=7 days')
+  await p.waitForTimeout(200)
+  check(/highest around \d+ [AP]M \([\d,]+ ppm\) and lowest/.test(await text(p, '#hours .sum')) && await p.locator('#grid rect').count() === 192, 'hour by hour: ' + await text(p, '#hours .sum'))
+  await p.locator('#grid').scrollIntoViewIfNeeded()
+  const cell_ = await p.locator('#grid rect').nth(30).boundingBox()
+  await p.mouse.move(cell_.x + 5, cell_.y + 5)
+  check(/ppm/.test(await text(p, '#tip')) && /6 AM/.test(await text(p, '#tip')), 'one hour of one day: ' + (await text(p, '#tip')).replaceAll('\n', ' '))
+  await p.focus('#grid'); await p.keyboard.press('ArrowDown'); await p.keyboard.press('ArrowDown')
+  check(await p.locator('#grid rect.on').count() === 1, 'and with the arrow keys')
+  await shot(p, 'hours_' + colorScheme)
   await p.context().close()
 }
 { // the reckoning
@@ -179,6 +190,8 @@ for (const colorScheme of ['light', 'dark']) { // a look around
     return { a: airings(l), t: [ticks(0, 1, 4), ticks(983, 987, 4), ticks(29.3, 29.9, 4), ticks(0, 1800, 4)], keep: [...log2.coarse.tempC.values()].map(v => v[0]), none: bad.coarse.tempC.size, w: water(20, 50), n: readCsv('time,tempC\r\n2026-12-30 10:00:00,20.5\r\nrubbish\r\n2026-12-30 10:02:00,\r\n', new Log()), days: (() => { const l = new Log(); l.takeDays('tempC', { lastDay: '2026-12-30', low: [18, null, 19], high: [23, null, 24], mean: [20, null, 21] }); l.takeDays('co2', { error: 'x' }); const m = new Log(); m.backDays(JSON.parse(JSON.stringify(l.keepDays()))); m.backDays({ tempC: [[1], null, ['a', 1, 2, 3]] }); const e = +new Date(2026, 11, 30, 15); return m.points('tempC', e - 30 * DAY, e).map(p => [new Date(p.t).getDate(), p.v, p.lo, p.hi]).join('|') })(), empty: facts(new Log(), 0, DAY, null, true) }
   })
   console.log('     ', JSON.stringify(r))
+  const hr = await p.evaluate(() => { const l = new Log(), to = +new Date(2027, 2, 16, 12, 0), at = (d, h, v) => l.coarse.co2.set(Math.round(+new Date(2027, 2, d, h, 15) / 900000), [v, 1, v, v]); for (const d of [13, 14, 15]) { at(d, 7, 1000 + d); at(d, 15, 500) } at(16, 7, 2000); at(16, 9, 700); const x = hourly(l, 'co2', to, 7); return [x.rows.length, x.rows[0].v[7], x.rows[1].v[7], x.usual[7], x.usual[15], x.usual[9], hourName(0), hourName(12)].join() })
+  check(hr === '4,2000,1015,1260.5,500,,12 AM,12 PM', 'hours of days, also when the clocks change: ' + hr)
   check(r.a.length === 1 && Math.abs(r.a[0].perHour - 3) < 0.2, 'airing: the air is replaced three times an hour')
   check(r.keep.join() === '20,21,23' && r.none === 0 && Math.abs(r.w - 8.6) < 0.2 && r.n === 1 && !r.empty.length && r.days === '28,20,18,23|30,21,19,24', 'memory, moisture and tables')
   await p.context().close()
