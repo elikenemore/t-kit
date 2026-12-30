@@ -163,7 +163,7 @@ int main() {
     }
   printf("      %d days: up to 60 degrees north and south at most %.0f s wrong, beyond that %.0f s, twilight %.0f s, %d days near the start or end of a polar day judged otherwise\n", n, worst, worstFar, worstDawn, wrongKind);
   check(worst < 30, "sunrise and sunset up to 60 degrees: within half a minute");
-  check(worstFar < 240 && wrongKind <= 3, "and near the poles within four minutes");
+  check(worstFar < 60 && wrongKind <= 3, "and near the poles within a minute");
   check(worstDawn < 60 && worstNoon < 0.05, "twilight and noon");
 
   // ---------------------------------------------------------------- polar day and night: Tromso (69.65 north) and a station in Antarctica
@@ -223,6 +223,19 @@ int main() {
   const Sun sa = sunDay(dayFor(here(2027, 3, 13), -74), 40.7f, -74), su = sunDay(dayFor(here(2027, 3, 14), -74), 40.7f, -74), no = sunDay(dayFor(here(2027, 11, 7), -74), 40.7f, -74), oc = sunDay(dayFor(here(2027, 11, 6), -74), 40.7f, -74);
   check(mins(sa.rise, 6, 13, 2) && mins(su.rise, 7, 11, 2) && su.light - sa.light > 120 && su.light - sa.light < 200, "clocks go forward: an hour later, but the day is only minutes longer");
   check(mins(oc.rise, 7, 31, 2) && mins(no.rise, 6, 32, 2) && oc.light - no.light > 100 && oc.light - no.light < 180, "and back again");
+  zone("AKST9AKDT,M3.2.0,M11.1.0");  // Fairbanks and Nome in June, where the sun sets long after midnight on the clock
+  int wrongUp = 0, after = 0;
+  for (const Z& z : {Z{"", 64.84f, -147.7f}, Z{"", 64.5f, -165.4f}, Z{"", 71.3f, -156.8f}, Z{"", 40, -135}})
+    for (time_t now = here(2027, 5, 1, 0), end = here(2027, 8, 20, 0); now < end; now += 1237) {
+      const Sun q = sunNow(now, z.lat, z.lon);
+      const float w = sunWay(q, now);
+      const double al = exact::alt(now, z.lat, z.lon);
+      const bool up = q.kind == POLAR_DAY || (q.kind == USUAL && w > 0 && w < 1);
+      after += up && localtime(&now)->tm_hour < 2;
+      wrongUp += fabs(al - RISES) > 0.05 && up != (al > RISES);
+    }
+  check(!wrongUp && after > 100, "whether the sun is up right now is right at every moment, also after midnight in Alaska");
+  zone("EST5EDT,M3.2.0,M11.1.0");
   const float tokyo = 139.7f;  // looked at from New York: the day that Tokyo has right now
   ok = true;
   for (int h = 0; h < 48; h++) { const time_t now = here(2027, 1, 5, 0) + h * 3600; ok &= llabs(sunDay(dayFor(now, tokyo), 35.7f, tokyo).noon - now) <= 43300; }

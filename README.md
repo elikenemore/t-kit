@@ -94,7 +94,7 @@ If the port does not show up, hold the knob down while you plug the cable in. To
 | **Claude** | Ask for an app or a change |
 | **Phone** | Connect a phone by Wi-Fi or Bluetooth |
 | **Sound** | Level, spectrum, tuner, recorder, metronome, tones |
-| **Clock** | Alarms, timers, stopwatch, focus timer, weather |
+| **Clock** | Alarms, timers, stopwatch, focus timer, weather, and a page with the sun and the moon that needs no internet |
 | **Radio** | Internet radio by genre, country or place |
 | **Lights** | Lamp, flashlight, mood light, dances to sound |
 | **Games** | Six games made for a knob |
@@ -264,7 +264,7 @@ pio run -t upload
 | `pc` | Helper for the computer: page over USB, Claude, speech recognition, MCP server |
 | `docs` | Lua guide, Smart Life setup and pictures |
 | `examples` | Lua apps to start from |
-| `tools` | Check every app on a real device, draw the Room, Battery, Clock, Lights and Settings screens on a computer (`tools/screens.sh`), test the sensor math (`tools/room_test.cpp`) and the commands over USB, broken ones too (`tools/cmd_test.sh`), take the pictures, build Claude for the phone page, play the guest games on a computer |
+| `tools` | Check every app on a real device, draw the Room, Battery, Clock, Lights and Settings screens on a computer (`tools/screens.sh`), test the sensor math (`tools/room_test.cpp`), the sun and the moon (`tools/sky_test.cpp`) and the commands over USB, broken ones too (`tools/cmd_test.sh`), take the pictures, build Claude for the phone page, play the guest games on a computer |
 
 To add an app in C++, copy a small one such as `app_battery.cpp` and add it to `main.cpp`. Every app also answers text commands over USB, Wi-Fi and Bluetooth: send `help`.
 

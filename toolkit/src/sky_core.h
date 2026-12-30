@@ -69,7 +69,7 @@ inline int64_t usualAgain(const Sun& s, float lat, float lon) {
 }
 // Which day to show: the one of the calendar here. A place in a far time zone gets the day that it has right now instead,
 // or its sun would be up while it is dark there. The clock may change today, so noon is asked for as noon.
-inline int64_t dayFor(time_t now, float lon) {
+inline int64_t dayFor(time_t now, float lon, bool* far = nullptr) {
   struct tm m;
   localtime_r(&now, &m);
   const int y = m.tm_year + 1899;  // the full years before this one
@@ -77,7 +77,17 @@ inline int64_t dayFor(time_t now, float lon) {
   m.tm_hour = 12, m.tm_min = m.tm_sec = 0, m.tm_isdst = -1;
   const int64_t noon = mktime(&m), zone = days * DAY_S + HALF - noon;  // seconds east of world time
   const double off = remainder(zone / 240.0 - lon, 360);
-  return fabs(off) > 60 ? (int64_t)now : noon;
+  const bool away = fabs(off) > 60;  // four hours
+  if (far) *far = away;
+  return away ? (int64_t)now : noon;
+}
+// The sun to show now. In the far north it can set after midnight: until then it is still the sun of yesterday that is up
+inline Sun sunNow(time_t now, float lat, float lon, bool* far = nullptr) {
+  const Sun s = sunDay(dayFor(now, lon, far), lat, lon);
+  if (llabs(now - s.noon) <= HALF) return s;
+  const Sun o = sunDay(now, lat, lon);
+  const bool up = o.kind == POLAR_DAY || (o.kind == USUAL && (!o.rise || o.rise <= now) && (!o.set || o.set > now));
+  return up ? o : s;
 }
 // Where the sun is on its way: -1 = midnight before, 0 = rise, 1 = set, 2 = midnight after. Without rise and set it goes evenly from -1 to 2
 inline float sunWay(const Sun& s, int64_t now) {

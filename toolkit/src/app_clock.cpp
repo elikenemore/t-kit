@@ -1,9 +1,10 @@
-// Clock: three faces, weather for one town, alarms, timer, stopwatch and focus rounds.
+// Clock: three faces, weather for one town, the sun and the moon, alarms, timer, stopwatch and focus rounds.
 // Timers and alarms ring from any app. An alarm also wakes the device from deep sleep.
 #include <esp_private/esp_clk.h>
 #include <esp_sleep.h>
 #include <time.h>
 #include "apps.h"
+#include "sky_core.h"
 
 namespace {
 const char* const PATH = "/clock.json";
@@ -211,7 +212,7 @@ String urlSafe(const String& s) {
 
 struct ClockApp : App {
   ClockApp() : App("clock", "Clock", "Alarms, timers, weather", Icon::Clock, rgb(45, 212, 191)) {}
-  enum Page { FACE, MENU, TIMER, WATCH, FOCUS, ALARMS, EDIT, WEATHER, TOWNS } page = FACE;
+  enum Page { FACE, MENU, TIMER, WATCH, FOCUS, ALARMS, EDIT, WEATHER, TOWNS, HEAVENS } page = FACE;
   enum Ring : uint8_t { QUIET, TIMER_RING, ALARM_RING } ringing = QUIET;
   Digits font[4];
   int face = 0, tile = 0;
@@ -248,6 +249,19 @@ struct ClockApp : App {
   String query, netError;
   bool asking = false, up = false, firstTown = false;
   uint32_t upAt = 0, tryAt = 0;
+  Page asker = WEATHER;  // where the town was asked for
+  // sun and moon, worked out once a minute
+  struct Heavens {
+    time_t minute = -1;
+    String tz, town;
+    float lat = 0, lon = 0;
+    bool placed = false, guessed = false, far = false;  // far: in another time zone than the clock
+    almanac::Sun sun;
+    almanac::Moon moon;
+    int32_t longer = 0;  // seconds of day more than yesterday
+    int64_t again = 0;   // the end of a polar day or night
+  } sm;
+  time_t demoNow = 0;
 
   // ---------------------------------------------------------------- saved things
   void load() {
@@ -558,7 +572,7 @@ struct ClockApp : App {
     towns.clear();
     wx.at = 0;
     tryAt = 0;
-    page = WEATHER;
+    page = asker;
     save();
   }
   void askWeather() {
@@ -652,7 +666,7 @@ struct ClockApp : App {
   void show(Page p) { endDemo(); touched = millis(); if (isOpen(this)) page = p; else { want = p; openApp(id); } noteActivity(); }
   bool keepAwake() override { return page == FACE && power.usb; }
   bool still() const { return page == FACE && !ringing && millis() - touched > 6000; }  // nobody touched it: only the clock
-  int fps() override { return page == FACE && face != 1 && !ringing ? 10 : 20; }
+  int fps() override { return page == HEAVENS ? 10 : page == FACE && face != 1 && !ringing ? 10 : 20; }
 
   void loop(const Input& in) override {
     if (in.any()) touched = millis();
@@ -693,6 +707,11 @@ struct ClockApp : App {
       case WEATHER:
         if (in.click) askTown();
         if (in.hold && place.name.length()) { place.f = !place.f; unsaved = true; }
+        if (in.turn) { page = HEAVENS; sfx::tick(); }
+        break;
+      case HEAVENS:
+        if (in.click) askTown();
+        if (in.turn) { page = WEATHER; sfx::tick(); }
         break;
       case TOWNS: {
         int c = townList.handle(in);
@@ -707,17 +726,19 @@ struct ClockApp : App {
     sunrise = false;
     if (page == FACE) goHome();
     else if (page == MENU) page = FACE;
-    else if (page == TOWNS) { page = WEATHER; query = ""; }
+    else if (page == TOWNS) { page = asker; query = ""; }
     else if (page == EDIT) { if (field) field--; else page = ALARMS; }
     else page = MENU;
   }
   void askTown() {
     if (!settings.ssid.length()) { ui::toast("Join a network in the Wi-Fi app first", col::warn, 2500); return; }
-    entry.open("Which town?", "", 40, [this](const String& s) { if (s.length()) search(s, false); });
+    const Page from = page == TOWNS ? asker : page;
+    entry.open("Which town?", "", 40, [this, from](const String& s) { if (s.length()) { search(s, false); asker = from; } });
   }
   void search(const String& s, bool takeFirst) {
     query = s;
     firstTown = takeFirst;
+    asker = WEATHER;
     netError = "";
     tryAt = 0;
     towns.clear();
@@ -870,14 +891,14 @@ struct ClockApp : App {
   bool recent() const { return wx.at && millis() - wx.at < 3 * 3600000UL; }
   String temp1() const { return String(temp(wx.now)); }
 
+  void noClock(TFT_eSprite& g) {
+    if (up) { ui::spinner(g, SCREEN_W / 2, 62, 12, color); ui::text(g, "Getting the time over Wi-Fi", SCREEN_W / 2, 92, col::text, 1, ui::C); }
+    else ui::message(g, "The clock is not set", settings.ssid.length() ? "No Wi-Fi in reach right now.\nThe PC app can set it too." : "Join a network in the Wi-Fi app,\nor open the PC app once.", color);
+  }
   void faceDraw(TFT_eSprite& g) {
     bool bare = still();
     if (!bare) { ui::header(g, title, color); snoozing() && !demo ? ui::footer(g, "Face", "Menu", "Back", "Stop snooze") : ui::footer(g, "Other face", "Timer, alarms"); }
-    if (!net::timeValid()) {
-      if (up && !net::timeValid()) { ui::spinner(g, SCREEN_W / 2, 62, 12, color); ui::text(g, "Getting the time over Wi-Fi", SCREEN_W / 2, 92, col::text, 1, ui::C); }
-      else ui::message(g, "The clock is not set", settings.ssid.length() ? "No Wi-Fi in reach right now.\nThe PC app can set it too." : "Join a network in the Wi-Fi app,\nor open the PC app once.", color);
-      return;
-    }
+    if (!net::timeValid()) { noClock(g); return; }
     time_t now = time(nullptr);
     struct tm t = local(now);
     char b[40];
@@ -1143,13 +1164,13 @@ struct ClockApp : App {
       sky(g, 2, true, 52, 84, 74);
       ui::text(g, "Weather on your clock", 104, 34, col::text, 2);
       ui::paragraph(g, "Type the name of your town. It is sent to open-meteo.com, a free weather service, over your Wi-Fi. Nothing else is.", 104, 58, 208, 5, col::dim);
-      ui::footer(g, "", "Type a town");
+      ui::footer(g, "Sun, moon", "Type a town");
       return;
     }
     if (!wx.at) {
       if (netError.length() || !settings.ssid.length()) ui::message(g, "No weather yet", netError.length() ? netError + ".\nIt tries again in a minute." : String("Join a network in the Wi-Fi app first."), col::warn);
       else { ui::spinner(g, SCREEN_W / 2, 70, 14, color); ui::text(g, up && !net::connected() ? "Joining your Wi-Fi" : "Asking for the weather", SCREEN_W / 2, 100, col::dim, 1, ui::C); }
-      ui::footer(g, "", "Other town");
+      ui::footer(g, "Sun, moon", "Other town");
       return;
     }
     sky(g, wx.code, wx.day, 38, 58, 58);
@@ -1199,7 +1220,152 @@ struct ClockApp : App {
       degText(g, hi, x + 5, y + 33, col::text);
       degText(g, lo, x + w - 4, y + 33, col::dim, 1, ui::R);
     }
-    ui::footer(g, "", "Other town", "Back", place.f ? "Celsius" : "Fahrenheit");
+    ui::footer(g, "Sun, moon", "Other town", "Back", place.f ? "Celsius" : "Fahrenheit");
+  }
+
+  // ---------------------------------------------------------------- the sun and the moon. sky_core.h does the thinking
+  time_t skyTime() const { return demo && demoNow ? demoNow : time(nullptr); }
+  void lookUp() {
+    const time_t now = skyTime();
+    if (sm.minute == now / 60 && sm.tz == settings.tz && sm.town == place.name && sm.lat == place.lat && sm.lon == place.lon) return;
+    sm.minute = now / 60, sm.tz = settings.tz, sm.town = place.name, sm.lat = place.lat, sm.lon = place.lon;
+    sm.moon = almanac::moonAt(now);
+    float lat, lon;
+    if (!skyPlace(lat, lon)) return;
+    const almanac::Sun was = sm.sun, s = almanac::sunNow(now, lat, lon, &sm.far);
+    sm.longer = s.light - almanac::sunDay(s.noon - 86400, lat, lon).light;
+    if (s.noon != was.noon || s.kind != was.kind || !sm.again) sm.again = almanac::usualAgain(s, lat, lon);  // looks at many days, so once a day
+    sm.sun = s;
+  }
+  // The town of the weather, or else a city of the time zone
+  bool skyPlace(float& lat, float& lon) {
+    const almanac::City* c = place.name.length() ? nullptr : almanac::cityOf(settings.tz.c_str());
+    sm.guessed = c;
+    sm.placed = c || place.name.length();
+    lat = c ? c->lat : place.lat, lon = c ? c->lon : place.lon;
+    return sm.placed;
+  }
+  String skyTown() const { const almanac::City* c = sm.guessed ? almanac::cityOf(settings.tz.c_str()) : nullptr; return c ? String(c->name) : place.name; }
+  static String dateText(time_t t, bool weekday = true) {
+    struct tm m = local(t);
+    char b[24];
+    strftime(b, sizeof b, weekday ? "%a, %b " : "%b ", &m);
+    return String(b) + String(m.tm_mday);
+  }
+  String phaseText(const char* what, int64_t at) const {
+    const struct tm a = local(at), n = local(skyTime());
+    return String(what) + (a.tm_yday == n.tm_yday && a.tm_year == n.tm_year ? " today, " + whenText(at) : " on " + dateText(at));
+  }
+  static String longerText(int32_t s) {
+    const int a = abs(s), m = (a + 30) / 60;
+    if (a < 5) return "As long as yesterday";
+    const String n = a < 60 ? String(a) + " seconds" : m < 60 ? String(m) + (m == 1 ? " minute" : " minutes") : String(m / 60) + " h " + String(m % 60) + " min";
+    return n + (s > 0 ? " longer than yesterday" : " shorter than yesterday");
+  }
+  // As it looks from here: in the south it stands on its head
+  void moonDraw(TFT_eSprite& g, int cx, int cy, int r, bool south, uint16_t bg) {
+    static const float SEAS[][3] = {{-0.35f, -0.45f, 0.3f}, {0.2f, -0.35f, 0.24f}, {0.48f, -0.1f, 0.2f}, {-0.55f, 0.05f, 0.26f}, {-0.2f, 0.42f, 0.17f}, {0.72f, -0.38f, 0.1f}};  // x, y and size of the dark spots
+    const uint16_t light = rgb(236, 232, 214), sea = rgb(186, 184, 176), dark = rgb(38, 42, 58);
+    almanac::Moon m = sm.moon;
+    if (m.lit > 0.005f) m.lit = max(m.lit, 0.035f);  // else the thinnest one falls between the pixels
+    for (int j = -r; j <= r; j++) {
+      float from, to;
+      almanac::litLine(m, south ? -j / (float)r : j / (float)r, from, to);
+      for (int i = -r; i <= r; i++) {
+        const float d = r + 0.5f - sqrtf(i * i + j * j);
+        if (d <= 0) continue;
+        const float x = south ? -i : i, y = south ? -j : j, lit = constrain(min(x - from * r, to * r - x) + 0.5f, 0.0f, 1.0f);
+        uint16_t c = light;
+        for (auto& s : SEAS) { const float a = x / r - s[0], b = y / r - s[1], k = (s[2] - sqrtf(a * a + b * b)) * r; if (k > -1) c = ui::blend(c, sea, constrain(k * 0.5f + 0.5f, 0.0f, 1.0f) * 255); }
+        c = ui::blend(dark, c, lit * 255);
+        g.drawPixel(cx + i, cy + j, d >= 1 ? c : ui::blend(bg, c, d * 255));
+      }
+    }
+  }
+  void sunDraw(TFT_eSprite& g) {
+    using namespace almanac;
+    const Sun& s = sm.sun;
+    const uint16_t low = ui::blend(col::bg, SUN, 110);
+    const int left = 6, right = 164, tail = 15, x0 = left + tail, x1 = right - tail, mid = (left + right) / 2, up = 40, down = 8, zero = s.kind == POLAR_NIGHT ? 50 : 74;
+    auto X = [&](float w) { return s.kind != USUAL ? left + (w + 1) / 3 * (right - left) : w < 0 ? x0 + w * tail : w > 1 ? x1 + (w - 1) * tail : x0 + w * (x1 - x0); };
+    auto Y = [&](float w) -> float {
+      if (s.kind != USUAL) { const float k = (1 + cosf((w - 0.5f) / 1.5f * PI)) / 2; return s.kind == POLAR_DAY ? zero - 8 - (up - 8) * k : zero + 4 + 26 * (1 - k); }
+      if (w >= 0 && w <= 1) return zero - up * 2 * sqrtf(max(0.0f, w * (1 - w)));
+      const float d = w < 0 ? 1 + w : 2 - w;
+      return zero + down * sqrtf(max(0.0f, 1 - d * d));
+    };
+    const float now = sunWay(s, skyTime());
+    const bool isUp = Y(now) < zero;
+    if (s.kind != POLAR_NIGHT)  // the part of the day that is over
+      for (int x = s.kind == USUAL ? x0 : left; x <= min((float)(s.kind == USUAL ? x1 : right), X(now)); x++) { const int y = lroundf(Y(s.kind == USUAL ? (x - x0) / (float)(x1 - x0) : (x - left) * 3.0f / (right - left) - 1)); if (y < zero) g.drawFastVLine(x, y, zero - y, ui::blend(col::bg, SUN, 38)); }
+    float px = X(-1), py = Y(-1);
+    for (int k = 1; k <= 72; k++) {
+      const float w = k <= 12 ? -1 + k / 12.0f : k <= 60 ? (1 - cosf((k - 12) / 48.0f * PI)) / 2 : 1 + (k - 60) / 12.0f, x = X(w), y = Y(w);
+      const bool above = min(y, py) < zero;
+      g.drawWideLine(px, py, x, y, above ? 3 : 2, above ? w <= now ? SUN : low : col::line);
+      px = x, py = y;
+    }
+    g.drawFastHLine(left, zero, right - left, col::dim);
+    const float sx = X(now), sy = Y(now);
+    g.fillSmoothCircle(sx, sy, 8, col::bg, col::bg);
+    g.fillSmoothCircle(sx, sy, 6, isUp ? SUN : ui::blend(col::bg, SUN, 130), col::bg);
+    if (!isUp) g.fillSmoothCircle(sx, sy, 4, col::bg, ui::blend(col::bg, SUN, 130));
+    if (s.kind == USUAL) {
+      const int m = (s.light + 30) / 60;
+      ui::text(g, String(m / 60) + " h " + String(m % 60) + " min", mid, 53, col::text, 1, ui::C);
+      ui::text(g, s.rise ? whenText(s.rise) : String("no sunrise"), left, 86, s.rise ? col::text : col::dim);
+      ui::text(g, s.set ? whenText(s.set) : String("no sunset"), right, 86, s.set ? col::text : col::dim, 1, ui::R);
+    } else ui::text(g, s.kind == POLAR_DAY ? "The sun stays up" : "The sun stays down", mid, 86, col::text, 1, ui::C);
+    if (s.dawn && s.dusk) { ui::text(g, "dawn " + whenText(s.dawn), left, 105, col::dim, 0); ui::text(g, "dusk " + whenText(s.dusk), right, 105, col::dim, 0, ui::R); }
+    else ui::text(g, s.black ? "dark all day" : s.kind == POLAR_DAY ? "no night at all" : "twilight all night", mid, 105, col::dim, 0, ui::C);
+    ui::text(g, s.kind == USUAL ? longerText(sm.longer) : "Until " + dateText(sm.again), 8, 119, s.kind == USUAL && sm.longer >= 5 ? SUN : col::text);
+  }
+  void heavensDraw(TFT_eSprite& g) {
+    ui::header(g, "Sun and moon", color);
+    if (!net::timeValid()) { noClock(g); ui::footer(g, "Weather", ""); return; }
+    lookUp();
+    if (sm.placed) sunDraw(g);
+    else {
+      sky(g, 0, true, 84, 56, 50);
+      ui::text(g, "Where are you?", 84, 86, col::text, 1, ui::C);
+      ui::text(g, "Your time zone does not say which town.", 8, 119, col::dim);
+      ui::text(g, "With one, this shows when the sun rises.", 8, 135, col::dim);
+    }
+    // the moon
+    const almanac::Moon& m = sm.moon;
+    const int x = 170, w = 144, cx = x + w / 2;
+    g.fillRoundRect(x, 27, w, 91, 6, col::panel);
+    const String part = String((int)lroundf(m.lit * 100)) + " %";
+    moonDraw(g, x + 42, 50, 20, sm.placed && (sm.guessed ? almanac::cityOf(settings.tz.c_str())->lat : place.lat) < 0, col::panel);
+    ui::text(g, part, x + 74, 34, col::text, 2);
+    ui::text(g, "lit", x + 74, 52, col::dim);
+    ui::text(g, m.name, cx, 71, col::text, 1, ui::C);
+    const bool full = m.nextFull < m.nextNew;
+    ui::text(g, full ? phaseText("Full", m.nextFull) : phaseText("New", m.nextNew), cx, 86, rgb(236, 232, 214), 1, ui::C);
+    ui::text(g, full ? phaseText("New", m.nextNew) : phaseText("Full", m.nextFull), cx, 101, col::dim, 1, ui::C);
+    // which place this is for
+    if (sm.guessed) ui::text(g, "For " + skyTown() + ", guessed from your time zone", 8, 135, col::dim);
+    else if (sm.placed) { const String more = sm.far ? ", times of your clock" : ""; ui::text(g, "For " + ui::fit(g, skyTown(), 278 - ui::textW(g, more)) + more, 8, 135, col::dim); }
+    ui::footer(g, "Weather", place.name.length() ? "Other town" : "Type your town");
+  }
+  void sunJson(JsonDocument& d) {
+    lookUp();
+    const almanac::Sun& s = sm.sun;
+    auto put = [&](const char* k, int64_t t) { if (sm.placed && t) d[k] = (long)t; else d[k] = nullptr; };  // null: it does not happen today, or nobody knows where this is
+    put("rise", s.rise), put("set", s.set), put("noon", s.noon), put("dawn", s.dawn), put("dusk", s.dusk);
+    if (sm.placed) {
+      d["dayMinutes"] = (s.light + 30) / 60;
+      d["longerBySeconds"] = sm.longer;
+      if (s.kind != almanac::USUAL) { d["polar"] = s.kind == almanac::POLAR_DAY ? "day" : "night"; d["until"] = (long)sm.again; }
+    } else d["dayMinutes"] = nullptr;
+    d["moon"] = sm.moon.name;
+    d["litPercent"] = lroundf(sm.moon.lit * 100);
+    d["moonDays"] = lroundf(sm.moon.age * 10) / 10.0;
+    d["nextFull"] = (long)sm.moon.nextFull;
+    d["nextNew"] = (long)sm.moon.nextNew;
+    if (sm.placed) d["place"] = skyTown(); else d["place"] = nullptr;
+    if (sm.guessed) d["note"] = "the place is guessed from the time zone. Another one: weather <town>";
+    else if (!sm.placed) d["note"] = "the time zone does not say where this is. For the sun: weather <town>";
   }
   void townsDraw(TFT_eSprite& g) {
     ui::header(g, "Which one?", color);
@@ -1222,13 +1388,14 @@ struct ClockApp : App {
       case EDIT: editDraw(g); break;
       case WEATHER: weatherDraw(g); break;
       case TOWNS: townsDraw(g); break;
+      case HEAVENS: heavensDraw(g); break;
     }
   }
 
   // ---------------------------------------------------------------- commands
   const char* help() override {
     return "status | face <1-3> | hours <12|24> | timer <seconds> | timer stop | stopwatch <start|stop|lap|reset> | focus <start|pause|skip|minutes> | alarms | "
-           "alarm <HH:MM> [once|daily|weekdays|weekends|mon,wed..] | alarm <on|off|remove> <n> | snooze | stop (ringing) | weather [town|off]";
+           "alarm <HH:MM> [once|daily|weekdays|weekends|mon,wed..] | alarm <on|off|remove> <n> | snooze | stop (ringing) | weather [town|off] | sun (and moon: when it rises and sets, the next full moon)";
   }
   static bool parseDays(String s, uint8_t& d) {
     s.toLowerCase();
@@ -1293,6 +1460,14 @@ struct ClockApp : App {
     if (demo) endDemo();
     if (verb == "alarm") return alarmCommand(args);
     if (verb == "alarms") { JsonDocument d; alarmsJson(d); cmd::reply(d); if (isOpen(this)) page = ALARMS; return true; }
+    if (verb == "sun") {
+      if (!net::timeValid()) { cmd::error("the clock is not set yet, and the sun needs the date"); return true; }
+      JsonDocument d;
+      sunJson(d);
+      cmd::reply(d);
+      if (isOpen(this)) page = HEAVENS;
+      return true;
+    }
     if (verb == "status") {
       JsonDocument d;
       d["time"] = net::timeValid() ? whenText(time(nullptr)) : String("not set");
@@ -1368,7 +1543,7 @@ struct ClockApp : App {
   // Invented data for pictures. The real alarms and town wait in real*.
   bool demoPage(int n) {
     endDemo();
-    if (n < 1 || n > 14) { cmd::error("demo 1 to 14"); return true; }
+    if (n < 1 || n > 18) { cmd::error("demo 1 to 18"); return true; }
     if (running || swOn || fOn || ringing) { cmd::error("stop the timer, stopwatch and focus first"); return true; }
     entry = ui::TextEntry();
     net::cancel(this);  // no real answer may land in a picture
@@ -1391,7 +1566,7 @@ struct ClockApp : App {
     memcpy(w.d, five, sizeof five);
     wx = w;
     demoDue = nextAlarm(time(nullptr));
-    static const Page P[] = {FACE, FACE, FACE, MENU, TIMER, WATCH, FOCUS, ALARMS, EDIT, FACE, WEATHER, TOWNS, WEATHER, TIMER};
+    static const Page P[] = {FACE, FACE, FACE, MENU, TIMER, WATCH, FOCUS, ALARMS, EDIT, FACE, WEATHER, TOWNS, WEATHER, TIMER, HEAVENS, HEAVENS, HEAVENS, HEAVENS};
     page = P[n - 1];
     if (n <= 3) { demoFace = face; face = n - 1; }
     if (n == 5) { setSec = 900; endAt = millis() + 642000; running = true; }
@@ -1401,14 +1576,29 @@ struct ClockApp : App {
     if (n == 10 || n == 14) { ringing = n == 10 ? ALARM_RING : TIMER_RING; ringStart = millis() - 1000; noteAt = millis(); }
     if (n == 11) { place = Place(); wx = Weather(); }
     if (n == 12) { towns.resize(4); townList.clear(); for (const char* s : {"Illinois, US", "Missouri, US", "Oregon, US", "Ohio, US"}) townList.add("Springfield", s); }
+    if (n >= 15) demoSky(n - 15);
     touched = millis();
     if (!isOpen(this)) openApp(id);
     noteActivity();
     JsonDocument d;
     d["ok"] = true;
-    d["pages"] = 14;
+    d["pages"] = 18;
     cmd::reply(d);
     return true;
+  }
+  // The sun over the city of the time zone in the afternoon, over a town in the south at night, a polar day and a polar night
+  void demoSky(int k) {
+    struct tm t = local(time(nullptr));
+    const almanac::City* c = almanac::cityOf(settings.tz.c_str());
+    const int hour[] = {14, 21, 22, 11}, month[] = {t.tm_mon, 9, 5, 11}, day[] = {t.tm_mday, 11, 21, 21};
+    const float lat[] = {0, -38, 70, 72};
+    static const char* const NAME[] = {"", "Southport", "Northport", "Polar Bay"};
+    t.tm_hour = hour[k], t.tm_min = 40, t.tm_mon = month[k], t.tm_mday = day[k], t.tm_isdst = -1;
+    demoNow = mktime(&t);
+    place = Place();
+    place.name = NAME[k];
+    place.lat = lat[k];
+    place.lon = c ? c->lon : 0;
   }
   int demoFace = -1;
   time_t demoDue = 0;
@@ -1416,6 +1606,7 @@ struct ClockApp : App {
   void endDemo() {
     if (!demo) return;
     demo = false;
+    demoNow = 0;
     alarms = realAlarms;
     place = realPlace;
     wx = realWx;
