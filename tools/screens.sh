@@ -10,7 +10,7 @@ F="-O1 -g -w -fno-pie ${CXXFLAGS:-} -Itools/screens -Itoolkit/lib/qrcodegen/src 
 export REPO=$PWD
 gcc $F -c toolkit/lib/qrcodegen/src/qrcodegen.c -o "$T/qr.o"
 ls toolkit/lib/lua/src/*.c | F="$F" T="$T" xargs -P 4 -I '{}' sh -c 'gcc $F -c "{}" -o "$T/lua_$(basename "{}" .c).o"'
-for f in tools/screens $L/TFT_eSPI toolkit/src/store toolkit/src/ui toolkit/src/widgets toolkit/src/icons toolkit/src/home toolkit/src/app_room toolkit/src/app_battery toolkit/src/app_clock toolkit/src/app_settings toolkit/src/app_light toolkit/src/app_sound toolkit/src/app_game toolkit/src/scripts; do
+for f in tools/screens $L/TFT_eSPI toolkit/src/cable toolkit/src/store toolkit/src/ui toolkit/src/widgets toolkit/src/icons toolkit/src/home toolkit/src/app_room toolkit/src/app_battery toolkit/src/app_clock toolkit/src/app_settings toolkit/src/app_light toolkit/src/app_sound toolkit/src/app_game toolkit/src/scripts; do
   echo "$f.cpp" "$T/$(basename $f).o"
 done | F="$F" xargs -P 4 -L 1 sh -c 'g++ -std=gnu++17 $F -c "$0" -o "$1"'
 g++ -no-pie ${CXXFLAGS:-} "$T"/*.o -o "$T/screens"

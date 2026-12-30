@@ -21,6 +21,15 @@ float currentFps();
 void pushCanvas(bool all = false);  // sends only the parts of the screen that changed
 
 void usbPoll();
+namespace cable {  // cable.cpp: only for the computer on the USB cable
+void update(const String& args);   // the command "update": a new version, piece by piece
+int updating();                    // percent of it, -1 = none
+void poll();                       // gives up when no more pieces come
+void restore(const String& names); // "file restore": saved files that come back with the next start
+void takeBack();                   // that next start. Before any app reads a file
+bool from64(String b64, uint8_t* to, size_t room, size_t& n);  // base64 to bytes. false = it is damaged
+bool isNumber(const String& s);
+}  // namespace cable
 namespace net {
 void poll();
 void setHotspot(bool on, const String& name = "", const String& pass = "");  // for the phone link
