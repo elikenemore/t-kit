@@ -1625,6 +1625,7 @@ struct RoomApp : App {
       saveOptions();
       d["ok"] = true;
     } else if (verb == "listen" && (args == "" || args == "on" || args == "off")) {
+      if (args == "on" && !ears && cmd::byScript()) { cmd::error("an app cannot turn this on. You can: Room, hold the knob, Listen how loud it is"); return true; }
       if (args.length() && (args == "on") != ears) {
         setEars(!ears);
         if (page == OPTIONS) openOptions();

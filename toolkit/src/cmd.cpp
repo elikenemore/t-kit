@@ -50,6 +50,7 @@ void error(const String& why) {
   reply(d);
 }
 void data(const String& head, const uint8_t* p, size_t n) { if (asker) asker->data(head, p, n); }
+bool byScript() { return asker && asker->script; }
 bool listening() {
   for (Client* c : clients) if (c->here()) return true;
   return false;
@@ -225,6 +226,7 @@ static void fileCommand(const String& args) {
     static uint8_t buf[3072];
     if (!isNumber(c < 0 ? rest : rest.substring(0, c))) return error("file write </path> <offset> <base64>");  // without this it would start the file again
     if (!cabled::from64(c < 0 ? String() : rest.substring(c + 1), buf, sizeof buf, n)) return error("that is not base64");
+    if (byScript() && path.startsWith("/room.json")) return error("apps cannot change the settings of Room that way");  // the next start would take them, .new and .back too, and turn the microphone on
     if (LittleFS.totalBytes() - LittleFS.usedBytes() < n + 65536) return error("the storage is full");
     if (at) {  // look first: opening it to write would make an empty file
       File old = LittleFS.exists(path) ? LittleFS.open(path, "r") : File();

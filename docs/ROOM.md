@@ -157,7 +157,7 @@ uv run --with pyserial,pillow python tools/tk.py "open room" "room page 2" "wait
 
 ## For programs
 
-[`examples/air.lua`](../examples/air.lua) is a small app on top of Room: one gauge and a score for the air.
+[`examples/air.lua`](../examples/air.lua) is a small app on top of Room: one gauge and a score for the air. [`examples/morning.lua`](../examples/morning.lua) says how the night was. An app can read how loud it is, but it cannot turn the listening on.
 
 The commands work over USB and the phone page, like those of every app. Answers are always in C, %, hPa, ppm, lux and dB, and what nobody measures is left out.
 

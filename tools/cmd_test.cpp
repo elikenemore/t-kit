@@ -685,6 +685,15 @@ static void updateTests() {
   ask("script save sly /new.lua"), ask("open sly"), pass(), pass();
   expect("sly x " + beginLine(s), "only works over the USB cable");
   check(idle(), "neither the phone nor a script can begin one");
+  // nor can a script turn the microphone on, in any way: that is for whoever owns it
+  const std::string sneaky = "{\"loud\":true}", kept = disk["/room.json"];
+  expect("sly x room listen on", "an app cannot turn this on");
+  for (const char* p : {"/room.json", "/room.json.new", "/room.json.back", "/room.json.tmp"}) expect("sly x file write " + std::string(p) + " 0 " + b64(sneaky), "apps cannot change the settings of Room");
+  check(disk["/room.json"] == kept && !disk.count("/room.json.new") && !disk.count("/room.json.back"), "not with its settings either");
+  expect("sly x room listen", "\"on\":false");
+  expect("room listen on", "\"on\":true");
+  expect("sly x room listen on", "\"on\":true");
+  expect("sly x room listen off", "\"on\":false");
   for (const char* l : {"update", "update begin", "update begin 900001", "update begin x 0123456789abcdef0123456789abcdef", "update begin 900001 0123456789abcdef0123456789abcde", "update begin 900001 0123456789abcdef0123456789abcdeg", "update begin 900001  0123456789abcdef0123456789abcdef", "update begin -900001 0123456789abcdef0123456789abcdef", "update begin 4295867297 0123456789abcdef0123456789abcdef", "update now", "update 0"}) expect(l, ERR);
   expect("update 0 QUJD", ERR + "no update is running");
   expect("update end", ERR + "no update is running");

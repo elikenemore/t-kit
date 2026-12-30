@@ -364,12 +364,14 @@ struct Client {
   virtual void data(const String& head, const uint8_t* p, size_t n) = 0;   // head without the '#'
   uint32_t heardAt = 0;
   bool heard = false;
+  bool script = false;       // a Lua app: some things are for the owner to decide
   uint16_t* seen = nullptr;  // the last picture it was sent
   bool here() const { return heard && millis() - heardAt < 15000; }
 };
 void add(Client* c);        // from now on it gets events
 void remove(Client* c);
 void run(Client& from, const String& line);  // main loop only
+bool byScript();            // the command that runs right now came from a Lua app
 void reply(const JsonDocument& doc);
 void ok();
 void error(const String& why);

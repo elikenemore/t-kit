@@ -227,6 +227,7 @@ void event(const JsonDocument& d) {
 void error(const String& s) { answer = "error: " + s.s; }
 void ok() { answer = "ok"; }
 bool listening() { return true; }
+bool byScript() { return false; }
 }
 namespace scripts { const std::vector<App*>& all() { static std::vector<App*> none; return none; } }
 namespace guest { bool on() { return false; } int phones() { return 0; } }

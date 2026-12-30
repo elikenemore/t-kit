@@ -125,6 +125,8 @@ static bool aloud = false;  // the "talk" mode
 void reply(const JsonDocument& d) { answer.clear(); d.n->print(answer); if (aloud) printf(">%s\n", answer.c_str()); }
 static std::vector<Client*> clients;
 static std::string stopped;  // what a Lua app stopped with
+static Client* asker = nullptr;
+bool byScript() { return asker && asker->script; }
 void add(Client* c) { clients.push_back(c); }
 void remove(Client* c) { clients.erase(std::remove(clients.begin(), clients.end(), c), clients.end()); }
 void event(const JsonDocument& d) {
@@ -138,7 +140,9 @@ void run(Client& from, const String& line) {  // for cmd("...") in a Lua app
   const int a = line.indexOf(' '), b = a < 0 ? -1 : line.indexOf(' ', a + 1);
   App* app = findApp(a < 0 ? line : line.substring(0, a));
   answer.clear();
+  asker = &from;
   if (!app || a < 0 || !app->command(b < 0 ? line.substring(a + 1) : line.substring(a + 1, b), b < 0 ? String() : line.substring(b + 1))) answer = "error: unknown";
+  asker = nullptr;
   from.line(String(answer.rfind("error: ", 0) == 0 ? ">{\"error\":\"" + answer.substr(7) + "\"}" : answer == "ok" ? ">{\"ok\":true}" : ">" + answer));
 }
 void error(const String& s) { answer = "error: " + s.s; if (!aloud) return; JsonDocument d; d["error"] = s; std::string o; d.n->print(o); printf(">%s\n", o.c_str()); }
@@ -315,7 +319,7 @@ static void luaTests(const char* repo) {
   const std::string book = readFile(std::string(repo) + "/docs/SCRIPTING.md"), from = "```lua\n-- title: Tea timer";
   const size_t tea = book.find(from);
   std::map<std::string, std::string> good{{"tea", tea == std::string::npos ? "" : book.substr(tea + 7, book.find("```", tea + 7) - tea - 7)}};
-  for (const char* n : {"air", "focus", "barometer"}) good[n] = readFile(std::string(repo) + "/examples/" + n + ".lua");
+  for (const char* n : {"air", "focus", "barometer", "morning"}) good[n] = readFile(std::string(repo) + "/examples/" + n + ".lua");
   for (auto& g : good) for (int sensor = 0; sensor < 2; sensor++) {
     plugged = sensor;
     openApp("room");
@@ -333,6 +337,23 @@ static void luaTests(const char* repo) {
     check(why.empty(), ("the Lua app " + g.first + (sensor ? " with sensors" : " without a sensor")).c_str());
     if (why.size()) printf("     %s\n", why.c_str());
   }
+  // the morning after a night with sensors, and with the microphone that the owner turned on
+  plugged = true, ticking = false, fakeMic.db = 33;
+  wall = 1798680600 + 2 * 3600 - ms / 1000;  // 9:30 PM
+  openApp("room");
+  ask(roomApp(), "listen on");
+  for (int i = 0; i < 10 * 1800; i++) pass(Input(), 2000);
+  ask(roomApp(), "listen off");
+  ticking = true;
+  check(trying("morning", good["morning"], 60).empty(), "Good morning, after a night");
+  save("lua-morning");
+  ask(findApp("morning"), "report");
+  printf("     %s\n", answer.c_str());
+  check(says(" of 100. ") && says("\"Quiet, about 3") && says("Sun 7:37 AM to 5:05 PM") && says("Moon: ") && says("72%"), "it knows the air, the noise, the sun and the battery");
+  const size_t know = book.find("```lua\nlocal night = cmd");
+  check(know != std::string::npos && trying("tea", book.substr(know + 7, book.find("```", know + 7) - know - 7) + "assert(night.score and night.loud and sky.rise and why)\nfunction draw() end", 10).empty(), "what the guide says about the other apps works");
+  printf("     %s\n", cmd::stopped.c_str());
+  fakeMic.db = NAN;
   auto stops = [&](const char* source, const char* with, const char* what) {
     const std::string why = trying("naughty", source);
     check(why.find(with) != std::string::npos, what);
@@ -379,7 +400,7 @@ function event(e) last = e end
   printf("     %s %s\n", answer.c_str(), why.substr(0, 300).c_str());
   check(why.empty() || why.find("memory") != std::string::npos || why.find("too long") != std::string::npos, "every function, called with nonsense");
   openApp("room");
-  for (const char* id : {"naughty", "wild", "tea", "air", "focus", "barometer"}) check(scripts::remove(id), "removed");
+  for (const char* id : {"naughty", "wild", "tea", "air", "focus", "barometer", "morning"}) check(scripts::remove(id), "removed");
   check(scripts::all().empty() && !disk.count("/apps/air.lua") && !disk.count("/apps/air.json"), "all of it is gone");
   plugged = false;
   ticking = false;

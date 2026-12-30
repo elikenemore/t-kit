@@ -135,7 +135,39 @@ Good sources without a key: open-meteo.com (weather), ip-api.com/json (rough pla
 
 `cmd("...")` runs a device command and returns its answer as a table, or nil and the reason. Every app has commands; `apps` lists them. Examples: `cmd("wifi list")`, `cmd("ble list")`, `cmd("info")`.
 
-`cmd("room now")` has what the plugged-in sensors measure: `tempC`, `humidity`, `hPa`, `co2`, `lux`, and `caseC`, the warmth inside the device, which is always there. What nobody measures is missing, so check for nil. `cmd("room history temp 5")` has `values`, one for every `everyMinutes`, with nil where nothing was measured: go through them by number, not with `ipairs`, and put `0 / 0` in the gaps for `screen.graph`. [`examples/air.lua`](../examples/air.lua) does all this, [`examples/barometer.lua`](../examples/barometer.lua) is a dial with a needle that also uses `cmd("room facts day")`, what stood out in words, and [ROOM.md](ROOM.md) has the rest.
+### What the other apps know
+
+This works while the other app is closed. The answer is nil when there is none, with the reason as the second value. A value that nobody knows is missing from it, so check for nil. Times are seconds since 1970, for `sys.date`. Ask in `start()` and then every few minutes, not on every `loop`.
+
+```lua
+local night = cmd("room night")
+if night and night.score then print(night.what, night.score) end                        -- Good air  92
+if night and night.loud then print(night.loud.what, "about", night.loud.mean, "dB") end  -- Quiet  about  31.4  dB
+local sky = cmd("clock sun")
+if sky and sky.rise then print("The sun rises at", sys.date("%H:%M", sky.rise)) end
+if sky then print(sky.moon, sky.litPercent .. "% lit") end
+local charge = (cmd("battery charges") or {charges = {}}).charges[1]                     -- the newest
+if charge then print("Charged from", charge.from, "to", charge.to .. "%") end
+local answer, why = cmd("room history nothing")
+if not answer then print("No answer:", why) end
+```
+
+| Command | What is in the answer |
+|---|---|
+| `room now` | What the plugged-in sensors measure: `tempC`, `humidity`, `hPa`, `co2`, `lux`. `caseC`, the warmth inside the device, is always there. `loudDb` is how loud it is, in dB, and is there when the owner turned that on in Room |
+| `room night` | Last night, or this one with `soFar`: `what` and `advice` in words, `from`, `to`. `score` up to 100 is about the air and needs a sensor. `temp`, `humidity`, `co2` and `loud` have `low`, `high`, `mean` and `what`, a word for it |
+| `room history <what> <hours>` | `values`, one for every `everyMinutes`, the last one is now. `what` is temp, humidity, pressure, co2, light, inside or loud |
+| `room facts day` | `facts`: what stood out, in words (`what`, `more`) |
+| `clock sun` | `rise`, `set`, `dawn`, `dusk`, `noon`, `dayMinutes`, `longerBySeconds` than yesterday. `moon` in words, `litPercent`, `nextFull`, `nextNew`. `place` is the town that was chosen in Clock, or one guessed from the time zone. Far in the north or south a day can have no `rise` and `set`, and `polar` says `"day"` or `"night"` |
+| `battery status` | `percent`, `minutesLeft` or `minutesToFull`, `healthPercent`, `fullMah`, `tempC` |
+| `battery charges` | `charges`, the newest first: `start` and `out` (when the cable went in and came out), `from` and `to` in percent, `minutes`, `full`, `warmC`. `facts` has what follows from them, in words |
+| `battery days` | One value for every day up to `lastDay`, oldest first, for a year at most: `fullMah`, `low`, `high`, `warmC`, `cableMinutes`, `fullMinutes`, `usedMah`. `aging` says in words how the battery ages. It is a long answer, so ask for it once |
+
+In a list a value that nobody knows is nil, so go through it by number, not with `ipairs`, and put `0 / 0` in the gaps for `screen.graph`: `for i = 1, 300 // h.everyMinutes do past[i] = h.values[i] or 0 / 0 end` after `cmd("room history temp 5")`.
+
+An app cannot make Room listen: `cmd("room listen on")` gives nil and the reason. The owner does that in **Room > Adjust > Listen how loud it is**, or from the computer over USB. When it is on, an app can read the numbers.
+
+[`examples/morning.lua`](../examples/morning.lua) shows how the night was, the sun and the battery on one page. [`examples/air.lua`](../examples/air.lua) has a gauge and a graph for the air, [`examples/barometer.lua`](../examples/barometer.lua) a dial with a needle, and [ROOM.md](ROOM.md) has the rest of what Room knows.
 
 ## Events
 

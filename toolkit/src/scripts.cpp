@@ -690,6 +690,7 @@ int jEncode(lua_State* L) {
 
 // ---------------------------------------------------------------- the device
 struct Catcher : cmd::Client {  // takes the answer to cmd("...")
+  Catcher() { script = true; }
   String answer, head;
   uint8_t* bytes = nullptr;
   size_t n = 0;
