@@ -4,7 +4,6 @@
 // tools/cmd_test.sh builds and starts it.
 #include <Update.h>
 #include <WiFi.h>
-#include <driver/i2s.h>
 #include <esp_ota_ops.h>
 #include <malloc.h>
 #include <mbedtls/base64.h>
@@ -12,6 +11,7 @@
 #include <map>
 #include <set>
 #include "../toolkit/src/apps.h"
+#include "screens/fake_mic.h"
 #include "../toolkit/src/core_internal.h"
 #include "../toolkit/src/extender.h"
 #include "../toolkit/src/guest.h"
@@ -111,19 +111,18 @@ void saveSettings() { saves++; }
 void setBacklight(uint8_t) {}
 static int restarts = 0;
 void Chip::restart() { off = true; restarts++; }
-int i2s_read(int, void* to, size_t n, size_t* got, int) { static int turn = 0; *got = turn++ % 2 ? 0 : n; for (size_t i = 0; i < n / 2; i++) ((int16_t*)to)[i] = rand() % 6000 - 3000; return ESP_OK; }
 struct Enough {};
 static int pieces = 0;
 int i2s_write(int, const void*, size_t n, size_t* wrote, unsigned) { *wrote = n; if (++pieces > 20) throw Enough(); return ESP_OK; }
 int xTaskCreatePinnedToCore(void (*f)(void*), const char*, int, void* p, int, TaskHandle_t*, int) { pieces = 0; try { f(p); } catch (Enough&) {} return pdPASS; }
 void attachInterrupt(int, void (*)(), int) {}
 void detachInterrupt(int) {}
-namespace mic { bool start(int, int) { return true; } void stop() {} }
 static uint32_t light = 0;
 namespace leds { void set(int i, uint8_t, uint8_t, uint8_t) { if (i < 0 || i >= LED_COUNT) abort(); } void fill(uint8_t r, uint8_t g, uint8_t b) { light = r << 16 | g << 8 | b; } void hsv(int, uint16_t, uint8_t, uint8_t) {} void setLevel(uint8_t) {} void fill565(uint16_t, uint8_t) {} void show() {} void off() {} }
 static float toneHz = 0;
 static int toneMs = 0;
-namespace sfx { void takeover(bool) {} void tick() {} void ok() {} void err() {} void stop() {} bool busy() { return false; } float gain() { return 0.5f; } void tone(float hz, int n, float) { toneHz = hz, toneMs = n; } }
+uint32_t untouchedMs() { return 60000; }
+namespace sfx { void takeover(bool) {} bool taken() { return false; } void tick() {} void ok() {} void err() {} void stop() {} bool busy() { return false; } float gain() { return 0.5f; } void tone(float hz, int n, float) { toneHz = hz, toneMs = n; } }
 
 // ---- not tested here: only so that it links
 struct Quiet : App { using App::App; void loop(const Input&) override {} void draw(TFT_eSprite&) override {} bool command(const String&, const String&) override { cmd::ok(); return true; } };
@@ -306,6 +305,15 @@ static void plainTests() {
   expect("nonsense", ERR + "unknown command");
   expect("PING", ERR + "unknown command");
   expect(" ", ERR + "unknown command");
+  expect("room listen", ">{\"ok\":true,\"on\":false,\"times\":0,\"startUs\":0}");
+  expect("room listen maybe", ERR + "unknown room command");
+  expect("room history loud 1", ">{\"what\":\"loud\",\"everyMinutes\":2");
+  expect("room history nothing 1", ERR + "history <temp|humidity|pressure|co2|light|inside|loud>");
+  expect("room listen on", ">{\"ok\":true,\"on\":true");
+  for (int i = 0; i < 100; i++) pass(50);
+  expect("room now", "\"loudDb\":");
+  expect("room listen off", ">{\"ok\":true,\"on\":false");
+  check(!fakeMic.on && !fakeMic.wrong, "off is off");
   expect("room nonsense", ERR + "unknown room command");
   expect("room", ERR + "unknown room command");
   usbOut.clear();

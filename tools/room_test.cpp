@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <vector>
+#include <string>
 #include "room_chips.h"
 using namespace room;
 constexpr float TWO_PI_ = 6.2831853f;
@@ -261,7 +262,7 @@ int main() {
   check(near(shtTemp(0x6666), 25, 0.01) && near(sht4Humid(0x8000), 56.5, 0.01) && near(sht3Humid(0x8000), 50, 0.01), "SHT3x, SHT4x");
   { const uint8_t b[] = {0x1C, 0x80, 0x00, 0x06, 0x00, 0x00}; check(near(ahtHumid(b), 50, 0.01) && near(ahtTemp(b), 25, 0.01), "AHT20"); }
   for (int c = 0; c < CHANNELS; c++) {
-    static const float V[] = {-12.34f, 45.6f, 1013.24f, 812, 214, 31.5f};
+    static const float V[] = {-12.34f, 45.6f, 1013.24f, 812, 214, 31.5f, 47.25f};
     const float back = unpack((Ch)c, pack((Ch)c, V[c]));
     check(near(back, V[c], c == LIGHT ? 1 : 0.02) && pack((Ch)c, NAN) == NOTHING && isnan(unpack((Ch)c, NOTHING)), "two bytes for each value are enough");
   }
@@ -454,6 +455,44 @@ int main() {
     }
     check(good, "days fit together without a gap"); }
 
+  puts("-- how loud it is");
+  { // What the norm for sound level meters says about each tone. The offset of the microphone must not matter
+    static const float SAYS[][2] = {{31.5f, -39.4f}, {63, -26.2f}, {125, -16.1f}, {250, -8.6f}, {500, -3.2f}, {1000, 0}, {2000, 1.2f}, {4000, 1.0f}, {6300, -0.1f}};
+    for (auto& s : SAYS) {
+      Ear e; e.begin();
+      int16_t b[256];
+      for (int k = 0; k < 25; k++) { for (int i = 0; i < 256; i++) b[i] = 900 + lroundf(6000 * sinf((k * 256 + i) * s[0] / 16000 * 6.2831853f)); e.add(b, 256, 4); }
+      const float is = 20 * log10f(e.rms() / (6000 * 4 / sqrtf(2)));
+      check(e.n == 6400 && near(is, s[1], s[0] > 5000 ? 3 : s[0] < 50 ? 2 : 1), (std::to_string((int)s[0]) + " Hz counts as it should").c_str());
+    }
+    Ear e; e.begin();
+    check(e.rms() == 0, "no samples: nothing"); }
+  { auto d = std::make_unique<Day>(); d->clear(0);
+    float x[CHANNELS]; for (float& f : x) f = NAN;
+    for (int k = 0; k < 8; k++) x[LOUD] = k == 3 ? 80 : 30, x[TEMP] = k == 3 ? 80 : 30, d->add(k * 15, x);
+    check(near(d->at(LOUD, 0), 71, 0.1) && near(d->at(TEMP, 0), 36.25, 0.01), "one shout in two minutes shows, where a mean of the dB would hide it");
+    for (int k = 0; k < 8; k++) x[LOUD] = 30, d->add(120 + k * 15, x);
+    const Range r = range(*d, LOUD, 720);
+    check(near(r.lo, 30, 0.01) && near(r.hi, 71, 0.1) && near(r.mean, 68, 0.1) && r.n == 2, "the quiet time and the loud one are both there");
+    for (int k = 0; k < 8; k++) x[LOUD] = k % 2 ? 0 : 130, d->add(240 + k * 15, x);
+    check(d->at(LOUD, 0) > 126 && d->at(LOUD, 0) < 130, "as loud and as quiet as it gets"); }
+  { // Files of the version before, with six channels
+    auto o = std::make_unique<OldLog>(); auto n = std::make_unique<Log>(); auto oy = std::make_unique<OldYear>(); auto ny = std::make_unique<Year>();
+    check(sizeof(OldLog) == 16824 && sizeof(OldYear) == 15388, "they have the size they always had");
+    memset(o.get(), 0, sizeof *o), memset(n.get(), 7, sizeof *n), memset(ny.get(), 7, sizeof *ny);
+    o->day.clear(864000), o->week.clear(864000);
+    float x[CHANNELS]; for (float& f : x) f = NAN;
+    x[TEMP] = 21, x[INSIDE] = 33; o->day.add(864000, x), o->week.add(864000, x);
+    x[TEMP] = 23; o->day.add(864005, x), o->week.add(864005, x);
+    o->epoch = 1798680600, o->rtcS = 864005, o->session = 5, o->bootS = 9, o->offSince = -1;
+    n->takeOver(*o);
+    check(n->size == sizeof(Log) && n->sum == n->check() && n->epoch == o->epoch && n->rtcS == 864005 && n->session == 5 && n->bootS == 9 && n->offSince == -1, "what the file says about itself");
+    x[TEMP] = 25, x[LOUD] = 40; n->day.add(864010, x), n->week.add(864010, x);
+    check(near(n->day.at(TEMP, 0), 23, 0.01) && near(n->week.at(TEMP, 0), 23, 0.01) && near(n->day.at(INSIDE, 0), 33, 0.01) && near(n->day.at(LOUD, 0), 40, 0.01) && range(n->day, LOUD, 720).n == 1 && range(n->week, TEMP, 672).n == 1, "it goes on in the same step");
+    oy->clear(); oy->today(20817); Range r; r.lo = 1, r.hi = 9, r.mean = 5, r.n = 96; oy->put(INSIDE, 3, r), oy->put(TEMP, 365, r);
+    ny->takeOver(*oy);
+    check(ny->newest == 20817 && ny->sum == ny->check() && near(ny->at(INSIDE, 3).hi, 9, 0.01) && ny->at(TEMP, 365).n == 96 && ny->oldest(LOUD) == -1 && ny->oldest(CO2) == -1, "and the year"); }
+
   puts("-- weather");
   auto pressure = [](std::function<float(float)> f, int slots) { static Day d; d.clear(0); for (int a = 0; a < slots; a++) d.v[PRESS][Day::N - 1 - a] = pack(PRESS, f(a / 30.0f)); return weather(d); };
   { Weather w = pressure([](float h) { return 990 + h * 1.2f; }, 200); check(near(w.change, -3.6, 0.05) && !w.moved, "falling 3.6 in three hours");
@@ -494,6 +533,12 @@ int main() {
     check(near(n.from * Day::S / 3600.0, 9.5, 0.1) && near(n.to * Day::S / 3600.0, 3, 0.1) && n.mood[TEMP] == BAD && !strcmp(n.word[TEMP], "Too warm"), "with a light sensor: the dark hours, although somebody got up");
     n = night(*d, 1 * 3600);
     check(n.soFar && n.to == 0, "at 1 AM: so far");
+    fill([](float h, float* x) { x[LOUD] = h > 7 && h < 22 ? 60 : 29; });
+    n = night(*d, now);
+    check(n.known && !n.air && !strcmp(n.head, "A quiet night") && near(n.r[LOUD].mean, 29, 0.1) && !strcmp(n.word[LOUD], "Quiet"), "it only listened: a quiet night, and nothing about the air");
+    fill([](float h, float* x) { x[TEMP] = 18, x[LOUD] = h > 2 && h < 2.5f ? 62 : 29; });
+    n = night(*d, now);
+    check(n.air && n.score == 100 && !strcmp(n.head, "Good air") && n.mood[LOUD] == BAD && !strcmp(n.advice, "Quieter is better for sleep"), "half an hour of a party: loud, but the air was good");
     d->clear(86400 * 3);
     check(!night(*d, now).known && !night(*d, 0).known && !night(*d, 86399).known, "nothing measured: nothing to say"); }
   puts("-- what it means");

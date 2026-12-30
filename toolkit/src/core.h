@@ -215,6 +215,7 @@ void err();
 void stop();               // drop everything queued
 bool busy();
 void takeover(bool on);    // true: the sound task stays quiet and you may i2s_write(I2S_NUM_1) yourself
+bool taken();              // somebody does that right now: the radio, a recording ...
 float gain();              // 0..1 from the volume setting, use it to scale your own samples
 }  // namespace sfx
 
@@ -223,6 +224,14 @@ float gain();              // 0..1 from the volume setting, use it to scale your
 namespace mic {
 bool start(int buffers, int samples);  // false = it does not start
 void stop();
+bool taken();    // an app has it
+// For somebody who only wants to hear something while no app does. start() takes it away again at once, so ask borrowed() before each read
+bool borrow(int buffers, int samples);
+bool borrowed();
+void giveBack();
+// Samples to a level, the same for all who show one. It is rough, as this microphone was never compared with a real meter: near dB SPL.
+constexpr float GAIN = 4;  // the mic is quiet
+inline float db(float rms) { return 20 * log10f(rms > 1 ? rms : 1) + 10; }  // rms: after GAIN
 }  // namespace mic
 
 // ---------------------------------------------------------------- saved data (LittleFS)

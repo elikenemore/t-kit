@@ -112,6 +112,8 @@ static Button knobKey{PIN_KNOB_KEY}, sideKey{PIN_SIDE_KEY};
 void swallowPress() { for (Button* b : {&knobKey, &sideKey}) if (b->down) b->held = true; }
 
 void noteActivity() { lastActivity = millis(); }
+static uint32_t touchedAt = 0;  // not the same: an app that stays awake notes activity all the time
+uint32_t untouchedMs() { return millis() - touchedAt; }
 uint32_t idleMs() { return millis() - lastActivity; }
 void injectInput(const Input& in) {
   injected.turn += in.turn;
@@ -134,6 +136,7 @@ Input readInput(bool& backHeld) {
   in.back |= s == 1;
   backHeld = s == 2;
   if (in.any() || backHeld) noteActivity();
+  if (in.any() || backHeld || knobKey.down || sideKey.down) touchedAt = millis();
   return in;
 }
 
@@ -214,28 +217,6 @@ static void soundBegin() {
   xTaskCreatePinnedToCore(soundTask, "sfx", 3072, nullptr, 5, nullptr, 0);
 }
 
-namespace mic {
-bool start(int buffers, int samples) {
-  i2s_config_t c = {};
-  c.mode = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_RX | I2S_MODE_PDM);
-  c.sample_rate = 16000;
-  c.bits_per_sample = I2S_BITS_PER_SAMPLE_16BIT;
-  c.channel_format = I2S_CHANNEL_FMT_ONLY_LEFT;
-  c.communication_format = I2S_COMM_FORMAT_STAND_PCM_SHORT;
-  c.dma_buf_count = buffers;
-  c.dma_buf_len = samples;
-  if (i2s_driver_install(I2S_NUM_0, &c, 0, nullptr) != ESP_OK) return false;
-  i2s_pin_config_t p = {};
-  p.mck_io_num = p.bck_io_num = p.data_out_num = I2S_PIN_NO_CHANGE;
-  p.ws_io_num = PIN_MIC_CLK;
-  p.data_in_num = PIN_MIC_DATA;
-  if (i2s_set_pin(I2S_NUM_0, &p) == ESP_OK) return true;
-  i2s_driver_uninstall(I2S_NUM_0);
-  return false;
-}
-void stop() { i2s_driver_uninstall(I2S_NUM_0); }
-}  // namespace mic
-
 namespace sfx {
 float gain() { float v = settings.volume / 10.0f; return v * v; }
 void tone(float hz, int ms, float vol) {
@@ -248,6 +229,7 @@ void ok() { tone(880, 60, 0.6f); tone(1318, 90, 0.6f); }
 void err() { tone(330, 90, 0.7f); tone(220, 140, 0.7f); }
 void stop() { xQueueReset(noteQ); if (!sfxIdle) sfxDrop = true; }
 bool busy() { return !sfxIdle || uxQueueMessagesWaiting(noteQ); }
+bool taken() { return sfxTaken; }
 void takeover(bool on) {
   sfxTaken = on;
   if (on) {

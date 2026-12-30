@@ -9,7 +9,7 @@ mkdir -p "$T"
 L=toolkit/lib/TFT_eSPI
 F="-O2 -g -w -fno-pie -DSOAK ${CXXFLAGS:-} -Itools/screens -Itoolkit/lib/qrcodegen/src -I$L -Itoolkit/src"
 gcc $F -c toolkit/lib/qrcodegen/src/qrcodegen.c -o "$T/qr.o"
-for f in tools/soak $L/TFT_eSPI toolkit/src/store toolkit/src/ui toolkit/src/widgets toolkit/src/icons toolkit/src/app_room toolkit/src/app_battery toolkit/src/app_clock; do
+for f in tools/soak $L/TFT_eSPI toolkit/src/store toolkit/src/ui toolkit/src/widgets toolkit/src/icons toolkit/src/mic toolkit/src/app_room toolkit/src/app_battery toolkit/src/app_clock; do
   echo "$f.cpp" "$T/$(basename $f).o"
 done | F="$F" xargs -P 4 -L 1 sh -c 'g++ -std=gnu++17 $F -c "$0" -o "$1"'
 g++ -no-pie ${CXXFLAGS:-} "$T"/*.o -o "$T/soak"

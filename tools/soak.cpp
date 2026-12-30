@@ -4,6 +4,7 @@
 // Every start is a process of its own (fork), so nothing survives that would not survive on the device. tools/soak.sh builds and starts it.
 // "./soak <seed> [days]" is one life. The same seed is the same life. LOG=1 tells what happens in it.
 #include <WiFi.h>
+#include <driver/i2s.h>
 #include <esp_sleep.h>
 #include <limits.h>
 #include <malloc.h>
@@ -43,6 +44,9 @@ struct Shared {
   bool plugged[SENSORS];
   double plugAt[SENSORS];    // when that changed
   bool asleepOn;
+  uint64_t rng2;             // for what came later, so that the lives before stay the same
+  bool listens;              // the option in Room
+  double listensAt;          // since then, or not any more
   // what must be true
   int pending;               // so many times the power was gone and the clock is not set since. -1: nobody can know when the older ones were
   double tSave, eSave;       // of the last value from before that, and how wrong the clock was then
@@ -71,7 +75,7 @@ static uint8_t* zone;              // the time zones that this minute was put in
 static uint8_t* charge;            // percent
 static bool* cable;
 static int minutes;
-static const char* const NAME[] = {"temp", "humidity", "pressure", "co2", "light", "inside"};
+static const char* const NAME[] = {"temp", "humidity", "pressure", "co2", "light", "inside", "loud"};
 static const char* const ZONES[] = {"MST7MDT,M3.2.0,M11.1.0", "CET-1CEST,M3.5.0,M10.5.0/3", "AEST-10AEDT,M10.1.0,M4.1.0/3", "IST-5:30", "EST5EDT,M3.2.0,M11.1.0"};
 static bool loud = false;
 static uint32_t ms = 0, bornMs = 0;
@@ -185,7 +189,8 @@ void attachInterrupt(int, void (*)(), int) {}
 void detachInterrupt(int) {}
 int xTaskCreatePinnedToCore(void (*)(void*), const char*, int, void*, int, TaskHandle_t*, int) { return 0; }
 namespace leds { void set(int, uint8_t, uint8_t, uint8_t) {} void fill(uint8_t, uint8_t, uint8_t) {} void hsv(int, uint16_t, uint8_t, uint8_t) {} void setLevel(uint8_t) {} void fill565(uint16_t, uint8_t) {} void show() {} void off() {} }
-namespace sfx { void takeover(bool) {} void tick() {} void ok() {} void err() {} void stop() {} bool busy() { return false; } float gain() { return 0.5f; } void tone(float, int, float) {} }
+uint32_t untouchedMs() { return 60000; }
+namespace sfx { void takeover(bool) {} bool taken() { return false; } void tick() {} void ok() {} void err() {} void stop() {} bool busy() { return false; } float gain() { return 0.5f; } void tone(float, int, float) {} }
 namespace net {
 bool timeValid() { return time(nullptr) > 1760000000; }
 bool connect() { return false; }
@@ -237,14 +242,33 @@ static void wires() {
 static bool measures(int c, double since, bool peek = false) {  // is a sensor for that plugged in, for so many seconds. The one for CO2 is too slow for a look
   static const uint8_t WHO[] = {0b0111, 0b0101, 0b0010, 0b0100, 0b1000};
   if (c == room::INSIDE) return true;
+  if (c == room::LOUD) return !peek && S->listens && S->t - S->listensAt >= since;  // asleep it does not listen
   for (int i = 0; i < SENSORS; i++) if (WHO[c] >> i & 1 && S->plugged[i] && S->t - S->plugAt[i] >= since && !(peek && i == 2)) return true;
   return false;
 }
 static bool lately(int c) {  // pulled out just now: the last reading counts a little longer
   static const uint8_t WHO[] = {0b0111, 0b0101, 0b0010, 0b0100, 0b1000};
   if (c == room::INSIDE) return true;
+  if (c == room::LOUD) return S->listens || S->t - S->listensAt < 90;
   for (int i = 0; i < SENSORS; i++) if (WHO[c] >> i & 1 && (S->plugged[i] || S->t - S->plugAt[i] < 90)) return true;
   return false;
+}
+// The microphone: a tone as loud as the world is. It gives few samples at once, as months of them take long
+static bool micOn = false;
+static uint32_t micRead = 0;
+int i2s_driver_install(int, const i2s_config_t*, int, void*) { if (micOn) fail("the microphone is started twice"); micOn = true, micRead = 0; return ESP_OK; }
+int i2s_driver_uninstall(int) { if (!micOn) fail("the microphone is stopped twice"); micOn = false; return ESP_OK; }
+int i2s_read(int, void* to, size_t n, size_t* got, int) {
+  static float wave[16];
+  if (!wave[1]) for (int i = 0; i < 16; i++) wave[i] = sinf(i * PI / 8);
+  if (!micOn) fail("the microphone is read while it is off");
+  static uint32_t at = 0;
+  if (at != ms) at = ms, micRead = 0;
+  const float a = powf(10, (now(room::LOUD) - 10) / 20) / 4 * sqrtf(2);
+  const uint32_t k = std::min<uint32_t>(n / 2, 800 - micRead);
+  for (uint32_t i = 0; i < k; i++) ((int16_t*)to)[i] = 300 + lroundf(a * wave[(micRead + i) % 16]);
+  micRead += k, *got = k * 2;
+  return ESP_OK;
 }
 static void feelPower() {
   const int m = std::min(minutes - 1, (int)(S->t / 60));
@@ -376,7 +400,7 @@ static std::vector<double> list(const char* name) {
 }
 static double number(const std::string& name, size_t from = 0) { const size_t at = answer.find("\"" + name + "\":", from); return at == std::string::npos ? NAN : atof(answer.c_str() + at + name.size() + 3); }
 
-static const float NEAR[] = {0.12f, 0.6f, 0.08f, 4, 3, 0.12f};  // the rounding of the answer, of the sensor and what the smoothing is behind
+static const float NEAR[] = {0.12f, 0.6f, 0.08f, 4, 3, 0.12f, 0.6f};  // the rounding of the answer, of the sensor and what the smoothing is behind
 struct Truth { float lo = INFINITY, hi = -INFINITY; int n = 0; };
 static Truth truth(int c, double from, double to) {
   Truth r;
@@ -722,7 +746,19 @@ static void removeAlarm(int i) {
   plan();
 }
 static double told = -1;  // when the timer or the stopwatch was last told something
+static void listenOrNot() {
+  uint64_t& x = S->rng2;
+  x ^= x << 13, x ^= x >> 7, x ^= x << 17;
+  if (x % 100 >= (S->listens ? 25 : 10)) return;
+  const long was = S->space;
+  S->space = 1 << 20;  // or the option is another one after the next start
+  S->listens = !S->listens, S->listensAt = S->t;
+  ask(roomApp(), S->listens ? "listen on" : "listen off");
+  S->space = was;
+  say("it %s how loud it is", S->listens ? "listens" : "does not listen any more");
+}
 static void something() {
+  listenOrNot();
   const int k = pick(100);
   const bool full = S->space < 100000;
   if (k < 14) { const int i = pick(SENSORS); S->plugged[i] = !S->plugged[i], S->plugAt[i] = S->t; say("sensor %d %s", i, S->plugged[i] ? "plugged in" : "pulled out"); }
@@ -792,6 +828,7 @@ static void start() {
   }
   if (S->file.there) for (int m = std::max(0.0, S->file.t / 60 - 8 * 1440); m <= S->file.t / 60; m++) zone[m] |= 1 << S->tz;  // before a gap it brings the year up to date from the file
   if (S->space < 100000) forget(std::min(S->t, S->file.t) - 8 * 86400);  // the year may not get into the file then
+  if (const bool on = disk.count("/room.json") && disk["/room.json"].find("\"loud\":true") != std::string::npos; on != S->listens) S->listens = on, S->listensAt = S->t;  // the power went while it wrote that down
   adopt();
   setZone(S->tz);
   canvas.setColorDepth(16);
@@ -851,7 +888,7 @@ static void make(int seed) {
     }
     return v;
   };
-  const auto a = noise(9, 1), b = noise(70, 2), c = noise(11, 3), d = noise(40, 4), e = noise(5, 5), f = noise(26, 6), g = noise(31, 7);
+  const auto a = noise(9, 1), b = noise(70, 2), c = noise(11, 3), d = noise(40, 4), e = noise(5, 5), f = noise(26, 6), g = noise(31, 7), h = noise(6, 8);
   for (int m = 0; m < minutes; m++) {
     const double hour = fmod(m / 60.0 + 17, 24);
     world[room::TEMP][m] = 19 + 4 * a[m] + 7 * b[m] + 1.5 * sin(hour / 12 * PI);
@@ -860,6 +897,7 @@ static void make(int seed) {
     world[room::CO2][m] = 1100 + 600 * e[m];
     world[room::LIGHT][m] = hour > 7 && hour < 22.4 ? 420 + 350 * f[m] : 0;
     world[room::INSIDE][m] = world[room::TEMP][m] + 7 + 2 * c[m];
+    world[room::LOUD][m] = 52 + 20 * h[m];
     charge[m] = std::max(1.0, std::min(100.0, 53.0 + 58 * g[m]));
     cable[m] = m && g[m] > g[m - 1];
   }
@@ -884,6 +922,7 @@ int main(int argc, char** argv) {
   make(seed);
   S->rng = 0x9E3779B97F4A7C15ull * (seed + 1);
   for (int i = 0; i < 9; i++) raw();
+  S->rng2 = S->rng * 3 | 1;
   S->end = days * 86400.0, S->t = 100, S->space = 1 << 20, S->tz = pick(5), S->timerLeft = S->timerSet = 300, S->boot = S->t;
   S->drift = seed % 3 == 1 ? 0 : rnd(-0.005, 0.005);  // without it the days have to be exact
   while (S->t < S->end && S->bad < 8) {

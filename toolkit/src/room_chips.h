@@ -264,7 +264,7 @@ class Chips {
     return ++c.tries < 6;
   }
   bool done(Chip& c, uint32_t now, float t, float h, float p, float co2 = NAN, float lux = NAN, uint8_t step = 0) {
-    const float x[CHANNELS] = {t, h, p, co2, lux, NAN};
+    const float x[CHANNELS] = {t, h, p, co2, lux, NAN, NAN};
     bool any = false;
     for (int i = 0; i < CHANNELS; i++) { c.v[i] = sane((Ch)i, x[i]) ? x[i] : NAN; any |= !isnan(c.v[i]); }
     if (!any) return false;

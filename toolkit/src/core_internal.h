@@ -13,6 +13,7 @@ bool screenDark();         // switched off because nobody touched it for a while
 void closeApps();          // before a restart or sleep: the open app closes, all may save. Only once
 void injectInput(const Input& in);
 uint32_t idleMs();
+uint32_t untouchedMs();    // since a hand was on the knob or the button. idleMs() is also 0 while an app stays awake
 void powerPoll();
 int chargeLimitMa();
 App* findApp(const String& id);  // built in or script, nullptr if there is none

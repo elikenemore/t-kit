@@ -7,12 +7,15 @@
 
 namespace room {
 // ================================================================ what is measured
-enum Ch : uint8_t { TEMP, HUMID, PRESS, CO2, LIGHT, INSIDE, CHANNELS };  // C, %, hPa, ppm, lux, C at the battery
+// C, %, hPa, ppm, lux, C at the battery, dB. The saved files have them in this order, so a new one goes to the end, and OLD_CHANNELS says how
+// many the files of the version before had
+enum Ch : uint8_t { TEMP, HUMID, PRESS, CO2, LIGHT, INSIDE, LOUD, CHANNELS };
+constexpr int OLD_CHANNELS = 6;
 constexpr int16_t NOTHING = INT16_MIN;
 
 struct Limits { float lo, hi; };
 inline Limits limits(Ch c) {  // what the sensors can measure. Anything else is a fault on the wire
-  static const Limits L[] = {{-45, 90}, {0, 100}, {300, 1110}, {250, 32000}, {0, 100000}, {-30, 90}};
+  static const Limits L[] = {{-45, 90}, {0, 100}, {300, 1110}, {250, 32000}, {0, 100000}, {-30, 90}, {0, 130}};
   return L[c];
 }
 inline bool sane(Ch c, float v) { return !isnan(v) && v >= limits(c).lo && v <= limits(c).hi; }
@@ -27,6 +30,36 @@ inline float unpack(Ch c, int16_t x) {
   if (x == NOTHING) return NAN;
   return c == PRESS ? x / 50.0f + 700 : c == CO2 ? x : c == LIGHT ? exp2f(x / 1500.0f) - 1 : x / 100.0f;
 }
+
+// What stands for several measurements is their mean. For loudness that is the mean of the sound's power, as in every sound level meter,
+// not of the dB: 2 minutes of 30 dB with one shout of 80 dB in them are 71 dB then, and not 36, where nobody would notice the shout. The
+// quiet is not lost either: the lowest of all the steps is when it was quiet all the time.
+inline float toMean(Ch c, float v) { return c == LOUD ? powf(10, v / 10) : v; }  // add these up, and turn the mean of them back
+inline float fromMean(Ch c, float v) { return c == LOUD ? 10 * log10f(fmaxf(v, 1)) : v; }
+
+// ================================================================ how loud it is
+// Samples of the microphone, 16000 a second, become one number and are forgotten. Low tones count less, as they do for our ears: this is
+// the A-weighting of sound level meters, within 1 dB up to 4 kHz and 3 dB above. A tone of 1 kHz reads the same as without it.
+struct Ear {
+  float was[4], is[4], sum;
+  int n;
+  void begin() { memset(this, 0, sizeof *this); }
+  void add(const int16_t* b, int count, float gain) {
+    static const float NEW_IN[] = {0.9959717f, 0.9959717f, 0.9792970f, 0.8726756f}, STAYS[] = {0.9919433f, 0.9919433f, 0.9585940f, 0.7453512f};  // 20.6, 20.6, 107.7 and 737.9 Hz
+    const float g = gain * 1.2476674f;
+    if (!n && count > 0) was[0] = b[0] * g;  // the samples have an offset of their own, which must not count as a bang at the start
+    for (int i = 0; i < count; i++) {
+      float x = b[i] * g;
+      for (int k = 0; k < 4; k++) {
+        const float y = NEW_IN[k] * (x - was[k]) + STAYS[k] * is[k];
+        was[k] = x, is[k] = y, x = y;
+      }
+      sum += x * x;
+    }
+    n += count;
+  }
+  float rms() const { return n ? sqrtf(sum / n) : 0; }
+};
 
 // ================================================================ from raw numbers to units, as the makers' data sheets say
 inline uint16_t le16(const uint8_t* b) { return b[0] | b[1] << 8; }
@@ -205,12 +238,12 @@ struct Smooth {
 
 // ================================================================ history
 // One value for every step seconds and channel, the newest at the end. It is short enough to be moved along instead of going round.
-template <int COUNT, int STEP>
+template <int COUNT, int STEP, int KINDS = CHANNELS>
 struct Track {
   static constexpr int N = COUNT, S = STEP;
-  int16_t v[CHANNELS][N];
-  float sum[CHANNELS];
-  uint16_t cnt[CHANNELS];
+  int16_t v[KINDS][N];
+  float sum[KINDS];
+  uint16_t cnt[KINDS];
   uint32_t slot;  // of the newest one
   void clear(uint32_t nowS) {
     for (auto& c : v) for (auto& x : c) x = NOTHING;
@@ -230,11 +263,18 @@ struct Track {
   }
   void add(uint32_t nowS, const float* x) {
     advance(nowS);
-    for (int c = 0; c < CHANNELS; c++) {
+    for (int c = 0; c < KINDS; c++) {
       if (isnan(x[c]) || cnt[c] == UINT16_MAX) continue;
-      sum[c] += x[c];
-      v[c][N - 1] = pack((Ch)c, sum[c] / ++cnt[c]);
+      sum[c] += toMean((Ch)c, x[c]);
+      v[c][N - 1] = pack((Ch)c, fromMean((Ch)c, sum[c] / ++cnt[c]));
     }
+  }
+  template <int FEWER>
+  void takeOver(const Track<COUNT, STEP, FEWER>& o) {  // from a version that measured less. What is new was not known then
+    static_assert(FEWER < KINDS, "only from an older one");
+    clear(0);
+    slot = o.slot;
+    memcpy(v, o.v, sizeof o.v), memcpy(sum, o.sum, sizeof o.sum), memcpy(cnt, o.cnt, sizeof o.cnt);
   }
   float at(Ch c, int age) const { return age < 0 || age >= N ? NAN : unpack(c, v[c][N - 1 - age]); }  // 0 = now
   void forget(int age) {  // what is older than this many steps
@@ -253,6 +293,31 @@ struct Track {
 using Day = Track<720, 120>;   // 24 hours, every 2 minutes
 using Week = Track<672, 900>;  // 7 days, every 15 minutes
 
+// As it is kept, in PSRAM and in /room.bin
+template <int KINDS>
+struct LogOf {
+  uint32_t magic, size, session, rtcS;  // rtcS: seconds on the clock that goes on while it sleeps, when it was written
+  int64_t epoch;                        // the real time then, 0 = the clock was not set
+  int64_t offSince;                     // see RoomApp
+  uint32_t bootS;
+  Track<720, 120, KINDS> day;
+  Track<672, 900, KINDS> week;
+  uint32_t sum;
+  uint32_t check() const {
+    uint32_t h = 2166136261u;
+    for (const uint8_t* p = (const uint8_t*)this; p < (const uint8_t*)&sum; p++) h = (h ^ *p) * 16777619u;
+    return h;
+  }
+  template <int FEWER>
+  void takeOver(const LogOf<FEWER>& o) {
+    magic = o.magic, session = o.session, rtcS = o.rtcS, epoch = o.epoch, offSince = o.offSince, bootS = o.bootS;
+    day.takeOver(o.day), week.takeOver(o.week);
+    size = sizeof *this, sum = check();
+  }
+};
+using Log = LogOf<CHANNELS>;
+using OldLog = LogOf<OLD_CHANNELS>;
+
 struct Range { float lo = NAN, hi = NAN, mean = NAN; int loAge = 0, hiAge = 0, n = 0; };
 template <class T>
 Range range(const T& t, Ch c, int slots, int from = 0) {  // from: so many steps ago, 0 = now
@@ -263,10 +328,10 @@ Range range(const T& t, Ch c, int slots, int from = 0) {  // from: so many steps
     if (isnan(x)) continue;
     if (isnan(r.lo) || x < r.lo) r.lo = x, r.loAge = a;
     if (isnan(r.hi) || x > r.hi) r.hi = x, r.hiAge = a;
-    sum += x;
+    sum += toMean(c, x);
     r.n++;
   }
-  if (r.n) r.mean = sum / r.n;
+  if (r.n) r.mean = fromMean(c, sum / r.n);
   return r;
 }
 
@@ -292,12 +357,13 @@ inline void dateOf(int32_t n, int& y, int& m, int& d) {
 }
 
 // The lowest, highest and mean of every day, worked out again and again from the week while that still knows the day
-struct Year {
+template <int KINDS>
+struct YearOf {
   static constexpr int N = 366;
   uint32_t magic, size;
   int32_t newest;  // dayNumber of the last column, 0 = empty
-  int16_t lo[CHANNELS][N], hi[CHANNELS][N], mid[CHANNELS][N];
-  uint8_t n[CHANNELS][N];  // from so many quarters of an hour
+  int16_t lo[KINDS][N], hi[KINDS][N], mid[KINDS][N];
+  uint8_t n[KINDS][N];  // from so many quarters of an hour
   uint32_t sum;
   uint32_t check() const {
     uint32_t h = 2166136261u;
@@ -305,6 +371,14 @@ struct Year {
     return h;
   }
   void clear() { memset(this, 0, sizeof *this); }
+  template <int FEWER>
+  void takeOver(const YearOf<FEWER>& o) {
+    static_assert(FEWER < KINDS, "only from an older one");
+    clear();
+    magic = o.magic, newest = o.newest;
+    memcpy(lo, o.lo, sizeof o.lo), memcpy(hi, o.hi, sizeof o.hi), memcpy(mid, o.mid, sizeof o.mid), memcpy(n, o.n, sizeof o.n);
+    size = sizeof *this, sum = check();
+  }
   template <class T>
   static void slide(T (&v)[N], int by) {  // by: days further, below 0 back
     if (by >= N || by <= -N) { memset(v, 0, sizeof v); return; }
@@ -312,7 +386,7 @@ struct Year {
     if (by < 0) { memmove(v - by, v, (N + by) * sizeof(T)); memset(v, 0, -by * sizeof(T)); }
   }
   void today(int32_t day) {
-    if (newest && day != newest) for (int c = 0; c < CHANNELS; c++) { slide(lo[c], day - newest); slide(hi[c], day - newest); slide(mid[c], day - newest); slide(n[c], day - newest); }
+    if (newest && day != newest) for (int c = 0; c < KINDS; c++) { slide(lo[c], day - newest); slide(hi[c], day - newest); slide(mid[c], day - newest); slide(n[c], day - newest); }
     newest = day;
   }
   bool known(Ch c, int ago) const { return ago >= 0 && ago < N && n[c][N - 1 - ago]; }
@@ -339,6 +413,8 @@ struct Year {
   }
   int oldest(Ch c) const { int a = N - 1; while (a >= 0 && !known(c, a)) a--; return a; }  // days ago, -1 = nothing
 };
+using Year = YearOf<CHANNELS>;
+using OldYear = YearOf<OLD_CHANNELS>;
 
 // How fast it changes, per hour: the straight line that fits best. NAN when less than a third of the time is known
 template <class T>
@@ -656,7 +732,7 @@ struct UsualDay {
         r.n++;
       }
     }
-    for (int q = 0; q < 96; q++) if (before[q].n) before[q].mean = sum[q] / before[q].n;
+    for (int q = 0; q < 96; q++) if (before[q].n) before[q].mean = sum[q] / before[q].n;  // for loudness too: one loud day is not what is usual
   }
 };
 // Is that something to talk about? least: smaller differences never are
@@ -667,6 +743,7 @@ inline bool strange(const Usual& u, float now, float least) { return u.days >= 3
 struct Night {
   int from = -1, to = -1;    // steps ago
   bool known = false, soFar = false;
+  bool air = false;          // something about the air is known. Else it only listened, and there is no score
   int score = 0;             // 100: all of it was good the whole night
   Range r[CHANNELS];
   Mood mood[CHANNELS] = {};
@@ -706,7 +783,7 @@ Night night(const T& t, int today) {
       const float x = t.at(c, a);
       if (!isnan(x)) part[x < Z[c].least ? 0 : x < Z[c].lo ? 1 : x <= Z[c].hi ? 2 : x <= Z[c].most ? 3 : 4]++;
     }
-    n.known = true;
+    n.known = n.air = true;
     const float all = n.r[c].n, bad = (part[0] + part[4]) / all, note = (part[1] + part[3]) / all, minus = 55 * bad + 25 * note;
     n.mood[c] = bad > 0.25f ? BAD : bad + note > 0.33f ? NOTE : FINE;
     const bool high = part[3] + part[4] > part[0] + part[1];
@@ -717,6 +794,16 @@ Night night(const T& t, int today) {
   n.r[LIGHT] = range(t, LIGHT, n.from + 1, n.to);
   n.score = lost > 100 ? 0 : (int)(100 - lost + 0.5f);
   n.head = n.score >= 85 ? "Good air" : n.score >= 60 ? "Fair air" : "Poor air";
+  // How quiet it was is not a part of the score. The WHO suggests less than about 30 dB in a bedroom, and single noises below 45. This
+  // microphone was never compared with a real meter and hisses a little itself, so up to 35 it is quiet here
+  n.r[LOUD] = range(t, LOUD, n.from + 1, n.to);
+  if (n.r[LOUD].n < 1800 / T::S) return n;
+  const float mean = n.r[LOUD].mean;
+  n.mood[LOUD] = mean > 45 ? BAD : mean > 35 ? NOTE : FINE;
+  n.word[LOUD] = mean > 45 ? "Loud" : mean > 35 ? "Some noise" : "Quiet";
+  if (!n.air) n.head = mean > 45 ? "A loud night" : mean > 35 ? "Some noise" : "A quiet night", n.advice = "Best is under about 30 dB";
+  else if (n.mood[LOUD] != FINE && worst <= 4) n.advice = "Quieter is better for sleep";
+  n.known = true;
   return n;
 }
 

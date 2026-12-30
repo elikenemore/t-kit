@@ -1,5 +1,7 @@
 // Room: temperature, humidity, air pressure, CO2 and light right here, from small sensor boards in the I2C socket, with a week of
-// history and what it means. Without one it still shows how warm it is inside the case. It uses no radio at all.
+// history and what it means. Without one it still shows how warm it is inside the case, and it can listen how loud it is, if somebody
+// turns that on. It uses no radio at all.
+#include <driver/i2s.h>
 #include <LittleFS.h>
 #include <esp_heap_caps.h>
 #include <esp_private/esp_clk.h>
@@ -41,20 +43,6 @@ struct I2c : Wires {
 };
 
 // ================================================================ the history, in PSRAM and in a file
-struct Log {
-  uint32_t magic, size, session, rtcS;  // rtcS: seconds on the clock that goes on while it sleeps, when it was written
-  int64_t epoch;                        // the real time then, 0 = the clock was not set
-  int64_t offSince;                     // see RoomApp
-  uint32_t bootS;
-  Day day;
-  Week week;
-  uint32_t sum;
-  uint32_t check() const {
-    uint32_t h = 2166136261u;
-    for (const uint8_t* p = (const uint8_t*)this; p < (const uint8_t*)&sum; p++) h = (h ^ *p) * 16777619u;
-    return h;
-  }
-};
 constexpr uint32_t MAGIC = 0x526F6F31;
 RTC_NOINIT_ATTR uint32_t session, sessionNot;  // survives sleep and restarts, not a power cut. That is how to tell whether the clock kept going
 uint32_t rtcS() { return esp_clk_rtc_time() / 1000000; }
@@ -63,21 +51,22 @@ uint32_t rtcS() { return esp_clk_rtc_time() / 1000000; }
 // is not even opened for such a look
 struct Peeks {
   static constexpr int N = 96;  // a day
+  static constexpr int KINDS = INSIDE + 1;  // not the loudness: it does not listen asleep, and this memory is small
   float tempFix, humidFix, caseFix, metres;
   char tz[64];  // the year has to know where midnight is
   uint16_t n;
   uint32_t s[N];  // on the clock that goes on while it sleeps
-  int16_t v[N][CHANNELS];
+  int16_t v[N][KINDS];
 };
 RTC_DATA_ATTR Peeks peeks = {};
 constexpr int PEEK_S = 900;
 
-constexpr uint16_t WATER = rgb(96, 165, 250), SKY = rgb(167, 139, 250), LEAF = rgb(52, 211, 153), SUN = rgb(250, 204, 21), WARM = rgb(251, 146, 120);
+constexpr uint16_t WATER = rgb(96, 165, 250), SKY = rgb(167, 139, 250), LEAF = rgb(52, 211, 153), SUN = rgb(250, 204, 21), WARM = rgb(251, 146, 120), VOICE = rgb(244, 114, 182);
 
 struct RoomApp : App {
   RoomApp() : App("room", "Room", "Temperature, air and pressure here", Icon::Home, WARM), chips(wire) {}
-  enum Page : uint8_t { NOW, GRAPH, DAYS, USUAL, YEAR, NEWS, NIGHT, COMFORT, OUTLOOK, HEIGHT, PLUGS, PAGES, OPTIONS, EDIT, WIPE } page = NOW;
-  enum Opt : uint8_t { UNITS, TEMP_FIX, HUMID_FIX, HIGH_UP, FROM_CASE, NUDGE, CLEAR, TOO_WARM, TOO_COLD, TOO_DAMP, ASLEEP, LEFT };  // editDraw has a list in this order
+  enum Page : uint8_t { NOW, GRAPH, DAYS, USUAL, YEAR, NEWS, NIGHT, COMFORT, OUTLOOK, HEIGHT, PLUGS, PAGES, OPTIONS, EDIT, WIPE, LISTEN } page = NOW;
+  enum Opt : uint8_t { UNITS, TEMP_FIX, HUMID_FIX, HIGH_UP, FROM_CASE, NUDGE, CLEAR, TOO_WARM, TOO_COLD, TOO_DAMP, ASLEEP, LEFT, EARS };  // editDraw has a list in this order
 
   I2c wire;
   Chips chips;
@@ -91,7 +80,7 @@ struct RoomApp : App {
   bool yearNew = false;
   int yearSpan = 0;
   bool tried = false;
-  float val[CHANNELS] = {NAN, NAN, NAN, NAN, NAN, NAN};  // smoothed and corrected: what is shown and written down
+  float val[CHANNELS] = {NAN, NAN, NAN, NAN, NAN, NAN, NAN};  // smoothed and corrected: what is shown and written down
   Smooth soft[CHANNELS], quick;
   uint32_t fed[CHANNELS] = {};  // the reading that went into soft last
   bool guess = false;           // the temperature is worked out from the warmth in the case
@@ -102,6 +91,7 @@ struct RoomApp : App {
   uint32_t bootS = 0;
   // kept
   bool metric = false, nudge = true, askOpen = true, asleep = false;  // asleep: also measures then
+  bool ears = false;      // listens how loud it is. Only when somebody wants that
   float tempFix = 0, humidFix = 0, metres = NAN, caseFix = NAN;
   Watch warm, damp;       // warnings for the temperature and the humidity, kept too
   uint32_t blinkAt = 0;
@@ -126,7 +116,7 @@ struct RoomApp : App {
   const Year* Y() const { return fakeYear ? fakeYear : year; }
   float lux() const { return demo ? NAN : val[LIGHT]; }
   bool has(Ch c) const { return !isnan(val[c]); }
-  bool addOn() const { return demo ? demo != 2 && demo != 9 && demo != 12 : chips.count() > 0; }
+  bool addOn() const { return demo ? demo != 2 && demo != 9 && demo != 12 && demo != 23 && demo != 25 : chips.count() > 0; }
   bool guessed() const { return guess && has(TEMP); }
   bool measured() const { return has(TEMP) && !guess; }
   void afresh(Ch c) { soft[c].clear(); fed[c] = 0; }
@@ -139,7 +129,7 @@ struct RoomApp : App {
     return c == TEMP || c == INSIDE ? v * 1.8f + 32 : c == PRESS ? v / 33.8639f : v;
   }
   const char* unit(Ch c) const {
-    static const char* const US[] = {"F", "%", "inHg", "ppm", "lux", "F"}, *const SI[] = {"C", "%", "hPa", "ppm", "lux", "C"};
+    static const char* const US[] = {"F", "%", "inHg", "ppm", "lux", "F", "dB"}, *const SI[] = {"C", "%", "hPa", "ppm", "lux", "C", "dB"};
     return (metric ? SI : US)[c];
   }
   int digits(Ch c) const { return c == TEMP || c == INSIDE ? 1 : c == PRESS ? metric ? 1 : 2 : 0; }
@@ -149,11 +139,11 @@ struct RoomApp : App {
     return s == "-0.0" ? String("0.0") : s;
   }
   static const char* nameOf(Ch c) {
-    static const char* const N[] = {"Temperature", "Humidity", "Air pressure", "CO2 in the air", "Light", "Inside the case"};
+    static const char* const N[] = {"Temperature", "Humidity", "Air pressure", "CO2 in the air", "Light", "Inside the case", "How loud it is"};
     return N[c];
   }
   static const char* idOf(Ch c) {
-    static const char* const N[] = {"temp", "humidity", "pressure", "co2", "light", "inside"};
+    static const char* const N[] = {"temp", "humidity", "pressure", "co2", "light", "inside", "loud"};
     return N[c];
   }
   static uint16_t tempColor(float c) {
@@ -169,6 +159,7 @@ struct RoomApp : App {
       case HUMID: return WATER;
       case PRESS: return SKY;
       case CO2: { const Mood m = freshness(val[CO2]).mood; return m == BAD ? col::bad : m == NOTE ? col::warn : LEAF; }
+      case LOUD: return VOICE;
       default: return SUN;
     }
   }
@@ -180,7 +171,7 @@ struct RoomApp : App {
     switch (p) {
       case YEAR: return Y() && Y()->newest;
       case USUAL: return net::timeValid();
-      case NIGHT: return net::timeValid() && (measured() || has(HUMID) || has(CO2));
+      case NIGHT: return net::timeValid() && (measured() || has(HUMID) || has(CO2) || has(LOUD));
       case COMFORT: return measured() && has(HUMID);
       case OUTLOOK: case HEIGHT: return has(PRESS);
       default: return p < PAGES;
@@ -212,6 +203,7 @@ struct RoomApp : App {
     nudge = j["nudge"] | true;
     askOpen = j["window"] | true;
     asleep = j["asleep"] | false;
+    ears = j["loud"] | false;
     tempFix = constrain(j["temp"] | 0.0f, -15.0f, 15.0f);
     humidFix = constrain(j["humidity"] | 0.0f, -30.0f, 30.0f);
     metres = j["metres"] | NAN;
@@ -227,6 +219,7 @@ struct RoomApp : App {
     j["nudge"] = nudge;
     j["window"] = askOpen;
     j["asleep"] = asleep;
+    j["loud"] = ears;
     j["temp"] = tempFix;
     j["humidity"] = humidFix;
     if (!isnan(metres)) j["metres"] = metres;
@@ -250,7 +243,24 @@ struct RoomApp : App {
     free(t);
     return good;
   }
-  static bool goodFile(const char* path, bool ofYear) { return ofYear ? wholeFile<Year>(path, YEAR_MAGIC) : wholeFile<Log>(path, MAGIC); }
+  static bool goodFile(const char* path, bool ofYear) {
+    return ofYear ? wholeFile<Year>(path, YEAR_MAGIC) || wholeFile<OldYear>(path, YEAR_MAGIC) : wholeFile<Log>(path, MAGIC) || wholeFile<OldLog>(path, MAGIC);
+  }
+  // The file, or one from the version before, which measured less. That one goes on with a gap where it knows nothing
+  template <class T, class OLD>
+  static bool readFile(const char* path, T* to, uint32_t magic) {
+    if (!LittleFS.exists(path)) return false;
+    File f = LittleFS.open(path, "r");
+    bool good = false;
+    if (f && f.size() == sizeof(OLD)) {
+      OLD* o = (OLD*)heap_caps_malloc(sizeof(OLD), MALLOC_CAP_SPIRAM);
+      good = o && whole(f, o, magic);
+      if (good) to->takeOver(*o);
+      free(o);
+    } else good = whole(f, to, magic);
+    if (f) f.close();
+    return good;
+  }
   bool ready() {
     if (log) return true;
     if (tried) return false;
@@ -266,9 +276,7 @@ struct RoomApp : App {
     if (door) door->begin(now);
     esp_register_shutdown_handler([] { roomApp()->sleeping(); });  // every restart on purpose comes past here, an update too
     if (LittleFS.exists("/room.tmp")) LittleFS.remove("/room.tmp");  // the power went while it was saving. The one before is whole
-    File f = LittleFS.exists("/room.bin") ? LittleFS.open("/room.bin", "r") : File();
-    const bool good = whole(f, log, MAGIC);
-    if (f) f.close();
+    const bool good = readFile<Log, OldLog>("/room.bin", log, MAGIC);
     if (!good) { log->day.clear(now); log->week.clear(now); return true; }
     offSince = log->offSince;
     bootS = log->bootS;
@@ -301,7 +309,7 @@ struct RoomApp : App {
     for (int i = 0; i < peeks.n && i < Peeks::N; i++) {
       if (peeks.s[i] / Day::S <= log->day.slot || peeks.s[i] > rtcS()) continue;
       float x[CHANNELS];
-      for (int c = 0; c < CHANNELS; c++) x[c] = unpack((Ch)c, peeks.v[i][c]);
+      for (int c = 0; c < CHANNELS; c++) x[c] = c < Peeks::KINDS ? unpack((Ch)c, peeks.v[i][c]) : NAN;
       log->day.add(peeks.s[i], x);
       log->week.add(peeks.s[i], x);
       dirty = true;
@@ -342,7 +350,7 @@ struct RoomApp : App {
       return;
     }
     peeks.s[peeks.n] = rtcS();
-    for (int c = 0; c < CHANNELS; c++) peeks.v[peeks.n][c] = pack((Ch)c, val[c]);
+    for (int c = 0; c < Peeks::KINDS; c++) peeks.v[peeks.n][c] = pack((Ch)c, val[c]);
     peeks.n++;
   }
   uint32_t peekEvery() const { return asleep && log && !unsaved ? PEEK_S : 0; }
@@ -397,6 +405,7 @@ struct RoomApp : App {
     return !a || !strcmp(a->id, "room") || !strcmp(a->id, "battery") || !strcmp(a->id, "settings") || !strcmp(a->id, "clock") || !strcmp(a->id, "lamp");
   }
   void sleeping() override {
+    stopEar();
     chips.sleep();
     peeks.n = 0;
     peeks.tempFix = tempFix, peeks.humidFix = humidFix, peeks.caseFix = caseFix, peeks.metres = metres;
@@ -411,9 +420,7 @@ struct RoomApp : App {
     year = (Year*)heap_caps_malloc(sizeof(Year), MALLOC_CAP_SPIRAM);
     if (!year) return;
     if (LittleFS.exists("/year.tmp")) LittleFS.remove("/year.tmp");
-    File f = LittleFS.exists("/year.bin") ? LittleFS.open("/year.bin", "r") : File();
-    const bool good = whole(f, year, YEAR_MAGIC);
-    if (f) f.close();
+    const bool good = readFile<Year, OldYear>("/year.bin", year, YEAR_MAGIC);
     if (!good) year->clear();
   }
   void saveYear() {
@@ -479,7 +486,7 @@ struct RoomApp : App {
     }
     if (!isnan(x[HUMID])) x[HUMID] = constrain(x[HUMID] + humidFix, 0.0f, 100.0f);
     static const float TAU[] = {12, 12, 15, 20, 3, 30}, JUMP[] = {1.5f, 6, 1.5f, 250, 60, 3};
-    for (int c = 0; c < CHANNELS; c++) {
+    for (int c = 0; c < LOUD; c++) {  // that one comes from listen()
       if (c == INSIDE) from[c] = now | 1;
       if (isnan(x[c])) { val[c] = NAN; afresh((Ch)c); continue; }
       if (from[c] == fed[c]) { val[c] = soft[c].v; continue; }  // another sensor had news, not this one
@@ -497,11 +504,70 @@ struct RoomApp : App {
       if (page == HEIGHT && isOpen(this)) steps.push(lift);
     }
   }
+
+  // ---------------------------------------------------------------- how loud it is
+  // Every 15 seconds the microphone is on for a good second. It starts with a thump, so the first part does not count. The other 0.4 seconds
+  // become one number, piece by piece as the main loop comes by, and nothing of the sound is kept: each piece overwrites the one before.
+  // All others go first. It only listens while nothing sounds, no hand is on the T-Embed (it would hear the knob) and a calm app is open,
+  // as switching the microphone on and off takes a moment. An app that wants the microphone gets it at once, see mic.cpp.
+  static constexpr uint32_t EAR_EVERY = 15000, EAR_WAKES = 700, EAR_PATIENCE = 4000, EAR_HOLDS = 300000;  // ms. The last: so long a level is what it is now
+  static constexpr int EAR_FULL = 6400, EAR_LEAST = 1600;  // samples: 0.4 and 0.1 s
+  static constexpr uint32_t EAR_HEAP = 60000;  // it takes 3 KB of the inner memory for that second. A secure connection needs what is left when there is less
+  Ear ear;
+  bool earOn = false, heardNew = false;
+  uint32_t earAt = 0, earNext = 0, noisyAt = 0, heardAt = 0;  // on since, next time, the last own sound, the last level
+  uint32_t earStarts = 0, earCost = 0;                        // how often, and the longest that switching it on took, in microseconds
+  float heard = NAN;
+  void stopEar() {
+    if (!earOn) return;
+    earOn = false;
+    mic::giveBack();
+  }
+  void listen(uint32_t now) {
+    const bool noisy = sfx::busy() || sfx::taken();
+    if (noisy) noisyAt = now;
+    if (now - heardAt >= EAR_HOLDS) heard = NAN;
+    if (earOn && !mic::borrowed()) { earOn = false; earNext = now + 3000; }  // an app took it
+    const bool may = ears && !demo && !mic::taken() && !noisy && now - noisyAt > 400 && untouchedMs() > 1500 && calm();
+    if (!may) {
+      if (earOn) { stopEar(); earNext = now + 1000; }
+      else if ((int32_t)(now - earNext) > 0) earNext = now;  // or it would be in the future again after 25 days
+    } else if (!earOn) {
+      if ((int32_t)(now - earNext) < 0) return;
+      earNext = now + EAR_EVERY;
+      if (ESP.getFreeHeap() < EAR_HEAP) return;
+      const uint32_t t = micros();
+      earOn = mic::borrow(6, 256);  // 0.1 s, so a slow moment takes only a little away
+      earCost = max<uint32_t>(earCost, micros() - t);
+      earStarts += earOn;
+      earAt = now;
+      ear.begin();
+    } else {
+      int16_t b[256];
+      size_t got = 0;
+      for (int k = 0; k < 6 && ear.n < EAR_FULL && i2s_read(I2S_NUM_0, b, sizeof b, &got, 0) == ESP_OK && got; k++) if (now - earAt > EAR_WAKES) ear.add(b, got / 2, mic::GAIN);
+      const bool enough = ear.n >= EAR_FULL || (ear.n >= EAR_LEAST && now - earAt > 1500);
+      if (enough) heard = constrain(mic::db(ear.rms()), limits(LOUD).lo, limits(LOUD).hi), heardAt = now, heardNew = true;
+      if (enough || now - earAt > EAR_PATIENCE) stopEar();
+    }
+  }
+  void setEars(bool on) {
+    ears = on;
+    if (!on) stopEar();
+    heard = NAN, heardNew = false;  // no old level when it is turned on again
+    earNext = millis();
+    val[LOUD] = NAN;
+    saveOptions();
+  }
+
   void background() override {
     const uint32_t now = millis();
     if (stream && !demo && now - streamAt >= stream * 1000u) tell(now);
     if (demo && !isOpen(this) && now - demoAt > 1000) endDemo();  // something else opened instead
-    if (demo || !ready()) return;
+    if (demo) { stopEar(); return; }
+    if (!ready()) return;
+    listen(now);
+    val[LOUD] = heard;
     const App* a = currentApp();
     if (a && !strcmp(a->id, "nfc")) return;  // the wires belong to the tag reader for now
     const bool open = a == this;
@@ -512,8 +578,12 @@ struct RoomApp : App {
       noteAt = now;
       placeOld();
       const uint32_t s = rtcS();
-      log->day.add(s, val);
-      log->week.add(s, val);
+      float x[CHANNELS];
+      memcpy(x, val, sizeof x);
+      if (!heardNew) x[LOUD] = NAN;  // each level counts once
+      heardNew = false;
+      log->day.add(s, x);
+      log->week.add(s, x);
       dirty = true;
       if (warm.feed(measured() ? val[TEMP] : NAN, 0.3f, now)) warn(TEMP, !isnan(warm.hi) && val[TEMP] > warm.hi - 0.3f ? "Warmer than your limit: " : "Colder than your limit: ");
       if (damp.feed(val[HUMID], 2, now)) warn(HUMID, "Damper than your limit: ");
@@ -523,7 +593,7 @@ struct RoomApp : App {
       }
       if (door && measured()) {
         if (const uint32_t who = chips.who(now); who != doorWho) { doorWho = who; corrected(); }
-        const Opened o = door->feed(s, val);
+        const Opened o = door->feed(s, x);
         if (o.steps && askOpen) ui::toast(colder(o.by) + " in " + String(o.steps) + " min. Is a window open?", col::warn, 8000);
       }
       if (now - savedAt > 1200000 && calm()) save();  // every 20 minutes
@@ -577,8 +647,8 @@ struct RoomApp : App {
       if (in.click) switch (page) {
         case YEAR: yearSpan = (yearSpan + 1) % 3; sfx::tick(); break;
         case NEWS: newsWeek = !newsWeek; newsAt = 0; sfx::tick(); break;
-        case DAYS: case USUAL: if (!*otherUnit()) break;  // fall through
-        case NOW: case NIGHT: case COMFORT: metric = !metric; shown = NAN; saveOptions(); sfx::tick(); break;
+        case DAYS: case USUAL: case NIGHT: if (page == NIGHT ? !measured() : !*otherUnit()) break;  // fall through
+        case NOW: case COMFORT: metric = !metric; shown = NAN; saveOptions(); sfx::tick(); break;
         case GRAPH: span = (span + 1) % 4; sfx::tick(); break;
         case HEIGHT: zero = quick.v; lift = 0; steps.clear(); sfx::ok(); break;
         case PLUGS: openOptions(); sfx::tick(); break;
@@ -596,6 +666,11 @@ struct RoomApp : App {
     if (page == WIPE) {
       if (in.back) openOptions();
       else if (in.click) { wipe(); openOptions(); sfx::ok(); ui::toast("The history starts again"); }
+      return;
+    }
+    if (page == LISTEN) {
+      if (in.back) openOptions();
+      else if (in.click) { setEars(true); openOptions(); sfx::ok(); }
       return;
     }
     // EDIT
@@ -649,6 +724,7 @@ struct RoomApp : App {
     if (has(CO2)) add(NUDGE, "Say when it is stuffy", nudge ? "on" : "off");
     if (measured()) add(LEFT, "Ask when a window stays open", askOpen ? "on" : "off");
     add(ASLEEP, "Measure while it sleeps", asleep ? "on" : "off");
+    add(EARS, "Listen how loud it is", ears ? "on" : "off");
     add(CLEAR, "Start the history again", "");
     opts.sel = constrain(keep, 0, (int)optIds.size() - 1);
   }
@@ -659,6 +735,7 @@ struct RoomApp : App {
     if (o == NUDGE) { nudge = !nudge; saveOptions(); openOptions(); return; }
     if (o == LEFT) { askOpen = !askOpen; saveOptions(); openOptions(); return; }
     if (o == ASLEEP) { asleep = !asleep; saveOptions(); openOptions(); if (asleep) ui::toast("Every 15 minutes, with a dark screen", color, 3000); return; }
+    if (o == EARS) { if (demo) return; if (ears) { setEars(false); openOptions(); } else page = LISTEN; return; }  // first it says what that means
     if (o == CLEAR) { page = WIPE; return; }
     editing = o;
     editV = o == TOO_WARM ? conv(TEMP, isnan(warm.hi) ? val[TEMP] + 3 : warm.hi) : o == TOO_COLD ? conv(TEMP, isnan(warm.lo) ? val[TEMP] - 3 : warm.lo) : o == TOO_DAMP ? isnan(damp.hi) ? 65 : damp.hi
@@ -739,7 +816,7 @@ struct RoomApp : App {
     constexpr int N = 90;
     const Range r = range(L()->day, c, N);
     if (r.n < 2) return;
-    static const float LEAST[] = {1, 4, 1, 100, 50, 1};
+    static const float LEAST[] = {1, 4, 1, 100, 50, 1, 20};
     const float pad = max(0.0f, LEAST[c] - (r.hi - r.lo)) / 2, lo = r.lo - pad, hi = r.hi + pad;
     int px = -1, py = 0;
     for (int a = N - 1; a >= 0; a--) {
@@ -757,7 +834,7 @@ struct RoomApp : App {
   void tile(TFT_eSprite& g, int x, int y, int w, int h, Ch c) const {
     const uint16_t k = colorOf(c);
     g.fillRoundRect(x, y, w, h, 6, col::panel);
-    static const char* const SHORT[] = {"TEMPERATURE", "HUMIDITY", "PRESSURE", "CO2", "LIGHT", "IN THE CASE"};
+    static const char* const SHORT[] = {"TEMPERATURE", "HUMIDITY", "PRESSURE", "CO2", "LIGHT", "IN THE CASE", "LOUDNESS"};
     String s = c == PRESS && metric ? String(lroundf(val[c])) : c == LIGHT && val[c] >= 10000 ? String(val[c] / 1000, 0) + "k" : num(c, val[c]);
     const int vw = ui::textW(g, s, 3), uw = ui::textW(g, unit(c), 0);
     const bool beside = 12 + vw + uw < w - 3;  // else the unit goes to the top right
@@ -766,6 +843,17 @@ struct RoomApp : App {
     if (beside) ui::text(g, unit(c), x + 10 + vw, y + 28, col::dim, 0);
     else ui::text(g, unit(c), x + w - 5, y + 5, col::dim, 0, ui::R);
     if (h >= 50) spark(g, c, x + 5, y + 40, w - 10, h - 44, k, col::panel);
+  }
+  // Shows that it listens now and then: a small microphone, brighter in the second when it is on
+  void micSign(TFT_eSprite& g, int x) const {
+    const uint16_t c = earOn ? VOICE : ui::blend(col::panel, VOICE, 150);
+    g.fillRoundRect(x + 2, 4, 5, 9, 2, c);
+    g.drawFastVLine(x, 9, 3, c);
+    g.drawFastVLine(x + 8, 9, 3, c);
+    g.drawFastHLine(x + 1, 12, 2, c), g.drawFastHLine(x + 6, 12, 2, c);
+    g.drawFastHLine(x + 2, 14, 5, c);
+    g.drawFastVLine(x + 4, 14, 4, c);
+    g.drawFastHLine(x + 2, 18, 5, c);
   }
   void nowDraw(TFT_eSprite& g) {
     const Ch main = has(TEMP) ? TEMP : INSIDE;
@@ -811,6 +899,18 @@ struct RoomApp : App {
         ui::text(g, "Looking for sensors", x + w / 2, y + 76, col::dim, 1, ui::C);
         return;
       }
+      if (ears) {  // the loudness needs nothing plugged in
+        if (has(LOUD)) tile(g, x, y, w, 74, LOUD);
+        else {
+          g.fillRoundRect(x, y, w, 74, 6, col::panel);
+          ui::text(g, "LOUDNESS", x + 7, y + 5, col::dim, 0);
+          ui::text(g, "Listening", x + w / 2, y + 22, col::text, 1, ui::C);
+          ui::text(g, "The first value comes soon", x + w / 2, y + 45, col::dim, 0, ui::C);
+        }
+        g.fillRoundRect(x, y + 80, w, 32, 6, col::panel);
+        ui::text(g, "Plug in a sensor", x + w / 2, y + 85, col::dim, 1, ui::C);
+        return;
+      }
       g.fillRoundRect(x, y, w, h, 6, col::panel);
       ui::icon(g, Icon::Plus, x + w / 2, y + 22, 22, color, col::panel);
       ui::text(g, "Plug in a sensor", x + w / 2, y + 42, col::text, 1, ui::C);
@@ -820,7 +920,7 @@ struct RoomApp : App {
     }
     Ch list[4];
     int n = 0;
-    for (Ch c : {HUMID, CO2, PRESS, LIGHT, INSIDE}) if (n < 4 && has(c) && c != main) list[n++] = c;
+    for (Ch c : {HUMID, CO2, PRESS, LOUD, LIGHT, INSIDE}) if (n < 4 && has(c) && c != main) list[n++] = c;
     if (n == 3) n = has(INSIDE) && list[2] == INSIDE ? 2 : 3;  // the case is the least interesting
     const int cols = n > 2 ? 2 : 1, rows = n > 1 ? 2 : 1, cw = (w - (cols - 1) * 6) / cols, ch = (h - (rows - 1) * 6) / rows;
     for (int i = 0; i < n; i++) tile(g, x + i % cols * (cw + 6), y + i / cols * (ch + 6), n == 3 && i == 2 ? w : cw, ch, list[i]);
@@ -842,7 +942,7 @@ struct RoomApp : App {
       const String lo = brief ? String(lroundf(r.lo)) : num(what, r.lo), hi = brief ? String(lroundf(r.hi)) : num(what, r.hi);
       ui::text(g, lo + " to " + hi, SCREEN_W - 10, 29, col::dim, 1, ui::R);
     }
-    static const float LEAST[] = {2, 6, 2, 200, 40, 2}, LEAST_US[] = {3.6f, 6, 0.06f, 200, 40, 3.6f};
+    static const float LEAST[] = {2, 6, 2, 200, 40, 2, 20}, LEAST_US[] = {3.6f, 6, 0.06f, 200, 40, 3.6f, 20};
     const float least = (metric ? LEAST : LEAST_US)[what];
     const int digits = what == PRESS && !metric ? 2 : least < 4 && r.n && conv(what, r.hi) - conv(what, r.lo) < 4 ? 1 : 0;
     const int x = what == PRESS || what == LIGHT || what == CO2 ? 40 : 32;
@@ -862,7 +962,7 @@ struct RoomApp : App {
     if (clock) { const time_t now = time(nullptr); localtime_r(&now, &m); }
     const Range all = range(t, what, Week::N);
     static const char* const DAY[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
-    static const float LEAST[] = {1, 4, 1, 100, 50, 1};
+    static const float LEAST[] = {1, 4, 1, 100, 50, 1, 20};
     const float least = max(all.hi - all.lo, LEAST[what]);
     const int x = 100, w = 154;
     auto at = [&](float v) { return x + (int)((w - 6) * (v - all.lo) / least); };
@@ -970,7 +1070,7 @@ struct RoomApp : App {
     }
     const Range* band = u.before;
     float* line = u.today;
-    if (has(what)) line[at] = val[what];
+    if (has(what) && what != LOUD) line[at] = val[what];  // a level of half a second says little about the quarter of an hour
     float lo = NAN, hi = NAN;
     int known = 0;
     auto wider = [&](float v) { if (isnan(v)) return; if (isnan(lo) || v < lo) lo = v; if (isnan(hi) || v > hi) hi = v; };
@@ -980,13 +1080,14 @@ struct RoomApp : App {
     }
     ui::text(g, "Today", x, 27, col::text);
     if (isnan(lo)) { ui::text(g, "Nothing measured", x + w / 2, y + 28, col::dim, 1, ui::C); return; }
-    if (band[at].n && has(what)) {
-      const float d = conv(what, val[what]) - conv(what, band[at].mean);
-      static const float SAME[] = {0.5f, 2, 1, 60, 20, 0.5f};
-      const String s = fabsf(val[what] - band[at].mean) < SAME[what] ? String("as usual") : String(fabsf(d), digits(what)) + " " + unit(what) + (d > 0 ? " more than usual" : " less than usual");
+    const float is = line[at];
+    if (band[at].n && has(what) && !isnan(is)) {
+      const float d = conv(what, is) - conv(what, band[at].mean);
+      static const float SAME[] = {0.5f, 2, 1, 60, 20, 0.5f, 5};
+      const String s = fabsf(is - band[at].mean) < SAME[what] ? String("as usual") : String(fabsf(d), digits(what)) + " " + unit(what) + (d > 0 ? " more than usual" : " less than usual");
       ui::text(g, s, SCREEN_W - 8, 27, col::dim, 1, ui::R);
     }
-    static const float LEAST[] = {2, 8, 4, 200, 50, 2};
+    static const float LEAST[] = {2, 8, 4, 200, 50, 2, 20};
     float a = conv(what, lo), b = conv(what, hi);
     const float least = fabsf(conv(what, LEAST[what]) - conv(what, 0));
     if (b - a < least) { const float c = (a + b) / 2; a = c - least / 2, b = c + least / 2; }
@@ -1037,7 +1138,7 @@ struct RoomApp : App {
     ui::text(g, yearName(yearSpan), x, 27, col::text);
     if (!n) { ui::text(g, "Nothing measured", x + w / 2, y + 28, col::dim, 1, ui::C); return; }
     ui::text(g, num(what, lo) + " to " + num(what, hi) + " " + unit(what), SCREEN_W - 8, 27, col::dim, 1, ui::R);
-    static const float LEAST[] = {2, 8, 4, 200, 50, 2};
+    static const float LEAST[] = {2, 8, 4, 200, 50, 2, 20};
     float a = conv(what, lo), b = conv(what, hi);
     const float least = fabsf(conv(what, LEAST[what]) - conv(what, 0));
     if (b - a < least) { const float m = (a + b) / 2; a = m - least / 2, b = m + least / 2; }
@@ -1140,6 +1241,10 @@ struct RoomApp : App {
       const Spell s = darkest(L()->day, Day::N);
       if (s.from - s.to > 60) say(LIGHT, FINE, "Dark for " + length(s.from - s.to, Day::S), "From " + clockTime(s.from, Day::S) + " to " + clockTime(s.to, Day::S));
     }
+    if (has(LOUD)) {
+      const Range l = range(t, LOUD, T::N);
+      if (l.n >= enough) say(LOUD, FINE, "Loudest " + clockTime(l.hiAge, S) + ", about " + num(LOUD, l.hi) + " dB", "Quietest " + clockTime(l.loAge, S) + ", about " + num(LOUD, l.lo) + " dB");
+    }
     if (has(PRESS)) {
       const Range p = range(t, PRESS, T::N);
       if (p.n >= enough && p.hi - p.lo > 3) say(PRESS, FINE, "Pressure " + num(PRESS, p.lo) + " to " + num(PRESS, p.hi) + " " + unit(PRESS), p.loAge < p.hiAge ? "Lower now than " + clockTime(p.hiAge, S) : "Higher now than " + clockTime(p.loAge, S));
@@ -1174,20 +1279,33 @@ struct RoomApp : App {
     static uint32_t at = 0;
     if (at != (millis() / 3000 | 1) + demo * 1000000u) { at = (millis() / 3000 | 1) + demo * 1000000u; n = night(L()->day, secondsToday()); }
     if (!n.known) { ui::message(g, "Nothing to say yet", "Leave it on beside your bed.\nIt says how the air was.", color); return; }
-    const uint16_t c = n.score >= 85 ? col::good : n.score >= 60 ? col::warn : col::bad;
-    ui::gauge(g, 58, 86, 48, 8, n.score / 100.0f, c, String(n.score), "of 100");
+    const Range& loud = n.r[LOUD];
+    const uint16_t c = !n.air ? moodColor(n.mood[LOUD]) : n.score >= 85 ? col::good : n.score >= 60 ? col::warn : col::bad;
+    if (n.air) ui::gauge(g, 58, 86, 48, 8, n.score / 100.0f, c, String(n.score), "of 100");
+    else ui::gauge(g, 58, 86, 48, 8, constrain((loud.mean - 20) / 60, 0.02f, 1.0f), c, String(lroundf(loud.mean)), "dB");
     const int x = 120;
     ui::text(g, n.head, x, 28, c, 2);
     ui::text(g, n.soFar ? "so far" : clockTime(n.to, Day::S), SCREEN_W - 10, 29, col::dim, 1, ui::R);
     if (!n.soFar) ui::text(g, "until", SCREEN_W - 14 - ui::textW(g, clockTime(n.to, Day::S)), 29, col::dim, 1, ui::R);
-    int y = 50;
-    for (Ch k : {TEMP, HUMID, CO2}) {
+    if (!n.air) {  // it only listened
+      static const char* const WHAT[] = {"Average", "Quietest", "Loudest"};
+      const String v[] = {"about " + String(lroundf(loud.mean)) + " dB", String(lroundf(loud.lo)) + " dB, " + clockTime(loud.loAge, Day::S), String(lroundf(loud.hi)) + " dB, " + clockTime(loud.hiAge, Day::S)};
+      for (int i = 0; i < 3; i++) {
+        ui::text(g, WHAT[i], x, 51 + i * 20, col::dim);
+        ui::text(g, v[i], SCREEN_W - 10, 51 + i * 20, col::text, 1, ui::R);
+      }
+      ui::text(g, n.advice, x, 118, col::dim);
+      return;
+    }
+    const int step = n.word[TEMP] && n.word[HUMID] && n.word[CO2] && n.word[LOUD] ? 17 : 20;
+    int y = step < 20 ? 48 : 50;
+    for (Ch k : {TEMP, HUMID, CO2, LOUD}) {
       if (!n.word[k]) continue;
       const Range& r = n.r[k];
       auto brief = [&](float v) { return String(lroundf(conv(k, v))); };
-      ui::text(g, k == CO2 ? "up to " + brief(r.hi) + " ppm" : brief(r.lo) + " to " + brief(r.hi) + (k == HUMID ? "%" : " " + String(unit(k))), x, y, col::text);
+      ui::text(g, k == CO2 ? "up to " + brief(r.hi) + " ppm" : k == LOUD ? "about " + brief(r.lo) + " to " + brief(r.hi) + " dB" : brief(r.lo) + " to " + brief(r.hi) + (k == HUMID ? "%" : " " + String(unit(k))), x, y, col::text);
       ui::text(g, n.word[k], SCREEN_W - 10, y, n.mood[k] == FINE ? col::good : moodColor(n.mood[k]), 1, ui::R);
-      y += 20;
+      y += step;
     }
     ui::text(g, n.advice, x, 118, col::dim);
   }
@@ -1317,8 +1435,10 @@ struct RoomApp : App {
   }
 
   void draw(TFT_eSprite& g) override {
-    static const char* const T[] = {"Room", "Room history", "Day by day", "", "", "What stands out", "Last night", "Comfort", "Weather outlook", "Height", "Sensors plugged in", "", "Adjust", "Adjust", "Start again"};
-    ui::header(g, page == DAYS || page == USUAL ? String(nameOf(what)) + ", " + unit(what) : page == YEAR ? nameOf(what) : page == NEWS ? newsWeek ? "The last 7 days" : "The last 24 hours" : T[page], color);
+    static const char* const T[] = {"Room", "Room history", "Day by day", "", "", "What stands out", "Last night", "Comfort", "Weather outlook", "Height", "Sensors plugged in", "", "Adjust", "Adjust", "Start again", "How loud it is"};
+    const String title = page == DAYS || page == USUAL ? String(nameOf(what)) + ", " + unit(what) : String(page == YEAR ? nameOf(what) : page == NEWS ? newsWeek ? "The last 7 days" : "The last 24 hours" : T[page]);
+    ui::header(g, title, color);
+    if (ears && page < PAGES) micSign(g, 14 + ui::textW(g, title, 2));
     if (!L()) { ui::message(g, "Not enough memory", "Try Settings, Restart.", col::bad); ui::footer(g, "", ""); return; }
     const char* units = metric ? "Show F" : "Show C";
     switch (page) {
@@ -1334,7 +1454,7 @@ struct RoomApp : App {
       case USUAL: usualDraw(g); ui::footer(g, "Pages", otherUnit(), "Back", "Next one"); break;
       case YEAR: yearDraw(g); ui::footer(g, "Pages", yearName((yearSpan + 1) % 3), "Back", "Next one"); break;
       case NEWS: newsDraw(g); ui::footer(g, "Pages", newsWeek ? "24 hours" : "7 days", "Back", "Adjust"); break;
-      case NIGHT: nightDraw(g); ui::footer(g, "Pages", units, "Back", "Adjust"); break;
+      case NIGHT: nightDraw(g); ui::footer(g, "Pages", measured() ? units : "", "Back", "Adjust"); break;
       case COMFORT: comfortDraw(g); ui::footer(g, "Pages", units, "Back", "Adjust"); break;
       case OUTLOOK: outlookDraw(g); ui::footer(g, "Pages", "", "Back", "Adjust"); break;
       case HEIGHT: heightDraw(g); ui::footer(g, "Pages", "Zero here", "Back", "Adjust"); break;
@@ -1342,6 +1462,10 @@ struct RoomApp : App {
       case OPTIONS: opts.draw(g, color); ui::footer(g, "Choose", "Change"); return;
       case EDIT: editDraw(g); ui::footer(g, "Change", "Keep", "Undo", editing >= TOO_WARM ? "Off" : "Forget"); return;
       case WIPE: ui::message(g, "Forget the whole history?", "Seven days of curves are gone then.\nCorrections and units stay.", col::bad); ui::footer(g, "", "Forget it", "No, go back"); return;
+      case LISTEN:
+        ui::message(g, "Listen how loud it is?", "Every 15 seconds it listens for a second.\nOnly one number stays: about how loud it was.\nIt never records or keeps any sound.", VOICE);
+        ui::footer(g, "", "Turn it on", "No, go back");
+        return;
       default: return;
     }
     if (page != HEIGHT) dots(g);
@@ -1349,7 +1473,7 @@ struct RoomApp : App {
 
   // ---------------------------------------------------------------- commands
   const char* help() override {
-    return "now | history <temp|humidity|pressure|co2|light|inside> <hours, 1 to 168> | sensors | units <c|f> | correct <temp|humidity> <real value now, in C or %, or off> | height <metres above the sea|off> | warn <warm|cold|damp> <C, or %, or off> | asleep <on|off> | zero | stream <seconds|off> | days <what> | page <1-11> | night | facts <day|week> | year <what> | clear yes";
+    return "now | history <temp|humidity|pressure|co2|light|inside|loud> <hours, 1 to 168> | sensors | units <c|f> | correct <temp|humidity> <real value now, in C or %, or off> | height <metres above the sea|off> | warn <warm|cold|damp> <C, or %, or off> | asleep <on|off> | listen <on|off> | zero | stream <seconds|off> | days <what> | page <1-11> | night | facts <day|week> | year <what> | clear yes";
   }
   static void put(JsonDocument& d, const char* k, float v, int digits) { if (!isnan(v)) d[k] = serialized(String(v, digits)); }
   void nowJson(JsonDocument& d) {  // always in C, %, hPa, ppm and lux. What nobody measures is left out
@@ -1362,6 +1486,7 @@ struct RoomApp : App {
     put(d, "co2", val[CO2], 0);
     put(d, "lux", val[LIGHT], val[LIGHT] < 10 ? 1 : 0);
     put(d, "caseC", val[INSIDE], 1);
+    put(d, "loudDb", val[LOUD], 1);
     if (has(TEMP) && has(HUMID)) {
       put(d, "dewC", dewPoint(val[TEMP], val[HUMID]), 1);
       put(d, "feelsC", feelsLike(val[TEMP], val[HUMID]), 1);
@@ -1395,12 +1520,13 @@ struct RoomApp : App {
       nowJson(d);
       if (searching()) d["searching"] = true;
       if (unsaved) d["notSaved"] = true;
+      if (ears) d["listening"] = true;
       d["sensors"] = chips.count();
     } else if (verb == "history") {
       int c = 0;
       while (c < CHANNELS && a != idOf((Ch)c)) c++;
       const int hours = b.length() ? b.toInt() : 24;
-      if (c == CHANNELS || hours < 1 || hours > 168) { cmd::error("history <temp|humidity|pressure|co2|light|inside> <hours, 1 to 168>"); return true; }
+      if (c == CHANNELS || hours < 1 || hours > 168) { cmd::error("history <temp|humidity|pressure|co2|light|inside|loud> <hours, 1 to 168>"); return true; }
       const bool wide = hours > 24;
       const int s = wide ? Week::S : Day::S, n = hours * 3600 / s;
       d["what"] = idOf((Ch)c);
@@ -1414,7 +1540,7 @@ struct RoomApp : App {
     } else if (verb == "year") {
       int c = 0;
       while (c < CHANNELS && args != idOf((Ch)c)) c++;
-      if (c == CHANNELS) { cmd::error("year <temp|humidity|pressure|co2|light|inside>"); return true; }
+      if (c == CHANNELS) { cmd::error("year <temp|humidity|pressure|co2|light|inside|loud>"); return true; }
       if (!year || !year->newest) { cmd::error("the clock is not set yet, so it does not know the days"); return true; }
       const int from = year->oldest((Ch)c), dg = c == PRESS ? 2 : c == CO2 || c == LIGHT ? 0 : 1;
       int y, m, dd;
@@ -1448,7 +1574,7 @@ struct RoomApp : App {
     } else if (verb == "days") {
       int c = 0;
       while (c < CHANNELS && args != idOf((Ch)c)) c++;
-      if (c == CHANNELS) { cmd::error("days <temp|humidity|pressure|co2|light|inside>"); return true; }
+      if (c == CHANNELS) { cmd::error("days <temp|humidity|pressure|co2|light|inside|loud>"); return true; }
       d["what"] = idOf((Ch)c);
       JsonArray l = d["days"].to<JsonArray>();  // today first. Without the time: the last 24 hours, the 24 before ...
       for (int k = 0; k < 7; k++) {
@@ -1498,6 +1624,16 @@ struct RoomApp : App {
       asleep = args == "on";
       saveOptions();
       d["ok"] = true;
+    } else if (verb == "listen" && (args == "" || args == "on" || args == "off")) {
+      if (args.length() && (args == "on") != ears) {
+        setEars(!ears);
+        if (page == OPTIONS) openOptions();
+        if (ears) ui::toast("Room listens how loud it is", color, 3000);  // whoever is here should know, when it comes from far away
+      }
+      d["ok"] = true;
+      d["on"] = ears;
+      d["times"] = earStarts;
+      d["startUs"] = earCost;
     } else if (verb == "height" && args.length()) {
       if (args != "off" && (args.toFloat() < -430 || args.toFloat() > 8900)) { cmd::error("height <metres above the sea>, or off"); return true; }
       metres = args == "off" ? NAN : args.toFloat();
@@ -1536,13 +1672,13 @@ struct RoomApp : App {
       if (!net::timeValid()) { cmd::error("the clock is not set yet"); return true; }
       const Night n = night(log->day, secondsToday());
       if (!n.known) { cmd::error("nothing was measured last night"); return true; }
-      d["score"] = n.score;
+      if (n.air) d["score"] = n.score;
       d["what"] = n.head;
       d["advice"] = n.advice;
       d["from"] = (long)(time(nullptr) - n.from * Day::S);
       d["to"] = (long)(time(nullptr) - n.to * Day::S);
       if (n.soFar) d["soFar"] = true;
-      for (Ch k : {TEMP, HUMID, CO2}) {
+      for (Ch k : {TEMP, HUMID, CO2, LOUD}) {
         if (!n.word[k]) continue;
         JsonObject o = d[idOf(k)].to<JsonObject>();
         o["low"] = serialized(String(n.r[k].lo, 1)), o["high"] = serialized(String(n.r[k].hi, 1)), o["mean"] = serialized(String(n.r[k].mean, 1));
@@ -1558,18 +1694,19 @@ struct RoomApp : App {
   }
 
   // ---------------------------------------------------------------- invented data for pictures. The real history goes on afterwards
-  struct Kept { float val[CHANNELS], shown, zero, lift, metres, humidFix, tempFix; bool metric, guess; Ch what; int span; } kept;
+  struct Kept { float val[CHANNELS], shown, zero, lift, metres, humidFix, tempFix; bool metric, guess, ears; Ch what; int span; } kept;
   bool demoPage(int n) {
-    constexpr int MAX = 22;
+    constexpr int MAX = 27;
     if (n < 1 || n > MAX) { cmd::error("demo 1 to " + String(MAX)); return true; }
     if (demo) endDemo();
     fakeLog = (Log*)heap_caps_malloc(sizeof(Log), MALLOC_CAP_SPIRAM);
     if (!fakeLog) { cmd::error("no memory"); return true; }
     memcpy(kept.val, val, sizeof val);
-    kept.shown = shown, kept.zero = zero, kept.lift = lift, kept.metres = metres, kept.humidFix = humidFix, kept.tempFix = tempFix, kept.metric = metric, kept.what = what, kept.span = span, kept.guess = guess;
+    kept.shown = shown, kept.zero = zero, kept.lift = lift, kept.metres = metres, kept.humidFix = humidFix, kept.tempFix = tempFix, kept.metric = metric, kept.what = what, kept.span = span, kept.guess = guess, kept.ears = ears;
     demo = n;
     demoAt = millis();
     guess = false;
+    ears = n > 22;
     metric = false;
     metres = 270;
     tempFix = -0.8f;
@@ -1585,6 +1722,8 @@ struct RoomApp : App {
       x[CO2] = 520 + 620 * home * (0.7f + 0.2f * sinf(ago * 1.9f)) - (hour > 18.6f ? 200 : 0);
       x[LIGHT] = sun * 1800 + (hour > 17 && hour < 23 ? 214 : 0.3f);
       x[INSIDE] = 30.5f + 1.8f * sinf((hour - 10) / 24 * TWO_PI) + (hour > 18 ? 1.2f : 0);
+      const float noise = 0.5f + 0.3f * sinf(ago * 47) + 0.2f * sinf(ago * 101);  // asleep, away, and a film in the evening
+      x[LOUD] = !ears ? NAN : (hour < 7 || hour >= 23 ? 27 + 9 * noise * noise : hour < 8.5f || hour > 17 ? 44 + 15 * noise : 33 + 11 * noise) + (hour > 20 && hour < 22 ? 7 : 0) + (hour > 3.2f && hour < 3.25f ? 21 : 0);
       if (alone) for (int c = 0; c < INSIDE; c++) x[c] = NAN;
     };
     float x[CHANNELS];
@@ -1601,11 +1740,11 @@ struct RoomApp : App {
     if (n == 12) for (float& v : val) v = NAN;
     shown = NAN;
     skyAt = 0;
-    what = n == 4 ? PRESS : n == 2 ? INSIDE : n == 21 ? CO2 : TEMP;
+    what = n == 4 ? PRESS : n == 2 ? INSIDE : n == 21 ? CO2 : n > 22 ? LOUD : TEMP;
     span = n == 4 ? 3 : 2;
     steps.clear();
     lift = zero = NAN;
-    static const Page P[] = {NOW, NOW, GRAPH, GRAPH, COMFORT, OUTLOOK, HEIGHT, PLUGS, PLUGS, OPTIONS, EDIT, NOW, OUTLOOK, EDIT, DAYS, NEWS, NEWS, YEAR, YEAR, USUAL, USUAL, NIGHT};
+    static const Page P[] = {NOW, NOW, GRAPH, GRAPH, COMFORT, OUTLOOK, HEIGHT, PLUGS, PLUGS, OPTIONS, EDIT, NOW, OUTLOOK, EDIT, DAYS, NEWS, NEWS, YEAR, YEAR, USUAL, USUAL, NIGHT, NOW, GRAPH, NIGHT, NIGHT, LISTEN};
     page = P[n - 1];
     newsAt = 0;
     newsWeek = n == 17;
@@ -1650,7 +1789,7 @@ struct RoomApp : App {
     newsAt = 0;
     newsWeek = false;
     memcpy(val, kept.val, sizeof val);
-    shown = kept.shown, zero = kept.zero, lift = kept.lift, metres = kept.metres, humidFix = kept.humidFix, tempFix = kept.tempFix, metric = kept.metric, what = kept.what, span = kept.span, guess = kept.guess;
+    shown = kept.shown, zero = kept.zero, lift = kept.lift, metres = kept.metres, humidFix = kept.humidFix, tempFix = kept.tempFix, metric = kept.metric, what = kept.what, span = kept.span, guess = kept.guess, ears = kept.ears;
     for (float& v : val) v = NAN;  // from before the pictures: the next reading fills them
     readAt = 0;
     steps.clear();

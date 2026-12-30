@@ -3,12 +3,12 @@
 // tools/screens.sh builds and starts it. out/NAME.ppm are the pictures.
 #include <Update.h>
 #include <WiFi.h>
-#include <driver/i2s.h>
 #include <esp_ota_ops.h>
 #include <time.h>
 #include <unistd.h>
 #include <map>
 #include "../toolkit/src/apps.h"
+#include "screens/fake_mic.h"
 #include "../toolkit/src/core_internal.h"
 #include "../toolkit/src/extender.h"
 #include "../toolkit/src/guest.h"
@@ -86,7 +86,6 @@ static bool talking = false;
 void Chip::restart() { restarts++; if (talking) talkAgain(); }
 Chip ESP;
 Wlan WiFi;
-int i2s_read(int, void* to, size_t n, size_t* got, int) { static int turn = 0; *got = turn++ % 2 ? 0 : n; for (size_t i = 0; i < n / 2; i++) ((int16_t*)to)[i] = rand() % 6000 - 3000; return ESP_OK; }
 // A task runs until it has made this many pieces of sound, then it is left standing, as if it went on beside the main loop
 struct Enough {};
 static int pieces = 0;
@@ -95,10 +94,12 @@ int xTaskCreatePinnedToCore(void (*f)(void*), const char*, int, void* p, int, Ta
 static std::map<int, void (*)()> interrupts;
 void attachInterrupt(int pin, void (*f)(), int) { interrupts[pin] = f; }
 void detachInterrupt(int pin) { interrupts.erase(pin); }
-namespace mic { bool start(int, int) { return true; } void stop() {} }
 App* wifiApp() { static struct : App { using App::App; void loop(const Input&) override {} void draw(TFT_eSprite&) override {} } a{"wifi", "Wi-Fi", "", Icon::Wifi, 0}; return &a; }
 namespace leds { void set(int i, uint8_t, uint8_t, uint8_t) { if (i < 0 || i >= LED_COUNT) abort(); } void fill(uint8_t, uint8_t, uint8_t) {} void hsv(int, uint16_t, uint8_t, uint8_t) {} void setLevel(uint8_t) {} void fill565(uint16_t, uint8_t) {} void show() {} void off() {} }
-namespace sfx { void takeover(bool) {} void tick() {} void ok() {} void err() {} void stop() {} bool busy() { return false; } float gain() { return 0.5f; } void tone(float, int, float) {} }
+static bool sounds = false, speakerTaken = false;
+static uint32_t touchedAt = 0;
+uint32_t untouchedMs() { return ms - touchedAt; }
+namespace sfx { void takeover(bool) {} bool taken() { return speakerTaken; } void tick() {} void ok() {} void err() {} void stop() {} bool busy() { return sounds; } float gain() { return 0.5f; } void tone(float, int, float) {} }
 namespace net {
 bool timeValid() { return wall != 0; }
 static bool joined = false;
@@ -166,6 +167,7 @@ static void frame() {
 }
 static void pass(const Input& in, int dt = 33) {
   ms += dt;
+  if (in.any()) touchedAt = ms;
   running = true;
   if (rand() % 8 == 0) net::answerNow();
   for (App* a : apps) a->background();
@@ -652,6 +654,74 @@ static int later(bool broken) {
   return bad;
 }
 
+// Files from the version before this one, which knew nothing of loudness: made here byte by byte, as that version wrote them
+static std::string oldFile(const std::string& now, bool year) {
+  std::string o;
+  size_t at = 0;
+  auto take = [&](size_t n, size_t skip) { o += now.substr(at, n), at += n + skip; };
+  if (year) {
+    take(12, 0);
+    for (int k = 0; k < 3; k++) take(6 * 2 * 366, 2 * 366);  // lowest, highest, mean
+    take(6 * 366, 366);
+  } else {
+    take(36, 0);
+    for (int steps : {720, 672}) take(6 * 2 * steps, 2 * steps), take(6 * 4, 4), take(6 * 2, 2 + 2), take(4, 0);  // values, sums, how many, the step
+  }
+  const uint32_t size = o.size() + 4;
+  o.replace(4, 4, (const char*)&size, 4);
+  uint32_t h = 2166136261u;
+  for (uint8_t c : o) h = (h ^ c) * 16777619u;
+  return o.append((const char*)&h, 4);
+}
+// Started with such files, as it is after an update or when an old backup comes back
+static int older(const std::string& roomBin, const std::string& yearBin, uint32_t rtc) {
+  canvas.setColorDepth(16);
+  canvas.createSprite(SCREEN_W, SCREEN_H);
+  ms = 1000, rtc0 = rtc;
+  wall = 1798680600;
+  apps = {roomApp()};
+  power.ok = true, power.tempC = 24;
+  // It comes back with "file restore", which looks at it first
+  disk["/room.bin.new"] = roomBin, disk["/year.bin.new"] = yearBin;
+  check(roomFileGood("/room.bin.new", false) && roomFileGood("/year.bin.new", true), "files of the version before are good");
+  std::string half = roomBin;
+  half[9000] ^= 4;
+  disk["/bad"] = half, disk["/bad2"] = yearBin.substr(0, 9000);
+  check(!roomFileGood("/bad", false) && !roomFileGood("/bad2", true) && !roomFileGood("/year.bin.new", false), "but not when they are damaged");
+  disk.erase("/bad"), disk.erase("/bad2");
+  answer.clear();
+  cabled::restore("room.bin year.bin");
+  check(answer == "ok" && restarts == 1 && !disk.count("/room.bin"), "the T-Embed takes them and starts again");
+  cabled::takeBack();
+  check(disk["/room.bin"] == roomBin && disk["/year.bin"] == yearBin, "and there they are");
+  for (int i = 0; i < 40; i++) pass(Input(), 500);
+  std::vector<float> v;
+  auto values = [&](const char* what) {
+    ask(roomApp(), what);
+    v.clear();
+    for (const char* p = strchr(answer.c_str(), '[') + 1; *p && *p != ']'; p = *p == ',' ? p + 1 : p) { v.push_back(*p == 'n' ? NAN : atof(p)); while (*p && *p != ',' && *p != ']') p++; }
+    int n = 0;
+    for (float x : v) n += !isnan(x);
+    return n;
+  };
+  const int n = values("history inside 24");
+  float lo = 99, hi = 0;
+  for (float x : v) if (!isnan(x)) lo = min(lo, x), hi = max(hi, x);
+  printf("     %d values of the warmth in the case, %.1f to %.1f\n", n, lo, hi);
+  check(n > 30 && hi > 30, "the history from before the update is still there");
+  check(values("history temp 24") > 5, "of the sensors too");
+  check(!values("history loud 24") && !values("history loud 168"), "loudness begins empty");
+  ask(roomApp(), "year inside");
+  check(says("\"high\":[") && says("41.5"), "the year goes on");
+  ask(roomApp(), "listen on");
+  fakeMic.db = 50;
+  for (int i = 0; i < 3000; i++) pass(Input(), 50);
+  check(values("history loud 1") && fabsf(v.back() - 50) < 0.6f, "from now on it knows how loud it is");
+  roomApp()->sleeping();
+  check(disk["/room.bin"].size() == 19624 && roomFileGood("/room.bin", false), "and saves in its own form");
+  return bad;
+}
+
 // All pages with invented values
 static void demos(App* a) {
   openApp(a->id);
@@ -996,10 +1066,132 @@ static int talk(bool again) {
   return 0;
 }
 
+// The microphone: off until somebody wants it, and then only when nobody else needs it, the speaker or the T-Embed itself
+static void loudTests(const char* me) {
+  App* room = roomApp();
+  fakeMic.onFor = 0;
+  const int before = fakeMic.starts;  // a picture of the dancing lights had it
+  wait(120, 100);
+  check(fakeMic.starts == before && !fakeMic.on, "from the start Room never listens");
+  Input hold, turn, click, back;
+  hold.hold = click.click = back.back = true, turn.turn = 1;
+  openApp("room");
+  ask(room, "page 1");
+  pass(hold);
+  for (int i = 0; i < 14; i++) pass(turn);
+  turn.turn = -1;
+  pass(turn);  // the last but one
+  for (int i = 0; i < 20; i++) pass(Input());
+  save("loud_option");
+  pass(click), pass(Input());
+  save("loud_ask");
+  wait(60, 100);
+  check(fakeMic.starts == before, "and it stays off while it explains what that means");
+  pass(back), pass(click), pass(back);
+  wait(60, 100);
+  check(fakeMic.starts == before && disk["/room.json"].find("\"loud\":true") == std::string::npos, "no, go back: off");
+  fakeMic.db = 41;
+  pass(click), pass(click);
+  check(disk["/room.json"].find("\"loud\":true") != std::string::npos, "turned on, and kept");
+  pass(back);
+  auto level = [&] { ask(room, "now"); const char* p = strstr(answer.c_str(), "\"loudDb\":"); return p ? (float)atof(p + 9) : NAN; };
+  auto on = [&] { for (int i = 0; i < 1200 && !fakeMic.on; i++) pass(Input()); return fakeMic.on; };  // waits until it listens
+  auto starts = [&](int seconds, int step = 33) { const int was = fakeMic.starts; wait(seconds, step); return fakeMic.starts - was; };
+
+  check(on(), "then it listens");
+  wait(1, 100);
+  pass(Input());
+  save("loud_now");
+  const int n = starts(150);
+  printf("     %.1f dB for a tone of 41 dB, on %d times in 150 s, for %.2f s at most\n", level(), n, fakeMic.onFor / 1000.0f);
+  check(fabsf(level() - 41) < 0.5f && says("\"listening\":true"), "the level is right, without the thump at the start");
+  check(n >= 9 && n <= 11 && fakeMic.onFor < 1300, "a good second every 15 seconds");
+  for (float db : {30.0f, 62.0f, 85.0f}) { fakeMic.db = db; wait(33, 33); check(fabsf(level() - db) < 0.6f, "quiet and loud"); }
+  fakeMic.db = 41;
+  for (int step : {5, 120, 400, 900}) { wait(40, step); check(starts(60, step) >= 3 && fabsf(level() - 41) < 0.6f, "in a slow and in a fast main loop"); }
+
+  // Others go first
+  struct Case { const char* what; std::function<void()> begin, end; bool atOnce; };
+  static uint32_t held = 0;
+  const std::vector<Case> cases = {
+      {"the Sound app listens", [&] { openApp("sound"); ask(soundApp(), "show level"); }, [&] { openApp("room"); }, true},
+      {"the lights dance", [&] { openApp("lamp"); ask(lightApp(), "dance"); }, [&] { openApp("room"); }, true},
+      {"a sound plays", [] { sounds = true; }, [] { sounds = false; }, false},
+      {"the radio has the speaker", [] { speakerTaken = true; }, [] { speakerTaken = false; }, false},
+      {"a game is open", [] { openApp("game"); }, [] { openApp("room"); }, false},
+      {"a picture for the guide is shown", [&] { ask(room, "demo 23"); }, [&] { ask(room, "now"); }, false},
+      {"it is turned off", [&] { ask(room, "listen off"); }, [&] { ask(room, "listen on"); }, true},
+  };
+  for (auto& c : cases) {
+    if (!on()) check(false, "it listens");
+    pass(Input());
+    const bool app = !strncmp(c.what, "the ", 4) && c.atOnce;
+    c.begin();
+    if (c.atOnce) check(fakeMic.on == app, "at once");  // on: that is the app now
+    pass(Input());
+    check(fakeMic.on == app, (std::string("in the middle of it ") + c.what + ": it stops").c_str());
+    const int was = fakeMic.starts;
+    wait(120, 50);
+    check(fakeMic.starts == was && fakeMic.on == app, "and does not begin again before that is over");
+    c.end();
+    check(!fakeMic.on || !app, "the app is done with the microphone");
+    check(starts(60) >= 3 && fabsf(level() - 41) < 0.6f, "afterwards it goes on");
+  }
+  on();
+  turn.turn = 1;
+  pass(turn);
+  check(!fakeMic.on, "a hand on the knob: it stops");
+  check(!starts(60, 1000) == false, "and goes on when nobody turns it");
+  int turned = fakeMic.starts;
+  for (int i = 0; i < 100; i++) { turn.turn = i % 2 ? 1 : -1; pass(turn, 300); }
+  check(fakeMic.starts == turned, "not while somebody uses it");
+  wait(5);
+  on();
+  room->sleeping();
+  check(!fakeMic.on, "asleep it is off");
+  openApp("clock");
+  check(starts(60) >= 3, "with the clock open it goes on");
+  current->exit(), current = nullptr;
+  check(starts(60) >= 3, "and on the home screen");
+  check(!fakeMic.wrong, "nobody ever started it twice, or read it while it was off");
+
+  // Short noises count, a silence of their own size does not hide them
+  openApp("room");
+  ask(room, "clear yes");
+  const uint32_t from = ms;
+  for (int i = 0; i < 2 * 3600 * 10; i++) { const uint32_t s = (ms - from) / 1000; fakeMic.db = s > 3000 && s < 3030 ? 80 : s > 5000 && s < 5600 ? 25 : 38; pass(Input(), 100); }
+  ask(room, "facts day");
+  printf("     %s\n", answer.c_str());
+  check(says("Loudest ") && says(", about 7") && says("Quietest ") && says(", about 25 dB"), "when it was loudest and quietest, in words");
+  ask(room, "days loud");
+  printf("     %s\n", answer.substr(0, 120).c_str());
+  check(says("\"low\":3") && says("\"high\":64"), "a mean of the power: half a minute of 80 dB is seen in a quarter of an hour of 38");
+  ask(room, "page 2");
+  for (int i = 0; i < 9; i++) { hold.hold = true; pass(hold); frame(); if (i == 3) save("loud_real"); }
+
+  // What was measured outlives the start, and what came from the version before is taken over
+  room->sleeping();
+  FILE* f = fopen("out/old_room.bin", "wb");
+  const std::string o = oldFile(disk["/room.bin"], false), y = [&] {
+    static room::Year yy;
+    yy.clear();
+    yy.today(20817), yy.magic = 0x52594541, yy.size = sizeof yy;
+    for (int k = 1; k < 200; k++) { room::Range r; r.lo = 20, r.hi = 41.5f, r.mean = 30, r.n = 90; yy.put(room::INSIDE, k, r); }
+    return oldFile(std::string((const char*)&yy, sizeof yy), true);
+  }();
+  fwrite(o.data(), 1, o.size(), f), fclose(f);
+  f = fopen("out/old_year.bin", "wb"), fwrite(y.data(), 1, y.size(), f), fclose(f);
+  check(o.size() == 16824 && y.size() == 15388, "the size of the files before");
+  check(!system((std::string(me) + " older " + std::to_string(ms / 1000 + rtc0 + 600)).c_str()), "a history from the version before");
+  ask(room, "listen off");
+  fakeMic.db = NAN;
+}
+
 int main(int argc, char** argv) {
   if (argc > 1 && !strcmp(argv[1], "talk")) return talk(argc > 2);
   if (argc > 1 && !strcmp(argv[1], "wrap")) return wrap();
   if (argc > 2 && !strcmp(argv[1], "peek")) return peekTest(argc, argv);
+  if (argc > 2 && !strcmp(argv[1], "older")) return older(readFile("out/old_room.bin"), readFile("out/old_year.bin"), atol(argv[2]));
   if (argc > 1 && !strncmp(argv[1], "year", 4)) return yearTest(argv[1][4] == '1');
   if (argc > 2 && !strcmp(argv[1], "woke")) return woke(strtoul(argv[2], nullptr, 10), argc > 3);
   if (argc > 3 && !strcmp(argv[1], "clock")) return clockWoke(atol(argv[2]), atol(argv[3]));
@@ -1175,6 +1367,8 @@ int main(int argc, char** argv) {
     openApp("room");
   }
 
+  loudTests(argv[0]);
+
   plugged = false;
   for (int i = 0; i < 400; i++) pass(Input(), 200);
   power.usb = power.charging = false;
@@ -1200,7 +1394,7 @@ int main(int argc, char** argv) {
   disk["/apps/snake.lua"] = std::string(3000, 'x'), disk["/x.json.tmp"] = "{", disk["/apps/a.lua.new"] = "y";
   ask(settingsApp(), "storage");
   puts(answer.c_str());
-  check(says("\"Room, seven days of values\":16824") && says("\"snake, your app\":3000") && says("\"leftovers\":2"), "what is in the storage");
+  check(says("\"Room, seven days of values\":19624") && says("\"snake, your app\":3000") && says("\"leftovers\":2"), "what is in the storage");
   {
     Input click, back;
     click.click = back.back = true;
@@ -1244,7 +1438,7 @@ int main(int argc, char** argv) {
     else if (r < 60) in.click = true;
     else if (r < 70) in.hold = true;
     else if (r < 74) in.back = true;
-    if (rand() % 400 == 0) (rand() % 2 && current ? current : room)->command("demo", String(1 + rand() % 22));
+    if (rand() % 400 == 0) (rand() % 2 && current ? current : room)->command("demo", String(1 + rand() % 27));
     if (rand() % 300 == 0) ask(clockApp(), std::vector<std::string>{"timer 5", "timer 90", "timer stop", "stopwatch start", "stopwatch lap", "alarm 19:31", "alarm 07:00 mon,sat", "alarm remove 1", "focus 5", "focus skip", "focus start", "weather Rome", "snooze", "stop", "hours 24", "hours 12", "sun", "weather off"}[rand() % 18]);
     if (rand() % 700 == 0) plugged = !plugged;
     if (rand() % 900 == 0) power.ok = !power.ok;

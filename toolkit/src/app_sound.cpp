@@ -108,7 +108,7 @@ struct SoundApp : App {
         float x = b[i];
         dcY = x - dcX + 0.995f * dcY;
         dcX = x;
-        int16_t s = constrain(dcY * 4, -32000.0f, 32000.0f);  // the mic is quiet
+        int16_t s = constrain(dcY * mic::GAIN, -32000.0f, 32000.0f);
         k->ring[w] = s;
         w = (w + 1) & 2047;
         top = max(top, abs(s));
@@ -128,7 +128,7 @@ struct SoundApp : App {
     float s = 0;
     for (int i = 0; i < 512; i++) { float v = sample(i); s += v * v; }
     rms = sqrtf(s / 512);
-    db = 20 * log10f(max(rms, 1.0f)) + 10;  // rough: never compared with a real meter
+    db = mic::db(rms);
   }
 
   // ================================================================ speaker
