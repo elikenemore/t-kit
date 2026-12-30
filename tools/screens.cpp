@@ -687,6 +687,23 @@ static int peekTest(int argc, char** argv) {
     copyOut();
     return 0;
   }
+  if (what == "held") {  // somebody presses the button during such a look, so it stays on. With a CO2 sensor
+    auto w = Wire.onWrite;
+    auto r = Wire.onRead;
+    static uint8_t asked = 0;
+    Wire.onWrite = [w](int a, const std::vector<uint8_t>& b) { if (a != 0x62) return w(a, b); if (!b.empty()) asked = b[0]; return true; };
+    Wire.onRead = [r](int a, int n) {
+      if (a != 0x62) return r(a, n);
+      std::vector<uint8_t> o;
+      for (int v : asked == 0xE4 ? std::vector<int>{0x8006} : std::vector<int>{900, 25000, 30000}) { const uint8_t b[2] = {(uint8_t)(v >> 8), (uint8_t)v}; o.insert(o.end(), {b[0], b[1], room::crc8(b, 2)}); }
+      return o;
+    };
+    roomPeek();
+    LittleFS.begin();
+    for (int i = 0; i < 400; i++) pass(Input(), 100);
+    ask(roomApp(), "now");
+    return !says("\"co2\":900");
+  }
   LittleFS.begin();
   airC = 22;
   for (int i = 0; i < 60; i++) pass(Input(), 1000);
@@ -700,6 +717,7 @@ static int peekTest(int argc, char** argv) {
 static void peeksTest(const char* me, int n) {
   auto run = [&](const std::string& a) { return !system((std::string(me) + " peek " + a).c_str()); };
   bool ok = run("first");
+  if (n < 50) check(run("held 2760"), "a press during such a look: the CO2 sensor goes on too");
   uint32_t t = 1860;
   for (int k = 0; k < n; k++) t += 900, ok &= run("look " + std::to_string(t) + " 12");
   ok &= run("last " + std::to_string(t + 300) + (n > 50 ? " 168 " + std::to_string(n - 1) : " 6 " + std::to_string(n)));  // in the week the last one shares its quarter of an hour with being awake

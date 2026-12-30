@@ -307,6 +307,7 @@ struct RoomApp : App {
     };
     chips.hurry = true;
     for (const uint32_t t = millis(); millis() - t < 3500 && !done(); delay(5)) chips.poll(millis());
+    chips.hurry = false;  // a press right now, and it stays on: then the CO2 sensors count again
     chips.sleep();
     read(millis());
     if (peeks.n >= Peeks::N) {  // a whole day asleep: once a day it opens the storage
