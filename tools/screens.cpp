@@ -131,7 +131,7 @@ void run(Client& from, const String& line) {  // for cmd("...") in a Lua app
   if (!app || a < 0 || !app->command(b < 0 ? line.substring(a + 1) : line.substring(a + 1, b), b < 0 ? String() : line.substring(b + 1))) answer = "error: unknown";
   from.line(String(answer.rfind("error: ", 0) == 0 ? ">{\"error\":\"" + answer.substr(7) + "\"}" : answer == "ok" ? ">{\"ok\":true}" : ">" + answer));
 }
-void error(const String& s) { answer = "error: " + s.s; if (aloud) printf(">{\"error\":\"%s\"}\n", s.c_str()); }
+void error(const String& s) { answer = "error: " + s.s; if (!aloud) return; JsonDocument d; d["error"] = s; std::string o; d.n->print(o); printf(">%s\n", o.c_str()); }
 void ok() { answer = "ok"; if (aloud) puts(">{\"ok\":true}"); }
 void data(const String& h, const uint8_t* p, size_t n) { answer = "#" + h.s; uint32_t sum = 0; for (size_t i = 0; i < n; i++) sum += p[i]; if (sum == 0x12345678) puts("?"); }
 bool listening() { return true; }
@@ -689,6 +689,79 @@ static int wrap() {
 
 // "./screens talk": the Room app with two sensors and a day of history, as if it was on the cable. Commands on the input, one a line;
 // "wait <ms>" lets time pass. tools/room_page_test.mjs puts pc/room.html in front of it.
+// The files are the ones in memory, and Lua apps are saved, listed and started by the firmware's own scripts.cpp. The answers have the form of toolkit/src/cmd.cpp.
+static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+static std::string to64(const std::string& s) {
+  std::string o;
+  for (size_t i = 0; i < s.size(); i += 3) {
+    const size_t n = std::min<size_t>(3, s.size() - i);
+    uint32_t v = 0;
+    for (size_t k = 0; k < 3; k++) v = v << 8 | (k < n ? (uint8_t)s[i + k] : 0);
+    for (size_t k = 0; k < 4; k++) o += k <= n ? B64[v >> (18 - 6 * k) & 63] : '=';
+  }
+  return o;
+}
+static bool from64(const std::string& s, std::string& o) {
+  if (s.size() % 4) return false;
+  for (size_t i = 0; i < s.size(); i += 4) {
+    uint32_t v = 0;
+    int n = 0;
+    for (size_t k = 0; k < 4; k++) {
+      const char c = s[i + k], *at = c ? strchr(B64, c) : nullptr;
+      if (at && n == (int)k) n++; else if (c != '=' || k < 2 || i + 4 < s.size()) return false;
+      v = v << 6 | (at ? at - B64 : 0);
+    }
+    for (int k = 0; k < n - 1; k++) o += (char)(v >> (16 - 8 * k));
+  }
+  return true;
+}
+static void talkFile(const std::string& what, const std::string& path, const std::string& rest) {
+  if (path.empty() || path[0] != '/') return cmd::error("file read|write|remove </path> ...");
+  if (what == "remove") return disk.erase(path) ? cmd::ok() : cmd::error("no file " + path);
+  if (what == "read") {
+    if (!disk.count(path)) return cmd::error("no file " + path);
+    const std::string& f = disk[path];
+    const size_t from = std::max(0L, atol(rest.c_str()));
+    printf("#file %zu %zu %s\n", from, f.size(), to64(from < f.size() ? f.substr(from, 2400) : "").c_str());
+    return;
+  }
+  if (what != "write") return cmd::error("file read|write|remove </path> ...");
+  const size_t at = strtoul(rest.c_str(), nullptr, 10), c = rest.find(' ');
+  std::string piece;
+  if (!from64(c == std::string::npos ? "" : rest.substr(c + 1), piece) || piece.size() > 3072) return cmd::error("that is not base64");
+  std::string& f = disk[path];
+  if (!at) f.clear();
+  if (f.size() != at) return cmd::error("next piece starts at " + std::to_string(f.size()));
+  if (at + piece.size() > space) return cmd::error("the storage is full");
+  f += piece;
+  JsonDocument d;
+  d["size"] = f.size();
+  cmd::reply(d);
+}
+static void talkScript(const std::string& what, const std::string& rest) {
+  if (what == "list") {
+    JsonDocument d;
+    JsonArray l = d["scripts"].to<JsonArray>();
+    for (App* a : scripts::all()) {
+      char hex[8];
+      snprintf(hex, sizeof hex, "#%02x%02x%02x", (a->color >> 11) * 255 / 31, ((a->color >> 5) & 63) * 255 / 63, (a->color & 31) * 255 / 31);
+      JsonObject o = l.add<JsonObject>();
+      o["id"] = a->id, o["title"] = a->title, o["blurb"] = a->blurb, o["shelf"] = "mine", o["icon"] = (int)a->icon, o["color"] = String(hex);
+      if (*a->help()) o["commands"] = a->help();
+    }
+    return cmd::reply(d);
+  }
+  if (what == "remove") return scripts::remove(rest) ? cmd::ok() : cmd::error("no script called " + rest);
+  const size_t s = rest.find(' ');
+  if (what != "save" || s == std::string::npos) return cmd::error("script list, save <id> <path>, remove <id>");
+  const std::string name = rest.substr(0, s), path = rest.substr(s + 1);
+  if (!disk.count(path)) return cmd::error("no file " + path);
+  String why;
+  const bool good = scripts::save(name, String(disk[path]), why);
+  if (path != "/apps/" + name + ".lua" && (good || path == "/new.lua")) disk.erase(path);
+  good ? cmd::ok() : cmd::error(why);
+}
+static void leaveApp() { wentHome = false; if (current) current->exit(); current = nullptr; }  // what the main loop does after goHome()
 static int talk() {
   canvas.setColorDepth(16);
   canvas.createSprite(SCREEN_W, SCREEN_H);
@@ -700,20 +773,30 @@ static int talk() {
   openApp("room");
   for (int i = 0; i < 26 * 3600; i++) { airC = 21 + 2 * sinf(i / 14000.0f); airH = 48 - 6 * sinf(i / 14000.0f); ms += 1000; power.percent = 60 + i / 8000; roomApp()->background(); batteryApp()->background(); if (i % 8 == 0) roomApp()->loop(Input()); }
   cmd::aloud = true;
-  char l[300];
+  char here;
+  stackEnd = &here - 300000;  // for Lua, see luaTests()
+  scripts::begin();
+  static char l[9000];
   while (fgets(l, sizeof l, stdin)) {
     l[strcspn(l, "\r\n")] = 0;
+    if (strlen(l) > 4000) strcpy(l, "toolong");
     if (!strncmp(l, "wait ", 5)) { for (int n = atoi(l + 5) / 100; n > 0; n--) pass(Input(), 100); puts("."); }
-    else if (!strcmp(l, "ping") || !strcmp(l, "home")) cmd::ok();
-    else if (!strncmp(l, "open ", 5)) { if (findApp(l + 5)) { openApp(l + 5); cmd::ok(); } else cmd::error("no such app"); }
-    else if (!strcmp(l, "info")) printf(">{\"version\":\"%s\",\"uptime\":%u,\"fps\":%d,\"heap\":141000,\"heapMin\":98000,\"stack\":3120,\"fsUsed\":421888,\"fsTotal\":3604480,\"reset\":1,\"battery\":{\"ok\":true,\"percent\":71,\"mv\":4020,\"ma\":420,\"tempC\":31}}\n", FW_VERSION, ms / 1000, current ? current->fps() : 30);
+    else if (!strcmp(l, "ping")) cmd::ok();
+    else if (!strcmp(l, "home")) { goHome(); cmd::ok(); }
+    else if (!strcmp(l, "toolong")) cmd::error("that line is too long, 4000 characters at most");
+    else if (!strncmp(l, "open ", 5)) { if (findApp(l + 5)) { openApp(l + 5); cmd::ok(); } else cmd::error("no app called " + String(l + 5)); }
+    else if (!strcmp(l, "info")) printf(">{\"version\":\"%s\",\"app\":\"%s\",\"uptime\":%u,\"fps\":%d,\"heap\":141000,\"heapMin\":98000,\"stack\":3120,\"fsUsed\":421888,\"fsTotal\":3604480,\"reset\":1,\"battery\":{\"ok\":true,\"percent\":71,\"mv\":4020,\"ma\":420,\"tempC\":31}}\n", FW_VERSION, current ? current->id : "home", ms / 1000, current ? current->fps() : 30);
     else {
       const std::string s = l;
       const size_t a = s.find(' '), b = s.find(' ', a + 1);
-      App* app = findApp(String(s.substr(0, a)));
+      const std::string verb = s.substr(0, a), what = a == std::string::npos ? "" : s.substr(a + 1, b == std::string::npos ? b : b - a - 1), rest = b == std::string::npos ? "" : s.substr(b + 1);
+      if (verb == "file") { const size_t c = rest.find(' '); talkFile(what, rest.substr(0, c), c == std::string::npos ? "" : rest.substr(c + 1)); fflush(stdout); continue; }
+      if (verb == "script") { talkScript(what, rest); if (wentHome) leaveApp(); fflush(stdout); continue; }
+      App* app = findApp(String(verb));
       if (!app || a == std::string::npos) cmd::error("unknown command, try help");
-      else if (!app->command(s.substr(a + 1, b == std::string::npos ? b : b - a - 1), b == std::string::npos ? String() : String(s.substr(b + 1)))) cmd::error("unknown " + String(app->id) + " command");
+      else if (!app->command(String(what), String(rest))) cmd::error("unknown " + String(app->id) + " command");
     }
+    if (wentHome) leaveApp();
     fflush(stdout);
   }
   return 0;

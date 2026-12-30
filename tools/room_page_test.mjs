@@ -126,6 +126,142 @@ const shot = (p, n, full = true) => p.screenshot({ path: path.join(out, n + '.pn
   check(/busy/.test(await text(p, '#say')), 'a busy port is explained')
   await p.context().close()
 }
+{ // the apps that somebody made
+  const p = await open()
+  const told = (re, ms = 15000) => p.waitForFunction(s => new RegExp(s).test(document.querySelector('#mineSay').textContent), re, { timeout: ms }).then(() => true, async () => { console.log('      it says: ' + (await text(p, '#mineSay')) + ' / ' + (await p.innerText('#mineAdds')).replaceAll('\n', ' ')); return false })
+  const has = () => p.evaluate(async () => (await usb.ask('script list')).scripts.map(a => a.id).join())
+  const file = (name, s) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(s) }), row = t => p.locator('#mineList li', { hasText: t }), idle = () => p.waitForFunction(() => !working)
+  const saved = async sel => { const [d] = await Promise.all([p.waitForEvent('download'), typeof sel === 'string' ? p.click(sel) : sel.click()]); await idle(); return { name: d.suggestedFilename(), bytes: readFileSync(await d.path()) } }
+  const live = async () => { await p.click('#connect'); await p.waitForFunction(() => document.querySelector('#state span').textContent === 'Live', null, { timeout: 20000 }); await idle() }
+  check(!await p.isVisible('#mineOpen'), 'apps: no button before it is connected')
+  await p.click('#connect2')
+  await p.waitForFunction(() => document.querySelector('#state span').textContent === 'Live', null, { timeout: 20000 })
+  await p.click('#mineOpen')
+  await idle()
+  check(/no apps of yours/.test(await text(p, '#mineNone')) && await p.getAttribute('#mineAll', 'aria-disabled') === 'true', 'apps: none yet')
+  // examples, and one with letters of all kinds that is longer than some pieces
+  const own = '-- title: Grüße\n-- about: Zählt, wie oft du sie öffnest\n-- color: #22aa88\n-- commands: count\nlocal n = store.get("n", 0) + 1\nstore.set("n", n) store.set("wörter", {"é", "日本", "🙂"})\nfunction draw() screen.clear() screen.text("Ä " .. n, 10, 40) end\nfunction command(v) if v == "count" then return n end end\n' + Array.from({ length: 160 }, (_, i) => `-- ${i} ${'žluťoučký 日本語 🙂 '.repeat(1 + i % 3)}\r\n`).join('')
+  const ex = path.join(path.dirname(fileURLToPath(import.meta.url)), '../examples')
+  const before = await p.evaluate(() => log.live.length), began = Date.now()
+  await p.setInputFiles('#luaFile', [...['focus.lua', 'barometer.lua'].map(n => file(n, readFileSync(path.join(ex, n)))), file('gruss.lua', own)])
+  check(await told('^Added ') && await has() === 'barometer,focus,gruss', 'apps: adds three: ' + await text(p, '#mineSay') + ' ' + await has())
+  check(p.seen.filter(l => l.startsWith('file write')).every(l => l.length <= 4000 && l.startsWith('file write /new.lua ')) && p.seen.filter(l => /^file write \/new.lua [1-9]/.test(l)).length > 3, 'apps: in pieces that fit a line')
+  check(await row('Barometer').locator('button').count() >= 3 && /old dial with a needle/.test(await row('Barometer').innerText()) && /read \| mark/.test(await row('Barometer').innerText()), 'apps: a row with title, words and commands: ' + (await row('Barometer').innerText()).replaceAll('\n', ' '))
+  const one = await saved(row('gruss').getByRole('button', { name: 'Save a copy' }))
+  check(one.name === 'gruss.lua' && one.bytes.equals(Buffer.from(own)), `apps: a copy is the same to the byte, ${one.bytes.length} bytes`)
+  await shot(p, 'apps')
+  // open it, so that it saves something
+  await row('gruss').getByRole('button', { name: 'Open' }).click()
+  check(await told('on the screen of the T-Embed') && (await p.evaluate(() => usb.ask('info'))).app === 'gruss', 'apps: opens one')
+  await p.waitForTimeout(500)
+  check((await p.evaluate(() => usb.ask('gruss count'))).result === 1, 'apps: and it runs')
+  await p.evaluate(() => usb.ask('home'))
+  const values = await p.evaluate(async () => new TextDecoder().decode(await get(usb, '/apps/gruss.json')))
+  check(JSON.parse(values).n === 1, 'apps: it saved ' + values)
+  // names that do not work, mistakes, and one that is there already
+  const [chooser] = await Promise.all([p.waitForEvent('filechooser'), p.click('#mineAdd')])
+  await chooser.setFiles([file('Über Tee (1).lua', '-- title: Tee\n'), file('broken.lua', 'local a = 1\nif a then\n  print("x"\nend\n'), file('focus.lua', '-- title: Focus 2\n'), file('room.lua', 'x = 1'), file('empty.lua', ' '), file('bytes.lua', [0x78, 0xff, 0xfe])])
+  await p.waitForFunction(() => adds.length === 6 && !adds.some(e => e.state === 'go') && !working)
+  const wait = await p.locator('#mineAdds li').allInnerTexts()
+  console.log('      ' + wait.join(' | ').replaceAll('\n', ' '))
+  check(wait.length === 6 && /mistake in line 4: '\)' expected \(to close '\(' at line 3\)/.test(wait[1]) && /already on the T-Embed/.test(wait[2]) && /name of something/.test(wait[3]) && /empty/.test(wait[4]) && /text file/.test(wait[5]), 'apps: says what is wrong with each')
+  check(await p.locator('#mineAdds input').first().inputValue() === 'uber-tee' && await p.locator('#mineAdds input').nth(1).inputValue() === 'my-room' && await p.evaluate(() => document.activeElement.value) === 'uber-tee', 'apps: offers names that work, ready to type')
+  await shot(p, 'apps_questions')
+  await p.setViewportSize({ width: 390, height: 800 })
+  check(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'apps: nothing sticks out on a phone, with questions too')
+  await shot(p, 'apps_phone')
+  await p.emulateMedia({ colorScheme: 'dark' })
+  await shot(p, 'apps_phone_dark')
+  await p.setViewportSize({ width: 1280, height: 900 })
+  await shot(p, 'apps_dark')
+  await p.locator('#mineAdds input').first().fill('Nope!')
+  await p.keyboard.press('Enter')
+  check(/doesn't work/.test(await text(p, '#mineAdds li')) && await has() === 'barometer,focus,gruss', 'apps: checks a typed name too')
+  await p.keyboard.press('ControlOrMeta+a'); await p.keyboard.type('tee'); await p.keyboard.press('Enter')
+  check(await told('^Added Tee') && await has() === 'barometer,focus,gruss,tee', 'apps: added with another name: ' + await has())
+  const size = () => p.evaluate(async () => (await get(usb, '/apps/focus.lua')).length)
+  check(await size() > 1000, 'apps: nothing is replaced before the answer')
+  await p.locator('#mineAdds').getByRole('button', { name: 'Replace focus' }).dblclick()
+  check(await told('^Added Focus 2') && await size() === 18, 'apps: replaced after it, also with a double click')
+  for (const n of ['Okay broken.lua', 'Skip room.lua', 'Okay empty.lua', 'Okay bytes.lua']) await p.getByRole('button', { name: n }).click()
+  check(await p.locator('#mineAdds li').count() === 0 && await p.evaluate(() => document.activeElement.id) === 'mineAdd', 'apps: no questions left, the focus stays in the panel')
+  // dropped on the page
+  await p.evaluate(() => { const d = new DataTransfer(); d.items.add(new File(['-- title: Dropped\n'], 'dropped.lua')); document.dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true })) })
+  check(await told('^Added Dropped'), 'apps: dropped on the page')
+  // all in one file
+  const all = await saved('#mineAll'), j = JSON.parse(all.bytes)
+  check(/^T-Embed apps \d{4}-\d\d-\d\d\.json$/.test(all.name) && j.version === 1 && !isNaN(new Date(j.date)) && j.apps.length === 5 && j.apps.find(a => a.id === 'gruss').source === own && j.apps.find(a => a.id === 'gruss').saved === values && !('saved' in j.apps.find(a => a.id === 'tee')), 'apps: a copy of all: ' + await text(p, '#mineSay'))
+  // remove asks once
+  await row('gruss').getByRole('button', { name: 'Remove' }).click()
+  check(/values it saved go too/.test(await row('gruss').innerText()) && await p.evaluate(() => document.activeElement.textContent) === 'Keep it', 'apps: asks before it removes')
+  await shot(p, 'apps_remove_dark')
+  await p.keyboard.press('Escape')
+  check(await p.evaluate(() => document.activeElement.textContent) === 'Remove' && /gruss/.test(await has()), 'apps: Escape keeps it')
+  for (const n of ['gruss', 'tee']) { await row(n).getByRole('button', { name: 'Remove' }).click(); await row(n).getByRole('button', { name: 'Remove it' }).dblclick(); await idle(); await p.waitForTimeout(50) }
+  check(await has() === 'barometer,dropped,focus' && await p.evaluate(() => get(usb, '/apps/gruss.json')) === null && await p.evaluate(() => $('#mine').contains(document.activeElement)), 'apps: removed with its values')
+  // and back
+  await p.setInputFiles('#copyFile', { name: 'c.json', mimeType: 'application/json', buffer: all.bytes })
+  await p.waitForSelector('#mineCopy:not([hidden])')
+  const ticks = await p.locator('#mineCopy li').evaluateAll(l => l.map(x => x.innerText.replace(/\n/g, ' ') + ' ' + x.querySelector('input').checked))
+  check(ticks.length === 5 && ticks.filter(t => t.endsWith('true')).length === 2 && ticks.filter(t => /Replaces the one/.test(t)).every(t => t.endsWith('false')) && await text(p, '#copyBack') === 'Bring back 2 apps', 'apps: shows what is in the copy: ' + ticks.join(' | '))
+  await shot(p, 'apps_back_dark')
+  await p.emulateMedia({ colorScheme: 'light' })
+  await shot(p, 'apps_back')
+  await p.setViewportSize({ width: 390, height: 800 })
+  check(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'apps: the copy fits a phone')
+  await shot(p, 'apps_back_phone')
+  await p.setViewportSize({ width: 1280, height: 900 })
+  const from = p.seen.length
+  await p.click('#copyBack')
+  check(await told('^Brought back 2 apps') && await has() === 'barometer,dropped,focus,gruss,tee' && await p.evaluate(async () => new TextDecoder().decode(await get(usb, '/apps/gruss.json'))) === values && await p.evaluate(async () => new TextDecoder().decode(await get(usb, '/apps/gruss.lua'))) === own, 'apps: back, with the values')
+  await row('gruss').getByRole('button', { name: 'Open' }).click()
+  await told('on the screen')
+  await p.waitForTimeout(500)
+  check((await p.evaluate(() => usb.ask('gruss count'))).result === 2, 'apps: and it goes on counting')
+  // over itself while it is open: its own values must not win
+  await p.setInputFiles('#copyFile', { name: 'c.json', mimeType: 'application/json', buffer: all.bytes })
+  await p.locator('#mineCopy li', { hasText: 'gruss' }).locator('input').check()
+  await p.click('#copyBack')
+  check(await told('^Brought back 1 app') && await p.evaluate(async () => new TextDecoder().decode(await get(usb, '/apps/gruss.json'))) === values, 'apps: also over one that is open')
+  // files that are something else
+  const say = async (name, s) => { await p.setInputFiles('#copyFile', { name, mimeType: 'application/json', buffer: Buffer.from(s) }); await p.waitForTimeout(200); return text(p, '#mineSay') }
+  const half = all.bytes.toString().slice(0, 900), good = { id: 'fine', source: 'x = 1' }, mix = l => JSON.stringify({ what: 'T-Embed apps', version: 1, date: 'yesterday', apps: l })
+  check(/damaged/.test(await say('a.json', half)) && /not a copy/.test(await say('a.json', 'null')) && /not a copy/.test(await say('a.json', '{"apps":[]}')) && /newer/.test(await say('a.json', mix([]).replace('1', '2'))) && /no app/.test(await say('a.json', mix([{ id: '../room', source: 'x' }]))) && !await p.isVisible('#mineCopy'), 'apps: damaged and foreign files are refused')
+  await say('a.json', mix([good, good, null, 5, { id: '../../tuya', source: 'x' }, { id: 'set', source: 'x' }, { id: 'a', source: 5 }, { id: 'b', source: '' }, { id: 'c', source: 'x', saved: '[1]' }, { id: 'd', source: 'x', saved: {} }, { id: 'e', source: 'x', saved: '{"a":' }, { id: 'html', source: '-- title: <img src=x onerror=alert(1)>\nx = (' }]))
+  check(await p.locator('#mineCopy li').count() === 2 && /10 apps in this file are damaged/.test(await text(p, '#mineCopy .note')) && await p.locator('#mineCopy img').count() === 0, 'apps: only the good ones of a doubtful file: ' + (await text(p, '#mineCopy')).replaceAll('\n', ' '))
+  await p.click('#copyBack')
+  check(await told('Brought back 1 app\\. 1 app didn') && /line 2/.test(await text(p, '#mineCopy li >> nth=1')), 'apps: one with a mistake does not stop the others')
+  await p.click('#copyNo')
+  // an answer that gets lost, then the whole cable
+  let lost = 0
+  p.hit = l => /^file write \/new.lua 2400 /.test(l) && !lost++ ? '' : null
+  await p.evaluate(() => { const a = usb.ask; usb.ask = function (l, ms) { return a.call(this, l, l.startsWith('file write') ? 400 : ms) } })
+  await p.setInputFiles('#luaFile', file('long.lua', own))
+  check(await told('^Added ') && lost > 1 && await p.evaluate(async () => new TextDecoder().decode(await get(usb, '/apps/long.lua'))) === own, 'apps: a lost piece is sent again')
+  p.hit = l => { if (/^file write \/new.lua 4800 /.test(l)) { p.hit = () => ''; p.evaluate(() => unplug()); return '' } return null }
+  await p.setInputFiles('#luaFile', file('pulled.lua', own))
+  await p.waitForFunction(() => /pulled out/.test(document.querySelector('#state').innerText))
+  await idle()
+  check(/isn't connected/.test(await text(p, '#mineSay')) && /isn't on the T-Embed yet/.test(await text(p, '#mineAdds')) && await p.isVisible('#mine'), 'apps: pulled out in the middle: ' + (await text(p, '#mineAdds')).replaceAll('\n', ' '))
+  await shot(p, 'apps_pulled')
+  p.hit = () => null
+  await live()
+  check(!/pulled/.test(await has()) && /long/.test(await has()), 'apps: nothing half is left')
+  await p.getByRole('button', { name: 'Try pulled.lua again' }).click()
+  check(await told('^Added ') && await p.evaluate(async () => new TextDecoder().decode(await get(usb, '/apps/pulled.lua'))) === own, 'apps: goes on after the cable is back')
+  p.hit = l => l === 'script list' ? '>{"error":"unknown command, try help"}\r\n' : null
+  await p.click('#mineDone')
+  check(!await p.isVisible('#mine') && await p.evaluate(() => document.activeElement.id) === 'mineOpen', 'apps: closes')
+  await p.click('#mineOpen')
+  check(await told('older version'), 'apps: an older firmware is explained')
+  p.hit = () => null
+  const touched = [...new Set(p.seen.filter(l => /^(file|script)/.test(l)).map(l => l.split(' ')).map(l => l[0] === 'file' ? l[2] : l[3]).filter(Boolean))]
+  check(touched.every(f => /^\/(new\.lua|apps\/[a-z][a-z0-9_-]*\.(lua|json))$/.test(f)), 'apps: touches only its own files: ' + touched.join(' '))
+  const s = await p.evaluate(() => ({ n: log.live.length, ids: ['Tea Timer.lua', '2048.lua', 'set.lua', '日本.lua', 'A very long name for an app.lua', 'x_y-1.LUA'].map(idFrom) }))
+  check(s.n - before >= (Date.now() - began) / 1000 / 2 * 0.6, `apps: new values kept coming: ${s.n - before} in ${Math.round((Date.now() - began) / 1000)} s`)
+  check(s.ids.join() === 'tea-timer,my-2048,my-set,my-app,a-very-long-name-for,x_y-1', 'apps: names from files: ' + s.ids)
+  await p.context().close()
+}
 { // older firmware
   const p = await open()
   p.hit = l => /^(room|battery)/.test(l) ? '>{"error":"unknown command, try help"}\r\n' : null

@@ -49,6 +49,31 @@ h1{font-size:1.35rem;font-weight:650;margin-right:auto}
 #found li{display:flex;gap:9px;padding:3px 0;break-inside:avoid}
 #found i{font-style:normal;font-weight:700;width:3.2em;flex:none;color:var(--ink2)}
 #found .look i{color:var(--ink)}
+#mine{margin-bottom:16px;padding-bottom:16px}
+#mine h3{outline-offset:4px}
+#mine h4{font-size:.92rem;font-weight:600;margin-top:16px}
+#mineWait:has(+ul:empty){display:none}
+#mine ul{list-style:none;padding:0}
+#mine li{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--grid)}
+#mine li>i{width:12px;height:12px;border-radius:4px;flex:none;background:var(--axis)}
+#mine li>div:first-of-type,#mine li>label{flex:1 1 230px;min-width:0;overflow-wrap:anywhere}
+#mine li b{display:block;font-weight:600}
+#mine li span,#mine li small{display:block;color:var(--ink2);font-size:.88rem}
+#mine li label{display:flex;gap:11px;align-items:flex-start;cursor:pointer}
+#mine li input[type=checkbox]{width:18px;height:18px;margin:2px 0 0;flex:none;accent-color:var(--line)}
+#mine li .do{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+#mine li .do label{align-items:center;flex:none;gap:8px;max-width:100%}
+#mine li .do button{padding:5px 11px}
+#mine li .do p{margin-right:6px}
+#mine li.asks .do{flex:1 1 100%}
+#mine button.away{border-color:var(--bad)}
+#mine input[type=text]{font:inherit;color:inherit;background:var(--plane);border:1px solid var(--axis);border-radius:8px;padding:5px 9px;width:13em;min-width:0}
+#mine .row{margin:14px 0 6px}
+#mine .note{color:var(--ink2);font-size:.86rem}
+#mineSay{min-height:1.45em}
+#mineSay.bad{border-left:4px solid var(--bad);padding-left:10px}
+#mineBar{display:block;width:100%;height:6px;margin-top:6px;accent-color:var(--line)}
+button[aria-disabled=true]{opacity:.5;cursor:default}
 #facts{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:10px;margin-bottom:16px}
 #facts li{background:var(--surface);border:1px solid var(--edge);border-radius:10px;padding:10px 14px}
 #facts b{display:block;font-size:.8rem;color:var(--ink2);font-weight:500}
@@ -84,6 +109,7 @@ footer{color:var(--ink2);font-size:.86rem;margin-top:18px}
 <header>
   <h1>Room</h1>
   <div id="state" role="status"><i></i><span>Not connected</span></div>
+  <button id="mineOpen" hidden>Apps you made</button>
   <button id="check" hidden>Check the T-Embed</button>
   <button id="connect" class="main">Connect</button>
 </header>
@@ -93,6 +119,23 @@ footer{color:var(--ink2);font-size:.86rem;margin-top:18px}
   <p id="doing" role="status"></p>
   <ul id="found"></ul>
   <div class="row" style="margin:12px 0 4px"><button id="copy" class="main" disabled>Copy the result</button><button id="done">Close</button></div>
+</section>
+<section id="mine" class="card" aria-labelledby="mineName" hidden>
+  <h3 id="mineName" tabindex="-1">Apps you made</h3>
+  <p id="mineSay" role="status"></p>
+  <progress id="mineBar" max="1" value="0" aria-label="How much is done" hidden></progress>
+  <ul id="mineList" aria-label="Apps on the T-Embed"></ul>
+  <p id="mineNone" hidden>There are no apps of yours on it yet.</p>
+  <h4 id="mineWait">Not added yet</h4>
+  <ul id="mineAdds" aria-labelledby="mineWait"></ul>
+  <div id="mineCopy" hidden>
+    <h4></h4>
+    <ul aria-label="Apps in the copy"></ul>
+    <p class="note"></p>
+    <div class="row"><button id="copyBack" class="main">Bring back</button><button id="copyNo">Cancel</button></div>
+  </div>
+  <div class="row"><button id="mineAdd" class="main">Add an app</button><button id="mineAll">Save a copy of all</button><button id="mineBack">Bring back</button><button id="mineDone">Close</button></div>
+  <p class="note">An app is a file that ends in .lua. You can also drop it anywhere on this page. A copy of all is one file with every app and the values it saved, and Bring back reads it.</p>
 </section>
 <section id="start">
   <h2>What your T-Embed measures, as graphs</h2>
@@ -123,6 +166,8 @@ footer{color:var(--ink2);font-size:.86rem;margin-top:18px}
 </main>
 <div id="tip" hidden></div>
 <input type="file" id="file" accept=".csv,text/csv" hidden>
+<input type="file" id="luaFile" accept=".lua" multiple hidden>
+<input type="file" id="copyFile" accept=".json" hidden>
 <script>
 'use strict'
 // ================================================================ what is known: pure functions, used by the test too
@@ -233,6 +278,40 @@ function hourly(log, key, to, days) {
   return { rows, usual: usual.map(u => u[1] > 2 ? u[0] : null) }  // three days make it usual
 }
 const hourName = h => `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`
+// Apps: what the T-Embed takes as the name of one, the same rules as in toolkit/src/scripts.cpp. The names of its own apps only it knows
+const TAKEN = new Set('ping help info shot shotd home restart sleep apps open key say beep light time type wifi link set i2c files file script ask answer'.split(' '))
+const goodId = s => typeof s === 'string' && /^[a-z][a-z0-9_-]{0,19}$/.test(s)
+function idFrom(file) {  // "Tea Timer (1).lua" becomes tea-timer
+  const s = file.replace(/\.lua$/i, '').replace(/ *\(\d+\)$/, '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[-_]+|[-_]+$/g, '')
+  const id = !s ? 'my-app' : /^[a-z]/.test(s) && !TAKEN.has(s) ? s : 'my-' + s
+  return id.slice(0, 20).replace(/[-_]+$/, '')
+}
+const words = (s, most) => typeof s === 'string' ? s.replace(/\s+/g, ' ').trim().slice(0, most) : ''
+function titleOf(source) {  // from the lines at the top
+  for (const l of source.slice(0, 4000).split('\n')) { const m = /^\s*--\s*title\s*:(.*)$/i.exec(l); if (m) return words(m[1], 60); if (l.trim() && !l.trim().startsWith('--')) break }
+  return ''
+}
+const bytesOf = s => new TextEncoder().encode(s), textOf = b => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(b)
+const BIG = 512 * 1024, BIG_COPY = 16 * 1024 * 1024, COPY = 'T-Embed apps'  // more than fits, so only a wrong file is too big
+const isValues = s => { try { const v = JSON.parse(s); return !!v && typeof v === 'object' && !Array.isArray(v) } catch { return false } }
+const makeCopy = (apps, date) => JSON.stringify({ what: COPY, version: 1, date: date.toISOString(), apps }, null, 1)
+// Such a file again. It may come from anywhere, so nothing in it counts before it was looked at
+function readCopy(text) {
+  let d; try { d = JSON.parse(text) } catch { return { error: 'That file is damaged, or it\'s not a copy of your apps.' } }
+  if (!d || d.what !== COPY || !Number.isInteger(d.version) || !Array.isArray(d.apps)) return { error: 'That file is not a copy of your apps.' }
+  if (d.version !== 1) return { error: 'That copy comes from a newer version of this page. Get the new page first.' }
+  if (d.apps.length > 200) return { error: 'There are too many apps in that file.' }
+  const out = [], seen = new Set()
+  let left = 0
+  for (const a of d.apps) {
+    const fine = a && goodId(a.id) && !TAKEN.has(a.id) && !seen.has(a.id) && typeof a.source === 'string' && a.source && !a.source.includes('\0') && bytesOf(a.source).length <= BIG && (a.saved === undefined || typeof a.saved === 'string' && bytesOf(a.saved).length <= BIG && isValues(a.saved))
+    if (!fine) { left++; continue }
+    seen.add(a.id)
+    out.push({ id: a.id, title: titleOf(a.source) || a.id, source: a.source, saved: a.saved })
+  }
+  const date = typeof d.date === 'string' && d.date.length < 40 ? new Date(d.date) : new Date(NaN)
+  return { apps: out, left, date: isNaN(date) ? null : date }
+}
 const two = n => String(n).padStart(2, '0')
 const stamp = t => { const d = new Date(t); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}` }
 const csvOf = r => [['time', ...r.kinds.map(k => k.key)], ...r.rows.map(([t, v]) => [stamp(t), ...v.map(x => x == null ? '' : +x.toFixed(2))])].map(l => l.join(',')).join('\r\n') + '\r\n'
@@ -366,11 +445,12 @@ class Usb {
     if (l[0] !== '>' && l[0] !== '#') return
     if (this.deaf) return
     if (this.owed) { this.owed--; this.dropped = true; return }  // it answers something nobody waits for any more
+    if (l[0] === '#') { const i = l.lastIndexOf(' '); return this.answer({ head: l.slice(1, i), data: l.slice(i + 1) }) }  // a piece of a file, as base64
     let d; try { d = JSON.parse(l.slice(1)) } catch { d = { error: 'The answer arrived damaged' } }
     this.answer(d)
   }
   answer(d) { const w = this.wait; if (!w) return; this.wait = null; clearTimeout(w.timer); w.ok(d) }
-  // One command after the other. The answer is an object, with .error when it went wrong
+  // One command after the other. The answer is an object, with .error when it went wrong, and .head and .data for a piece of a file
   ask(line, ms = 8000) {
     const run = () => new Promise(ok => {
       if (this.shut) return ok({ error: 'Not connected' })
@@ -433,6 +513,7 @@ async function begin(port) {
   const s = await mine.ask('room stream 2')
   if (usb !== mine) return
   setState(s.error ? 'Connected' : 'Live', 'on')
+  if (!$('#mine').hidden) loadApps()
   timers = [setInterval(() => mine.ask('ping'), 5000), setInterval(battery, 30000), setInterval(history, 10 * MIN), setInterval(() => { if (usb && Date.now() - nowAt > 12000) mine.ask('room stream 2') }, 6000)]  // it stops sending when it was restarted or nobody spoke to it
 }
 async function leave() { const u = usb; usb = null; stopTimers(); keep(); if (u) await u.close(); setState('Not connected'); buttons() }
@@ -474,7 +555,7 @@ function keep() {
   if (store.set('past', log.keep()) && store.set('days', log.keepDays())) unkept = false
 }
 
-function buttons() { for (const b of [$('#connect'), $('#connect2')]) b.textContent = usb ? 'Disconnect' : 'Connect'; $('#connect').hidden = !usb && !$('#start').hidden; $('#check').hidden = !usb }
+function buttons() { for (const b of [$('#connect'), $('#connect2')]) b.textContent = usb ? 'Disconnect' : 'Connect'; $('#connect').hidden = !usb && !$('#start').hidden; $('#check').hidden = $('#mineOpen').hidden = !usb; lockApps() }
 // A row of buttons, one pressed. They stay the same ones while the page draws again, or a press or the focus would get lost
 function choices(box, list, on, chosen) {
   if ([...box.children].map(b => b.textContent).join('|') !== list.map(l => l[0]).join('|')) box.replaceChildren(...list.map(([name, v]) => { const b = el('button', name); b.onclick = () => chosen(v); return b }))
@@ -730,20 +811,332 @@ async function copyResult(e) {
   setTimeout(() => { e.target.textContent = 'Copy the result' }, 1500)
 }
 
+// ---------------------------------------------------------------- the apps that somebody made: small Lua files on the T-Embed
+const PIECE = 2400  // bytes of a file in one line, as in toolkit/src/cmd.cpp
+class Oops extends Error {}
+const oops = text => { throw new Oops(text) }, count = n => n === 1 ? '1 app' : n + ' apps', bin = b => btoa(String.fromCharCode(...b)), GONE = 'The T-Embed isn\'t connected any more. Plug it in, press Connect and go on here.'
+const plain = e => /unknown command/.test(e) ? 'This T-Embed has an older version without apps. Install the new firmware first.' : /storage is full|could not write/.test(e) ? 'There\'s no room left on the T-Embed. Remove something first.' : e.replace(/\.?$/, '.')
+let made = [], rows = new Map(), adds = [], copy = null, working = false
+
+function sayApps(text, bad) { const p = $('#mineSay'); p.textContent = text || (made.length ? `${count(made.length)} on the T-Embed.` : ''); p.className = bad ? 'bad' : '' }
+function bar(part) { $('#mineBar').hidden = part == null; $('#mineBar').value = part ?? 0 }
+// Buttons that can't do anything right now stay where they are and keep the focus
+function lockApps() {
+  if ($('#mine').hidden) return
+  for (const b of document.querySelectorAll('#mine button:not(#mineDone)')) b.setAttribute('aria-disabled', !usb || working || b.id === 'mineAll' && !made.length || b.id === 'copyBack' && !copy?.apps.some(a => a.tick.checked))
+  for (const b of document.querySelectorAll('#mineCopy input')) b.disabled = working
+  if (!usb && !working) sayApps(GONE, true)
+  else if (usb && $('#mineSay').textContent === GONE) sayApps('')
+}
+const press = (b, f) => { b.type = 'button'; b.onclick = () => { if (b.getAttribute('aria-disabled') !== 'true') f() }; return b }
+const button = (text, name, f, cls) => { const b = press(el('button', text, cls), f); if (name) b.setAttribute('aria-label', name); return b }
+// One thing at a time. work gets the connection and may throw a sentence
+async function job(work) {
+  if (working) return
+  if (!usb || checking) { sayApps(usb ? 'The check is still running. Try again when it\'s done.' : GONE, true); return stuck() }
+  const u = usb
+  working = true
+  lockApps()
+  try { await work(u) } catch (e) { if (!(e instanceof Oops)) console.error(e); sayApps(u.shut ? GONE : e.message, true); stuck() }
+  working = false
+  bar()
+  lockApps()
+  if (adds.some(a => a.state === 'go')) addAll()
+}
+
+function stuck() { for (const a of adds) if (a.state === 'go') { Object.assign(a, { state: 'bad', again: true, why: 'It isn\'t on the T-Embed yet.' }); showAdd(a) } lockApps() }
+
+// A file to the T-Embed, in pieces. When a piece or its answer gets lost on the way it's sent again
+async function put(u, path, bytes) {
+  try {
+    for (let round = 0; round < 3; round++) {
+      let at = 0
+      while (at < bytes.length) {
+        const part = bytes.subarray(at, at + PIECE), next = at + part.length
+        let r
+        for (let i = 0; i < 3; i++) { r = await u.ask(`file write ${path} ${at} ${bin(part)}`); if (u.shut || !/not answer|damaged/.test(r.error)) break }
+        if (at && r.error === 'next piece starts at ' + next) r = { size: next }  // it had arrived, only the answer had not
+        if (r.error && !/next piece|base64/.test(r.error)) oops(plain(r.error))
+        if (r.size !== next) break
+        at = next
+        if (bytes.length > 4 * PIECE) bar(at / bytes.length)
+      }
+      if (at >= bytes.length) return
+    }
+    oops('The file keeps arriving incomplete. Try another cable.')
+  } catch (e) { if (!u.shut) await u.ask('file remove ' + path); throw e }  // half a file is no use to anybody
+}
+// A file from the T-Embed, or null when there is none
+async function get(u, path) {
+  for (let round = 0; round < 3; round++) {
+    const parts = []
+    let at = 0, size = 0, good = true
+    do {
+      const r = await u.ask(`file read ${path} ${at}`), m = /^file (\d+) (\d+)$/.exec(r.head)
+      if (/^no file/.test(r.error)) return null
+      if (u.shut || r.error && !/not answer|damaged/.test(r.error)) oops(plain(r.error))
+      let b = null
+      try { b = Uint8Array.from(atob(r.data), c => c.charCodeAt(0)) } catch {}
+      if (m && +m[2] > BIG) oops('That file is too big for an app.')
+      good = m && b && +m[1] === at && (!at || +m[2] === size) && b.length === Math.min(PIECE, m[2] - at)  // all there, and nobody wrote it anew meanwhile
+      if (!good) break
+      size = +m[2]
+      parts.push(b)
+      at += b.length
+    } while (at < size)
+    if (good) { const all = new Uint8Array(size); let n = 0; for (const b of parts) { all.set(b, n); n += b.length } return all }
+  }
+  oops('The file keeps arriving incomplete. Try another cable.')
+}
+// Both steps of putting an app there. The answer is what's wrong with the app, or nothing
+async function install(u, id, bytes) {
+  await put(u, '/new.lua', bytes)
+  const r = await u.ask(`script save ${id} /new.lua`, 20000)
+  if (!r.error) return
+  if (u.shut || /not answer|damaged|started again/.test(r.error)) oops(plain(r.error))
+  if (/built-in app|is a command|script id/.test(r.error)) return { name: true, why: `"${id}" is the name of something the T-Embed already has.` }
+  const m = /^[^:]*:(\d+): ([^]*)$/.exec(r.error)
+  return { why: m ? `It has a mistake in line ${m[1]}: ${m[2]}` : plain(r.error) }
+}
+
+async function readApps(u) {
+  const r = await u.ask('script list')
+  if (r.error) oops(plain(r.error))
+  made = (Array.isArray(r.scripts) ? r.scripts : []).filter(a => a && goodId(a.id)).map(a => ({ id: a.id, title: words(a.title, 60) || a.id, blurb: words(a.blurb, 160), commands: words(a.commands, 200), color: /^#[0-9a-f]{6}$/i.test(a.color) ? a.color : '' }))
+  for (const id of rows.keys()) if (!made.some(a => a.id === id)) rows.delete(id)
+  const ul = $('#mineList'), at = document.activeElement, list = made.map(a => { let r = rows.get(a.id); if (!r) rows.set(a.id, r = appRow(a.id)); r.show(a); return r.el })
+  if (list.length !== ul.children.length || list.some((l, i) => l !== ul.children[i])) { ul.replaceChildren(...list); if (ul.contains(at)) at.focus({ preventScroll: true }) }
+  $('#mineNone').hidden = !!made.length
+  if (copy) for (const a of copy.apps) a.show()
+}
+const loadApps = () => job(async u => { await readApps(u); sayApps('') })
+function openApps() {
+  const old = !$('#mine').hidden
+  $('#mine').hidden = false
+  lockApps()
+  $('#mineName').focus({ preventScroll: true })
+  $('#mine').scrollIntoView({ block: 'nearest' })
+  if (!old && !working) sayApps('Reading the list')
+  return loadApps()
+}
+function closeApps() { $('#mine').hidden = true; if (!working) { adds = []; $('#mineAdds').replaceChildren(); dropCopy() } (usb ? $('#mineOpen') : $('#connect')).focus() }
+
+function appRow(id) {
+  const li = el('li'), dot = el('i'), text = el('div'), b = el('b'), blurb = el('span'), more = el('small'), doing = el('div', null, 'do'), sure = el('div', null, 'do'), q = el('p')
+  let a
+  const ask = on => { li.classList.toggle('asks', on); doing.hidden = on; sure.hidden = !on; (on ? no : gone).focus() }
+  const start = button('Open', '', () => job(async u => { const r = await u.ask('open ' + id); if (r.error) oops(plain(r.error)); sayApps(`${a.title} is on the screen of the T-Embed now.`) }))
+  const keepIt = button('Save a copy', '', () => job(async u => { const f = await get(u, `/apps/${id}.lua`); if (!f) oops(`${a.title} isn't on the T-Embed any more.`); download(id + '.lua', f, 'text/plain'); sayApps(`Saved as ${id}.lua, with your other downloads.`) }))
+  const gone = button('Remove', '', () => ask(true)), no = button('Keep it', '', () => ask(false))
+  const yes = button('Remove it', '', () => job(async u => {
+    const name = a.title, i = made.findIndex(x => x.id === id), r = await u.ask('script remove ' + id)
+    if (r.error && !/^no script/.test(r.error)) oops(plain(r.error))
+    const inside = li.contains(document.activeElement)
+    await readApps(u)
+    sayApps(`${name} is gone.`)
+    if (inside) (rows.get(made[Math.min(i, made.length - 1)]?.id)?.first || $('#mineAdd')).focus()
+  }), 'away')
+  sure.hidden = true
+  sure.append(q, yes, no)
+  sure.onkeydown = e => { if (e.key === 'Escape') no.click() }
+  text.append(b, blurb, more)
+  doing.append(start, keepIt, gone)
+  li.append(dot, text, doing, sure)
+  return { el: li, first: start, show(x) {
+    a = x
+    dot.style.background = a.color
+    b.textContent = a.title
+    blurb.textContent = a.blurb
+    more.textContent = id + (a.commands ? '. Understands: ' + a.commands : '')
+    q.textContent = `Remove ${a.title}? The values it saved go too.`
+    for (const [e, t] of [[start, 'Open '], [keepIt, 'Save a copy of '], [gone, 'Remove ']]) e.setAttribute('aria-label', t + a.title)
+  } }
+}
+
+// Files that somebody chose. Each one waits in a row of its own until its question is answered or it's on the T-Embed
+async function addFiles(files) {
+  for (const file of [...files].slice(0, 50)) {
+    const e = { file: words(file.name, 80), id: file.name.replace(/\.lua$/i, ''), state: 'go', over: false, el: el('li', null, 'asks') }
+    const wrong = why => { e.state = 'bad'; e.why = why }
+    if (!/\.lua$/i.test(file.name)) wrong('It isn\'t an app. The name of an app ends in .lua.')
+    else if (file.size > BIG) wrong('It\'s too big for an app.')
+    else try {
+      const t = textOf(new Uint8Array(await file.arrayBuffer())).replace(/^\uFEFF/, '')  // some editors put this mark in front, and Lua trips over it
+      if (!t.trim()) wrong('It\'s empty.')
+      else if (t.includes('\0')) wrong('It isn\'t a text file.')
+      e.bytes = bytesOf(t)
+    } catch { wrong('It isn\'t a text file, or its letters are saved in an old way. Save it as UTF-8.') }
+    adds.push(e)
+    showAdd(e)
+  }
+  if (adds.some(e => e.state === 'go')) await addAll()
+  else { sayApps(''); lockApps(); toQuestion() }
+}
+function addAll() {
+  return job(async u => {
+    const done = []
+    let e
+    await readApps(u)
+    while ((e = adds.find(e => e.state === 'go'))) {
+      if (!goodId(e.id) || TAKEN.has(e.id)) { e.state = 'name'; e.why = TAKEN.has(e.id) ? `"${e.id}" already means something to the T-Embed.` : `"${words(e.id, 40)}" doesn't work as a name on the T-Embed.`; e.id = idFrom(e.id); showAdd(e); continue }
+      if (made.some(a => a.id === e.id) && !e.over) { e.state = 'over'; showAdd(e); continue }
+      sayApps(`Sending ${e.file}`)
+      const bad = await install(u, e.id, e.bytes)
+      bar()
+      if (bad) { e.state = bad.name ? 'name' : 'bad'; e.why = bad.why; if (bad.name) e.id = idFrom('my-' + e.id); showAdd(e); continue }
+      done.push(e)
+      forget(e)
+      await readApps(u)
+    }
+    const names = done.map(e => made.find(a => a.id === e.id)?.title || e.id)
+    sayApps(names.length > 3 ? `Added ${count(names.length)}.` : names.length ? `Added ${names.join(', ')}.` : '')
+  }).then(toQuestion)
+}
+function forget(e) { const inside = e.el.contains(document.activeElement); adds = adds.filter(x => x !== e); e.el.remove(); if (inside) $('#mineAdd').focus() }
+function toQuestion() { const at = document.activeElement; if (at === document.body || at === $('#mineAdd') || at === $('#mineName')) adds.find(e => e.state !== 'go')?.el.querySelector('input,button')?.focus() }
+function showAdd(e) {
+  const inside = e.el.contains(document.activeElement), text = el('div'), row = el('div', null, 'do'), why = el('span', e.why)
+  const go = change => { Object.assign(e, change, { state: 'go' }); showAdd(e); addAll() }, skip = t => button(t, `${t} ${e.file}`, () => { forget(e); lockApps() })
+  text.append(el('b', e.file))
+  if (e.state === 'go') text.append(el('span', 'Waiting'))
+  if (e.state === 'name') {
+    const field = el('input'), label = el('label', 'Name: '), send = () => {
+      const id = field.value.trim()
+      if (goodId(id) && !TAKEN.has(id)) return go({ id, over: false })
+      why.textContent = TAKEN.has(id) ? `"${id}" already means something to the T-Embed. Pick another name.` : 'That name doesn\'t work. ' + rule
+      field.setAttribute('aria-invalid', true)
+      field.focus()
+    }, rule = 'A name has up to 20 small letters, digits, - and _, and starts with a letter.'
+    why.textContent = `${e.why} ${rule}`
+    why.id = 'why-' + Math.random().toString(36).slice(2)
+    field.type = 'text'
+    field.value = e.id
+    field.autocomplete = 'off'
+    field.spellcheck = false
+    field.autocapitalize = 'none'
+    field.setAttribute('aria-describedby', why.id)
+    label.append(field)
+    text.append(why)
+    const add = button('Add it', `Add ${e.file} with this name`, send, 'main')
+    field.onkeydown = k => { if (k.key === 'Enter') add.click() }
+    row.append(label, add, skip('Skip'))
+  }
+  if (e.state === 'over') {
+    text.append(el('span', `${made.find(a => a.id === e.id)?.title || e.id} is already on the T-Embed under this name. Replace it? The values it saved stay.`))
+    row.append(button('Replace it', `Replace ${e.id}`, () => go({ over: true }), 'main'), button('Use another name', '', () => { e.state = 'name'; e.why = `"${e.id}" is already on it.`; e.id = e.id.slice(0, 18) + '-2'; showAdd(e); lockApps() }), skip('Skip'))
+  }
+  if (e.state === 'bad') { text.append(why); if (e.again) row.append(button('Try again', `Try ${e.file} again`, () => go({ again: false }), 'main')); row.append(skip(e.again ? 'Skip' : 'Okay')) }
+  e.el.replaceChildren(text, row)
+  if (!e.el.isConnected) $('#mineAdds').append(e.el)
+  if (inside) (e.el.querySelector('input,button') || $('#mineAdd')).focus()
+}
+
+const saveAll = () => job(async u => {
+  const all = [], left = []
+  await readApps(u)
+  for (const [i, a] of made.entries()) {
+    sayApps(`Reading ${a.title}`)
+    bar(i / made.length)
+    const lua = await get(u, `/apps/${a.id}.lua`), json = lua && await get(u, `/apps/${a.id}.json`)
+    if (!lua) continue
+    let source, saved
+    try { source = textOf(lua) } catch { left.push(`${a.title} has letters that don't fit into this file. Its own "Save a copy" can save it.`); continue }
+    if (json) { try { saved = textOf(json) } catch {} if (saved === undefined || !isValues(saved)) { saved = undefined; left.push(`The values that ${a.title} saved can't be read, so they're not in it.`) } }
+    all.push({ id: a.id, title: a.title, source, saved })
+  }
+  if (!all.length) oops('There was nothing to save. ' + left.join(' '))
+  const name = `T-Embed apps ${stamp(Date.now()).slice(0, 10)}.json`
+  download(name, makeCopy(all, new Date()), 'application/json')
+  sayApps(`Saved ${count(all.length)} as ${name}, with your other downloads. ${left.join(' ')}`.trim(), left.length)
+})
+function dropCopy() { copy = null; $('#mineAdd').classList.add('main'); $('#mineCopy').hidden = true; $('#mineCopy ul').replaceChildren() }
+async function openCopy(file) {
+  if (working) return
+  dropCopy()
+  const c = file.size > BIG_COPY ? { error: 'That file is too big to be a copy of your apps.' } : readCopy(await file.text().catch(() => ''))
+  if (!c.error && !c.apps.length) c.error = 'There\'s no app in that file that could be brought back.'
+  if (c.error) return sayApps(c.error, true)
+  copy = c
+  sayApps('')
+  $('#mineCopy h4').textContent = c.date ? 'The copy from ' + c.date.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : 'The copy'
+  $('#mineCopy .note').textContent = c.left ? `${count(c.left)} in this file ${c.left === 1 ? 'is' : 'are'} damaged and left out.` : ''
+  $('#mineCopy ul').replaceChildren(...c.apps.map(a => {
+    const li = el('li'), l = el('label'), text = el('div'), note = el('span'), t = a.tick = el('input')
+    t.type = 'checkbox'
+    t.checked = !made.some(x => x.id === a.id)  // what would replace something needs a tick by hand
+    t.onchange = () => { a.why = ''; a.show(); lockApps() }
+    text.append(el('b', a.title), note)
+    l.append(t, text)
+    li.append(l)
+    a.show = () => {
+      const there = made.some(x => x.id === a.id), v = a.saved !== undefined
+      note.textContent = a.why || `${a.id}. ` + (there ? `Replaces the one that's on the T-Embed now${v ? ', and the values it saved' : '. The values it saved stay'}.` : v ? 'With the values it saved.' : 'It had no saved values.')
+      const n = c.apps.filter(x => x.tick.checked).length
+      $('#copyBack').textContent = n ? `Bring back ${count(n)}` : 'Bring back'
+    }
+    return li
+  }))
+  for (const a of c.apps) a.show()
+  $('#mineCopy').hidden = false
+  $('#mineAdd').classList.remove('main')  // one blue button is enough
+  lockApps()
+  c.apps[0].tick.focus()
+}
+const bringBack = () => job(async u => {
+  const c = copy, list = c.apps.filter(a => a.tick.checked)
+  const i = await u.ask('info')
+  if (list.some(a => a.id === i.app)) await u.ask('home')  // an open app would save its own values over these
+  let n = 0, bad = 0
+  for (const a of list) {
+    sayApps(`Bringing back ${a.title}`)
+    const wrong = await install(u, a.id, bytesOf(a.source))
+    if (!wrong && a.saved !== undefined) await put(u, `/apps/${a.id}.json`, bytesOf(a.saved))
+    if (wrong) bad++; else n++
+    a.why = wrong ? 'Not brought back. ' + wrong.why : 'It\'s back.'
+    a.tick.checked = false
+    a.show()
+    bar(n / list.length)
+  }
+  await readApps(u)
+  if (!bad) { const inside = $('#mineCopy').contains(document.activeElement); dropCopy(); if (inside || document.activeElement === document.body) $('#mineBack').focus() }
+  sayApps((n ? `Brought back ${count(n)}.` : '') + (bad ? ` ${count(bad)} didn't work, see below.` : ''), bad)
+})
+// Whatever was dropped on the page
+async function take(files) {
+  const lua = files.filter(f => /\.lua$/i.test(f.name)), json = files.find(f => /\.json$/i.test(f.name))
+  if (!lua.length && !json) return files[0] && openFile(files[0])
+  if (!usb) return tell('Connect the T-Embed first, then drop that here again.')
+  if ($('#mine').hidden) await openApps()
+  await (lua.length ? addFiles(lua) : openCopy(json))
+}
+press($('#mineOpen'), openApps)
+press($('#mineDone'), closeApps)
+press($('#mineAdd'), () => $('#luaFile').click())
+press($('#mineBack'), () => $('#copyFile').click())
+press($('#mineAll'), saveAll)
+press($('#copyBack'), bringBack)
+press($('#copyNo'), () => { dropCopy(); sayApps(''); $('#mineBack').focus() })
+$('#luaFile').onchange = async e => { const l = [...e.target.files]; e.target.value = ''; await addFiles(l) }
+$('#copyFile').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f) await openCopy(f) }
+
 // ---------------------------------------------------------------- tables, and a look around without a T-Embed
+function download(name, what, type) {
+  const a = el('a')
+  a.href = URL.createObjectURL(new Blob([what], { type }))
+  a.download = name
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
 function save() {
   const to = ending(), r = log.rows(to - range, to)
   if (!r.rows.length) return tell('There is nothing to save in this time.')
-  const a = el('a')
-  a.href = URL.createObjectURL(new Blob([csvOf(r)], { type: 'text/csv' }))
-  a.download = `room ${stamp(to).slice(0, 16).replace(':', '.')}.csv`
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+  download(`room ${stamp(to).slice(0, 16).replace(':', '.')}.csv`, csvOf(r), 'text/csv')
 }
 async function openFile(file) {
   const l = new Log(), n = readCsv(await file.text(), l)
   if (!n) return tell('That file is not a table saved here or by tools/room_log.py.', true)
   await leave()
+  $('#mine').hidden = true
   let last = 0
   for (const k of KINDS) for (const s of l.fine[k.key].keys()) if (s > last) last = s
   end = last * 2 * MIN + MIN
@@ -759,6 +1152,7 @@ async function openFile(file) {
   draw()
 }
 function invent() {
+  $('#mine').hidden = true
   log = new Log()
   invented = true
   end = 0
@@ -809,7 +1203,7 @@ $('#grid').addEventListener('keydown', e => {
 addEventListener('resize', draw)
 addEventListener('pagehide', keep)
 document.addEventListener('dragover', e => e.preventDefault())
-document.addEventListener('drop', e => { e.preventDefault(); if (e.dataTransfer.files[0]) openFile(e.dataTransfer.files[0]) })
+document.addEventListener('drop', e => { e.preventDefault(); take([...e.dataTransfer.files]) })
 setInterval(() => { if (!end) draw() }, 30000)
 buttons()
 log.back(store.get('past'))

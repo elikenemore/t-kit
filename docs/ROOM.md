@@ -76,6 +76,7 @@ Download [`pc/room.html`](../pc/room.html) (the arrow at the top right of that p
 - **Hour by hour** shows each day as a row of 24 squares, darker where it was more, and says at which hour it is usually highest and lowest. With 30 days there are up to 30 rows, from what this browser has seen.
 - Point at a graph, or use the arrow keys, to see all values at that time. **Save as CSV** makes a table for a spreadsheet, and **Open CSV** shows one again, also on a computer without the T-Embed.
 - **Check the T-Embed** opens its calm apps one after the other for about two minutes and says what works: sensors, battery, storage, memory and how smoothly each screen moves. Good right after installing. **Copy the result** puts it on the clipboard, without the name of your Wi-Fi.
+- **Apps you made** lists the small [Lua apps](SCRIPTING.md) on the T-Embed: open one, save a copy of it, remove it, or add one from a .lua file, also by dropping it on the page. **Save a copy of all** makes one file with every app and the values it saved, and **Bring back** puts the ones you tick back.
 - Nothing leaves the computer. The page loads nothing from the internet and works without it.
 
 ## As a table on a computer
