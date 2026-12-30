@@ -458,6 +458,87 @@ static void clockTests() {
   ask(c, "weather off");
 }
 
+// The page of the sun and the moon, at places and times where it is hard to draw
+static void sunTests() {
+  App* c = clockApp();
+  const String usual = settings.tz;
+  auto at = [&](const char* tz, time_t t) { settings.tz = tz; setenv("TZ", tz, 1); tzset(); wall = t ? t - ms / 1000 : 0; };
+  auto town = [&](const char* name, float lat, float lon) {
+    net::netStatus = 200;
+    net::netBody = std::string(R"({"results":[{"name":")") + name + R"(","latitude":)" + std::to_string(lat) + R"(,"longitude":)" + std::to_string(lon) + R"(,"country_code":"XX"}]})";
+    answer.clear();
+    ask(c, (std::string("weather ") + name).c_str());
+    for (int i = 0; i < 100 && !says("\"town\":"); i++) pass(Input(), 100);
+    net::netStatus = 503;
+    ask(c, "sun");
+  };
+  auto shot = [&](const char* name) { for (int i = 0; i < 80; i++) pass(Input(), 50); save(name); };
+  auto when = [&](const char* key) { const char* p = strstr(answer.c_str(), key); return p ? atol(p + strlen(key)) : 0L; };
+  settings.ssid = "Home";
+  Input turn, click, back;
+  turn.turn = 1, click.click = back.back = true;
+  ask(c, "weather off");
+  ask(c, "hours 12");
+  at(usual.c_str(), 1798680600);
+  if (current) current->exit();
+  current = nullptr;
+  openApp("clock");
+  pass(Input());
+  pass(click);  // the grid of tiles
+  Input far;
+  far.turn = 4;
+  pass(far), pass(click), pass(turn);
+  shot("sun_reached");
+  ask(c, "sun");
+  puts(answer.c_str());
+  check(says("\"place\":\"Kansas City\"") && says("guessed") && labs(when("\"rise\":") - 1798637880) < 120 && labs(when("\"set\":") - 1798671900) < 200, "the sun over the middle of the USA, without a town");
+  const long full = when("\"nextFull\":"), dark = when("\"nextNew\":");
+  check(labs(full - 1800620220) < 300 && labs(dark - 1799353440) < 300 && says("\"moon\":\"Last quarter\""), "and the moon");
+  at("PST8PDT,M3.2.0,M11.1.0", 1800620000);  // the day of the full moon
+  shot("sun_full_moon");
+  town("San Pedro de los Milagros del Valle Alto y Bajo", 0.5f, -118);
+  check(says("San Pedro") && says("dayMinutes\":7") && !says("guessed"), "a town with a long name on the equator");
+  shot("sun_long_name");
+  at("<+03>-3", 1799000000);
+  town("Sydney", -33.87f, 151.21f);
+  shot("sun_far_away");
+  at("PST8PDT,M3.2.0,M11.1.0", 1813520000);  // summer time, and a town so far west in the zone that noon is late
+  town("Westend", 64, -176);
+  shot("sun_late");
+  town("Eastend", 65.5f, -140);
+  shot("sun_long_day");
+  ask(c, "hours 24");
+  shot("sun_24");
+  for (int d = 0; d < 60; d++) {  // over the start of a polar day, every moment of it
+    at("PST8PDT,M3.2.0,M11.1.0", 1810500000 + d * 20000);
+    town("Edge", 67.5f, -140);
+    if (!says("\"place\":\"Edge\"")) check(false, "the edge of a polar day");
+    if (says("\"rise\":null") && !says("polar")) shot("sun_no_rise");
+    else if (says("\"set\":null") && !says("polar")) shot("sun_no_set");
+    else shot("sun_edge");
+  }
+  ask(c, "hours 12");
+  ask(c, "weather off");
+  at("UTC0", 1798680600);
+  ask(c, "sun");
+  check(says("\"rise\":null") && says("\"place\":null") && says("\"nextFull\":18"), "in world time only the moon is known");
+  shot("sun_no_place");
+  settings.ssid = "";
+  pass(click);
+  shot("sun_no_wifi");
+  at("UTC0", 0);
+  ask(c, "sun");
+  check(says("not set"), "without the time it says so");
+  for (int i = 0; i < 40; i++) pass(Input(), 100);
+  shot("sun_no_clock");
+  settings.ssid = "Home";
+  net::netStatus = 200;
+  pass(turn), pass(turn), pass(back), pass(back), pass(back);
+  check(wentHome, "and the way back leads home");
+  wentHome = false;
+  at(usual.c_str(), 1798680600);
+}
+
 // Slept for this many minutes and woke up: the memory for that and its clock went on. Awake for 10 minutes each time
 static int slept(int minutes, int times) {
   const uint32_t was = rtc0;
@@ -814,7 +895,8 @@ int main(int argc, char** argv) {
   canvas.createSprite(SCREEN_W, SCREEN_H);
   apps = {roomApp(), soundApp(), clockApp(), batteryApp(), settingsApp(), lightApp(), gameApp()};
   for (App* a : apps) a->shelf = TOOLS;
-  setenv("TZ", "CST6CDT,M3.2.0,M11.1.0", 1);
+  settings.tz = "CST6CDT,M3.2.0,M11.1.0";
+  setenv("TZ", settings.tz.c_str(), 1);
   tzset();
   wall = 1798680600 - ms / 1000;  // Dec 30, 2026
   power.ok = true, power.percent = 72, power.tempC = 30.4f, power.fullMah = 1236, power.leftMah = 890, power.designMah = 1300, power.ma = -124, power.mv = 3910;
@@ -995,6 +1077,7 @@ int main(int argc, char** argv) {
 
   listTests();
   luaTests(argc > 0 && getenv("REPO") ? getenv("REPO") : ".");
+  sunTests();  // before the next one lets seven weeks go by
   clockTests();
   peeksTest(argv[0], 12);
   peeksTest(argv[0], 110);
@@ -1049,7 +1132,7 @@ int main(int argc, char** argv) {
     else if (r < 70) in.hold = true;
     else if (r < 74) in.back = true;
     if (rand() % 400 == 0) (rand() % 2 && current ? current : room)->command("demo", String(1 + rand() % 22));
-    if (rand() % 300 == 0) ask(clockApp(), std::vector<std::string>{"timer 5", "timer 90", "timer stop", "stopwatch start", "stopwatch lap", "alarm 19:31", "alarm 07:00 mon,sat", "alarm remove 1", "focus 5", "focus skip", "focus start", "weather Rome", "snooze", "stop", "hours 24", "hours 12"}[rand() % 16]);
+    if (rand() % 300 == 0) ask(clockApp(), std::vector<std::string>{"timer 5", "timer 90", "timer stop", "stopwatch start", "stopwatch lap", "alarm 19:31", "alarm 07:00 mon,sat", "alarm remove 1", "focus 5", "focus skip", "focus start", "weather Rome", "snooze", "stop", "hours 24", "hours 12", "sun", "weather off"}[rand() % 18]);
     if (rand() % 700 == 0) plugged = !plugged;
     if (rand() % 900 == 0) power.ok = !power.ok;
     if (rand() % 900 == 0) power.usb = power.charging = !power.usb;

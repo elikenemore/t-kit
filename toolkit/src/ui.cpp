@@ -205,7 +205,8 @@ void toast(const String& s, uint16_t color, uint32_t ms) {
 }
 
 void drawToast(TFT_eSprite& g) {
-  if (!toastText.length() || (int32_t)(toastUntil - millis()) <= 0) return;
+  if (!toastText.length()) return;
+  if ((int32_t)(toastUntil - millis()) <= 0) { toastText = ""; return; }  // else it would come back after 25 days
   String s = fit(g, toastText, 280);
   int w = textW(g, s) + 28, x = (SCREEN_W - w) / 2;
   g.fillRoundRect(x, 118, w, 26, 8, col::panel2);
