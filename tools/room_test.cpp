@@ -208,6 +208,19 @@ int main() {
   check(freshness(600).mood == FINE && freshness(1300).mood == NOTE && freshness(2500).mood == BAD, "CO2");
   check(near(niceStep(3.2f, 4), 1, 1e-4) && near(niceStep(0.13f, 4), 0.05, 1e-4) && near(niceStep(900, 4), 500, 1e-2) && niceStep(0, 4) == 1 && niceStep(NAN, 4) == 1, "steps on a scale");
 
+  puts("-- a year");
+  { bool good = true; int y, m, d;
+    for (int32_t n = 0; n < 40000; n++) { dateOf(n, y, m, d); good &= dayNumber(y, m, d) == n && m >= 1 && m <= 12 && d >= 1 && d <= 31; }
+    dateOf(20817, y, m, d);
+    check(good && dayNumber(1970, 1, 1) == 0 && dayNumber(2026, 12, 30) == 20817 && y == 2026 && m == 12 && d == 30 && dayNumber(2028, 3, 1) - dayNumber(2028, 2, 28) == 2, "dates");
+    static Year q; q.clear();
+    Range r; r.lo = 18, r.hi = 24, r.mean = 21, r.n = 90;
+    q.today(1000); check(q.put(TEMP, 0, r) && !q.put(TEMP, 0, r) && q.oldest(TEMP) == 0 && q.oldest(CO2) == -1, "a day");
+    q.today(1010); check(near(q.at(TEMP, 10).hi, 24, 0.01) && !q.known(TEMP, 0) && q.oldest(TEMP) == 10, "ten days later");
+    r.n = 40, r.hi = 22; check(!q.put(TEMP, 10, r) && near(q.at(TEMP, 10).hi, 24, 0.01), "half of the day known: the better one stays");
+    q.today(1005); check(q.oldest(TEMP) == 5, "the clock was five days ahead");
+    q.today(1005 + 400); check(q.oldest(TEMP) == -1, "after more than a year it is gone"); }
+
   puts("-- what stands out");
   { static Day d; d.clear(0);
     auto co2 = [](float h) { return h > 5 ? 900.0f : h > 3 ? 900 + (5 - h) * 400 : h > 2 ? 420 + 1280 * expf(-4 * (3 - h)) : 450 + (2 - h) * 100; };  // h: hours ago

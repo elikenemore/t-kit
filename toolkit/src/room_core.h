@@ -204,6 +204,65 @@ inline void dayOf(int k, int todayS, int step, int& from, int& to) {
   to = (todayS + k * 86400) / step + 1;
 }
 
+// ---------------------------------------------------------------- a year
+// Days since 1970 for a date. Not seconds / 86400: a day here begins at midnight where the device is
+inline int32_t dayNumber(int y, int m, int d) {  // m: 1 to 12
+  y -= m <= 2;
+  const int era = (y >= 0 ? y : y - 399) / 400, yoe = y - era * 400, doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+  return era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
+}
+inline void dateOf(int32_t n, int& y, int& m, int& d) {
+  n += 719468;
+  const int era = (n >= 0 ? n : n - 146096) / 146097, doe = n - era * 146097, yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365, doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153;
+  d = doy - (153 * mp + 2) / 5 + 1;
+  m = mp + (mp < 10 ? 3 : -9);
+  y = yoe + era * 400 + (m <= 2);
+}
+
+// The lowest, highest and mean of every day, worked out again and again from the week while that still knows the day
+struct Year {
+  static constexpr int N = 366;
+  uint32_t magic, size;
+  int32_t newest;  // dayNumber of the last column, 0 = empty
+  int16_t lo[CHANNELS][N], hi[CHANNELS][N], mid[CHANNELS][N];
+  uint8_t n[CHANNELS][N];  // from so many quarters of an hour
+  uint32_t sum;
+  uint32_t check() const {
+    uint32_t h = 2166136261u;
+    for (const uint8_t* p = (const uint8_t*)this; p < (const uint8_t*)&sum; p++) h = (h ^ *p) * 16777619u;
+    return h;
+  }
+  void clear() { memset(this, 0, sizeof *this); }
+  template <class T>
+  static void slide(T (&v)[N], int by) {  // by: days further, below 0 back
+    if (by >= N || by <= -N) { memset(v, 0, sizeof v); return; }
+    if (by > 0) { memmove(v, v + by, (N - by) * sizeof(T)); memset(v + N - by, 0, by * sizeof(T)); }
+    if (by < 0) { memmove(v - by, v, (N + by) * sizeof(T)); memset(v, 0, -by * sizeof(T)); }
+  }
+  void today(int32_t day) {
+    if (newest && day != newest) for (int c = 0; c < CHANNELS; c++) { slide(lo[c], day - newest); slide(hi[c], day - newest); slide(mid[c], day - newest); slide(n[c], day - newest); }
+    newest = day;
+  }
+  bool known(Ch c, int ago) const { return ago >= 0 && ago < N && n[c][N - 1 - ago]; }
+  Range at(Ch c, int ago) const {
+    Range r;
+    if (!known(c, ago)) return r;
+    const int i = N - 1 - ago;
+    r.lo = unpack(c, lo[c][i]), r.hi = unpack(c, hi[c][i]), r.mean = unpack(c, mid[c][i]), r.n = n[c][i];
+    return r;
+  }
+  bool put(Ch c, int ago, const Range& r) {  // true: something is new. What is known from more of the day stays
+    if (!r.n || ago < 0 || ago >= N) return false;
+    const int i = N - 1 - ago, k = r.n > 255 ? 255 : r.n;
+    if (k < n[c][i]) return false;
+    const int16_t a = pack(c, r.lo), b = pack(c, r.hi), m = pack(c, r.mean);
+    if (k == n[c][i] && a == lo[c][i] && b == hi[c][i] && m == mid[c][i]) return false;
+    lo[c][i] = a, hi[c][i] = b, mid[c][i] = m, n[c][i] = k;
+    return true;
+  }
+  int oldest(Ch c) const { int a = N - 1; while (a >= 0 && !known(c, a)) a--; return a; }  // days ago, -1 = nothing
+};
+
 // How fast it changes, per hour: the straight line that fits best. NAN when less than a third of the time is known
 template <class T>
 float slope(const T& t, Ch c, int slots) {

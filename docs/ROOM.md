@@ -4,7 +4,7 @@
 
 <img src="room/now.png" width="420" alt="Temperature, humidity, CO2, pressure and light on one page"> <img src="room/history.png" width="420" alt="Temperature over 24 hours">
 <img src="room/days.png" width="420" alt="The lowest and highest of each day"> <img src="room/facts.png" width="420" alt="What stood out in the last 24 hours">
-<img src="room/height.png" width="420" alt="Floors climbed">
+<img src="room/year.png" width="420" alt="Every day of a year"> <img src="room/height.png" width="420" alt="Floors climbed">
 <img src="room/comfort.png" width="420" alt="The comfort map"> <img src="room/outlook.png" width="420" alt="Weather outlook from the air pressure">
 
 <sub>These pictures were drawn on a PC by the firmware's own drawing code (`tools/screens.sh`). The readings are invented.</sub>
@@ -34,6 +34,7 @@ When two sensors measure the same thing, the more exact one is shown.
 | **Now** | Everything at once, with the last three hours in small |
 | **History** | One hour to seven days. Hold the knob for the next value. A dotted line means that it was asleep or off |
 | **Day by day** | The lowest and highest of each of the last seven days. The white dot is now |
+| **30 days, 90 days, a year** | One column for every day, from its lowest to its highest, with the mean as a line. It needs the clock to be set |
 | **The last 24 hours** | What stood out, in words: how long it was stuffy, damp or dry, when somebody aired, whether it is warmer than usual at this time, how long it was dark. Click for the last 7 days |
 | **Comfort** | Where you are between too cold, too hot, too dry and too damp, and where you came from in the last six hours |
 | **Weather outlook** | What the air pressure of the last three hours usually means. A hint, not a forecast |
@@ -50,7 +51,7 @@ With a sensor plugged in, the home screen shows temperature and humidity at the 
 
 ## Good to know
 
-- The history has a value every 2 minutes for a day and every 15 minutes for a week. It is written to the flash every 20 minutes while the home screen or a calm app like Clock or Settings is open, when you leave Room, and before sleep or a restart.
+- The history has a value every 2 minutes for a day and every 15 minutes for a week. Of every day it keeps the lowest, highest and mean for a year. It is written to the flash every 20 minutes while the home screen or a calm app like Clock or Settings is open, when you leave Room, and before sleep or a restart.
 - While the T-Embed sleeps, nothing is measured.
 - Room uses no radio. It pauses while the NFC app is open, because the tag reader is on the same wires.
 - A CO2 sensor uses a lot of power. Room stops it when the T-Embed goes to sleep. High up in the mountains it reads too little unless it knows the air pressure, so add a pressure sensor or set the height of your place.
@@ -63,7 +64,7 @@ Download [`pc/room.html`](../pc/room.html) (the arrow at the top right of that p
 
 <sub>Invented readings, from the button "Look around with invented readings".</sub>
 
-- Five minutes to seven days, and new values every two seconds. The browser keeps what it saw for a year, so 30 days and one year show up when there is enough.
+- Five minutes to seven days, and new values every two seconds. 30 days and one year show up when there is enough: the T-Embed knows the lowest and highest of every day, and the browser keeps what it saw for a year.
 - The charge of the battery is there too, with how long until it is full.
 - It says what stands out: when it was coldest and warmest, how long it was damp or stuffy, whether somebody aired the room and how fast the air was replaced, how much water is in the air, and how long it was dark.
 - Point at a graph, or use the arrow keys, to see all values at that time. **Save as CSV** makes a table for a spreadsheet, and **Open CSV** shows one again, also on a computer without the T-Embed.
@@ -108,6 +109,7 @@ room stream 5
 
 - `history <temp|humidity|pressure|co2|light|inside> <hours>`: oldest first, the last one is now. Above 24 hours there is one value every 15 minutes.
 - `days <what>` has the lowest, highest and mean of each of the last seven days, today first.
+- `year <what>` has the lowest, highest and mean of every day, oldest first, up to `lastDay`.
 - `facts <day|week>` has what stood out, in words.
 - `stream <seconds>` sends an event that often until `room stream off`.
 - `warn <warm|cold|damp> <C, or %, or off>` sets a warning. It arrives as `!{"event":"room","warning":"temp", ...}`.

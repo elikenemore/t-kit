@@ -50,13 +50,18 @@ constexpr uint16_t WATER = rgb(96, 165, 250), SKY = rgb(167, 139, 250), LEAF = r
 
 struct RoomApp : App {
   RoomApp() : App("room", "Room", "Temperature, air and pressure here", Icon::Home, WARM), chips(wire) {}
-  enum Page : uint8_t { NOW, GRAPH, DAYS, NEWS, COMFORT, OUTLOOK, HEIGHT, PLUGS, PAGES, OPTIONS, EDIT, WIPE } page = NOW;
+  enum Page : uint8_t { NOW, GRAPH, DAYS, YEAR, NEWS, COMFORT, OUTLOOK, HEIGHT, PLUGS, PAGES, OPTIONS, EDIT, WIPE } page = NOW;
   enum Opt : uint8_t { UNITS, TEMP_FIX, HUMID_FIX, HIGH_UP, FROM_CASE, NUDGE, CLEAR, TOO_WARM, TOO_COLD, TOO_DAMP };
 
   I2c wire;
   Chips chips;
   Log* log = nullptr;     // the real one
   Log* fakeLog = nullptr; // invented, for pictures
+  Year* year = nullptr;   // in a file of its own, so that a new kind of log leaves it alone
+  Year* fakeYear = nullptr;
+  uint32_t yearAt = 0, yearSaved = 0;
+  bool yearNew = false;
+  int yearSpan = 0;
   bool tried = false;
   float val[CHANNELS] = {NAN, NAN, NAN, NAN, NAN, NAN};  // smoothed and corrected: what is shown and written down
   Smooth soft[CHANNELS], quick;
@@ -89,6 +94,7 @@ struct RoomApp : App {
   uint32_t demoAt = 0;
 
   const Log* L() const { return fakeLog ? fakeLog : log; }
+  const Year* Y() const { return fakeYear ? fakeYear : year; }
   bool has(Ch c) const { return !isnan(val[c]); }
   bool addOn() const { return demo ? demo != 2 && demo != 9 && demo != 12 : chips.count() > 0; }
   bool guessed() const { return guess && has(TEMP); }
@@ -141,6 +147,7 @@ struct RoomApp : App {
   // ---------------------------------------------------------------- pages
   bool can(Page p) const {
     switch (p) {
+      case YEAR: return Y() && Y()->newest;
       case COMFORT: return measured() && has(HUMID);
       case OUTLOOK: case HEIGHT: return has(PRESS);
       default: return p < PAGES;
@@ -267,9 +274,48 @@ struct RoomApp : App {
   // Writing to the flash stops everything for a moment, which the other apps must not feel
   static bool calm() {
     const App* a = currentApp();
-    return !a || !strcmp(a->id, "room") || !strcmp(a->id, "battery") || !strcmp(a->id, "settings") || !strcmp(a->id, "clock") || !strcmp(a->id, "light");
+    return !a || !strcmp(a->id, "room") || !strcmp(a->id, "battery") || !strcmp(a->id, "settings") || !strcmp(a->id, "clock") || !strcmp(a->id, "lamp");
   }
-  void sleeping() override { chips.sleep(); save(); }
+  void sleeping() override { chips.sleep(); save(); if (yearNew && millis() - yearSaved > 1800000) saveYear(); }
+
+  // The week gives every day its lowest, highest and mean. As it remembers seven days, nothing is lost when this is not saved for a while
+  static constexpr uint32_t YEAR_MAGIC = 0x52594541;
+  void loadYear() {
+    year = (Year*)heap_caps_malloc(sizeof(Year), MALLOC_CAP_SPIRAM);
+    if (!year) return;
+    if (LittleFS.exists("/year.tmp")) LittleFS.remove("/year.tmp");
+    File f = LittleFS.exists("/year.bin") ? LittleFS.open("/year.bin", "r") : File();
+    const bool good = f && f.size() == sizeof(Year) && f.read((uint8_t*)year, sizeof(Year)) == sizeof(Year) && year->magic == YEAR_MAGIC && year->size == sizeof(Year) && year->sum == year->check();
+    if (f) f.close();
+    if (!good) year->clear();
+  }
+  void saveYear() {
+    yearSaved = millis();
+    if (!year || demo) return;
+    year->magic = YEAR_MAGIC, year->size = sizeof(Year), year->sum = year->check();
+    File f = LittleFS.open("/year.tmp", "w");
+    if (!f) return;
+    const size_t n = f.write((const uint8_t*)year, sizeof(Year));
+    f.close();
+    if (n != sizeof(Year)) LittleFS.remove("/year.tmp");
+    else if (store::swap("/year.tmp", "/year.bin", sizeof(Year))) yearNew = false;
+  }
+  void fillYear() {
+    if (offSince || !net::timeValid()) return;  // it does not know which day that was
+    if (!year) loadYear();
+    if (!year) return;
+    const time_t t = time(nullptr);
+    struct tm m;
+    localtime_r(&t, &m);
+    const int32_t day = dayNumber(m.tm_year + 1900, m.tm_mon + 1, m.tm_mday), was = year->newest;
+    if (day != was) { year->today(day); yearNew = true; }
+    for (int k = 0; k < 7; k++) {
+      int from, to;
+      dayOf(k, m.tm_hour * 3600 + m.tm_min * 60 + m.tm_sec, Week::S, from, to);
+      for (int c = 0; c < CHANNELS; c++) yearNew |= year->put((Ch)c, k, range(log->week, (Ch)c, to, from));
+    }
+    if (yearNew && calm() && (day != was || millis() - yearSaved > 6 * 3600000u)) saveYear();
+  }
 
   // ---------------------------------------------------------------- measuring
   void read(uint32_t now) {
@@ -333,6 +379,7 @@ struct RoomApp : App {
         ui::toast("Stuffy in here. Open a window?", col::warn, 5000);
       }
       if (now - savedAt > 1200000 && calm()) save();  // every 20 minutes
+      if (!yearAt || now - yearAt > 600000) { yearAt = now | 1; fillYear(); }
     }
   }
   // A warning has to be awake to be given
@@ -376,10 +423,11 @@ struct RoomApp : App {
       if (in.turn) turnPage(in.turn);
       if (!can(page)) page = NOW;  // the sensor was unplugged
       if (in.hold) {
-        if (page == GRAPH || page == DAYS) { nextChannel(); sfx::tick(); }
+        if (page == GRAPH || page == DAYS || page == YEAR) { nextChannel(); sfx::tick(); }
         else { openOptions(); sfx::tick(); }
       }
       if (in.click) switch (page) {
+        case YEAR: yearSpan = (yearSpan + 1) % 3; sfx::tick(); break;
         case NEWS: newsWeek = !newsWeek; newsAt = 0; sfx::tick(); break;
         case NOW: case DAYS: case COMFORT: metric = !metric; shown = NAN; saveOptions(); sfx::tick(); break;
         case GRAPH: span = (span + 1) % 4; sfx::tick(); break;
@@ -497,6 +545,8 @@ struct RoomApp : App {
     if (demo || !log) return;
     log->day.clear(rtcS());
     log->week.clear(rtcS());
+    if (year) { year->clear(); saveYear(); yearAt = 0; }
+    newsAt = 0;
     offSince = 0;
     skyAt = 0;
     dirty = true;
@@ -731,6 +781,66 @@ struct RoomApp : App {
     }
   }
 
+  static const char* yearName(int s) { static const char* const N[] = {"30 days", "90 days", "1 year"}; return N[s]; }
+  // One column for each day, from the lowest to the highest. A year has more days than columns, so there some share one
+  void yearDraw(TFT_eSprite& g) {
+    const Year& t = *Y();
+    if (!has(what) && t.oldest(what) < 0) nextChannel();
+    static const int DAYS_[] = {30, 90, Year::N};
+    const int days = DAYS_[yearSpan], x = 42, w = 270, y = 46, h = 80;
+    float lo = NAN, hi = NAN, sum = 0;
+    int n = 0;
+    for (int a = 0; a < days; a++) {
+      const Range r = t.at(what, a);
+      if (!r.n) continue;
+      if (isnan(lo) || r.lo < lo) lo = r.lo;
+      if (isnan(hi) || r.hi > hi) hi = r.hi;
+      sum += r.mean;
+      n++;
+    }
+    ui::text(g, yearName(yearSpan), x, 27, col::text);
+    if (!n) { ui::text(g, "Nothing measured", x + w / 2, y + 28, col::dim, 1, ui::C); return; }
+    ui::text(g, num(what, lo) + " to " + num(what, hi) + " " + unit(what), SCREEN_W - 8, 27, col::dim, 1, ui::R);
+    static const float LEAST[] = {2, 8, 4, 200, 50, 2};
+    float a = conv(what, lo), b = conv(what, hi);
+    const float least = fabsf(conv(what, LEAST[what]) - conv(what, 0));
+    if (b - a < least) { const float m = (a + b) / 2; a = m - least / 2, b = m + least / 2; }
+    const float pad = (b - a) * 0.06f, step = niceStep(b - a + 2 * pad, 4);
+    a -= pad, b += pad;
+    auto py = [&](float shownV) { return y + h - 1 - (int)((h - 1) * (shownV - a) / (b - a)); };
+    const int dg = step < 0.1f ? 2 : step < 1 ? 1 : 0;
+    for (float f = ceilf(a / step) * step; f <= b; f += step) {
+      g.drawFastHLine(x, py(f), w, col::panel2);
+      ui::text(g, what == LIGHT && f >= 10000 ? String(f / 1000, 0) + "k" : String(fabsf(f) < step / 100 ? 0.0f : f, dg), x - 5, py(f) - 4, col::dim, 0, ui::R);
+    }
+    g.drawFastHLine(x, y + h, w, col::line);
+    int px = -1, qy = 0;
+    for (int k = 0; k < days; k++) {
+      const Range r = t.at(what, days - 1 - k);
+      const int from = x + w * k / days, to = max(from + 1, x + w * (k + 1) / days - (yearSpan < 2));
+      if (!r.n) { px = -1; continue; }
+      const int top = py(conv(what, r.hi)), low = py(conv(what, r.lo)), mid = py(conv(what, r.mean));
+      for (int q = top; q <= low; q++) {
+        const float v = r.hi + (r.lo - r.hi) * (low > top ? (float)(q - top) / (low - top) : 0);
+        const uint16_t c = what == TEMP || what == INSIDE ? tempColor(v) : what == CO2 ? freshness(v).mood == BAD ? col::bad : freshness(v).mood == NOTE ? col::warn : LEAF : colorOf(what);
+        g.drawFastHLine(from, q, to - from, ui::blend(col::bg, c, yearSpan ? 150 : 200));
+      }
+      const int cx = (from + to) / 2;
+      if (px >= 0) g.drawLine(px, qy, cx, mid, col::text);
+      else g.drawPixel(cx, mid, col::text);
+      px = cx, qy = mid;
+    }
+    static const char* const MON[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    for (int k = 0, last = -99; k < days; k++) {  // the first of a month, and for 30 days every tenth day
+      int yy, m, d;
+      dateOf(t.newest - (days - 1 - k), yy, m, d);
+      if (d != 1 && (yearSpan || d % 10 || d == 30)) continue;
+      const int cx = x + w * k / days + w / days / 2;
+      if (cx - last < 26 || cx > SCREEN_W - 18) continue;
+      last = cx;
+      ui::text(g, yearSpan ? String(MON[m - 1]) : String(MON[m - 1]) + " " + String(d), cx, y + h + 5, col::dim, 0, ui::C);
+    }
+  }
   // ---------------------------------------------------------------- what stands out, in words
   struct News { Ch about; Mood mood; String head, more; };
   std::vector<News> news;
@@ -936,8 +1046,8 @@ struct RoomApp : App {
   }
 
   void draw(TFT_eSprite& g) override {
-    static const char* const T[] = {"Room", "Room history", "Day by day", "What stands out", "Comfort", "Weather outlook", "Height", "Sensors plugged in", "", "Adjust", "Adjust", "Start again"};
-    ui::header(g, page == DAYS ? nameOf(what) : page == NEWS ? newsWeek ? "The last 7 days" : "The last 24 hours" : T[page], color);
+    static const char* const T[] = {"Room", "Room history", "Day by day", "", "What stands out", "Comfort", "Weather outlook", "Height", "Sensors plugged in", "", "Adjust", "Adjust", "Start again"};
+    ui::header(g, page == DAYS || page == YEAR ? nameOf(what) : page == NEWS ? newsWeek ? "The last 7 days" : "The last 24 hours" : T[page], color);
     if (!L()) { ui::message(g, "Not enough memory", "Try Settings, Restart.", col::bad); ui::footer(g, "", ""); return; }
     const char* units = metric ? "Show F" : "Show C";
     switch (page) {
@@ -950,6 +1060,7 @@ struct RoomApp : App {
         break;
       }
       case DAYS: daysDraw(g); ui::footer(g, "Pages", units, "Back", "Next one"); break;
+      case YEAR: yearDraw(g); ui::footer(g, "Pages", yearName((yearSpan + 1) % 3), "Back", "Next one"); break;
       case NEWS: newsDraw(g); ui::footer(g, "Pages", newsWeek ? "24 hours" : "7 days", "Back", "Adjust"); break;
       case COMFORT: comfortDraw(g); ui::footer(g, "Pages", units, "Back", "Adjust"); break;
       case OUTLOOK: outlookDraw(g); ui::footer(g, "Pages", "", "Back", "Adjust"); break;
@@ -965,7 +1076,7 @@ struct RoomApp : App {
 
   // ---------------------------------------------------------------- commands
   const char* help() override {
-    return "now | history <temp|humidity|pressure|co2|light|inside> <hours, 1 to 168> | sensors | units <c|f> | correct <temp|humidity> <real value now, in C or %, or off> | height <metres above the sea|off> | warn <warm|cold|damp> <C, or %, or off> | zero | stream <seconds|off> | days <what> | page <1-8> | facts <day|week> | clear yes";
+    return "now | history <temp|humidity|pressure|co2|light|inside> <hours, 1 to 168> | sensors | units <c|f> | correct <temp|humidity> <real value now, in C or %, or off> | height <metres above the sea|off> | warn <warm|cold|damp> <C, or %, or off> | zero | stream <seconds|off> | days <what> | page <1-9> | facts <day|week> | year <what> | clear yes";
   }
   static void put(JsonDocument& d, const char* k, float v, int digits) { if (!isnan(v)) d[k] = serialized(String(v, digits)); }
   void nowJson(JsonDocument& d) {  // always in C, %, hPa, ppm and lux. What nobody measures is left out
@@ -1026,6 +1137,25 @@ struct RoomApp : App {
       for (int i = n - 1; i >= 0; i--) {
         const float x = wide ? log->week.at((Ch)c, i) : log->day.at((Ch)c, i);
         if (isnan(x)) v.add(nullptr); else v.add(serialized(String(x, c == PRESS ? 2 : c == CO2 || c == LIGHT ? 0 : 1)));
+      }
+    } else if (verb == "year") {
+      int c = 0;
+      while (c < CHANNELS && args != idOf((Ch)c)) c++;
+      if (c == CHANNELS) { cmd::error("year <temp|humidity|pressure|co2|light|inside>"); return true; }
+      if (!year || !year->newest) { cmd::error("the clock is not set yet, so it does not know the days"); return true; }
+      const int from = year->oldest((Ch)c), dg = c == PRESS ? 2 : c == CO2 || c == LIGHT ? 0 : 1;
+      int y, m, dd;
+      dateOf(year->newest, y, m, dd);
+      char b[16];
+      snprintf(b, sizeof b, "%d-%02d-%02d", y, m, dd);
+      d["what"] = idOf((Ch)c);
+      d["lastDay"] = String(b);
+      for (int k = 0; k < 3; k++) {  // oldest first, null = not known
+        JsonArray v = d[k == 0 ? "low" : k == 1 ? "high" : "mean"].to<JsonArray>();
+        for (int a = from; a >= 0; a--) {
+          const Range r = year->at((Ch)c, a);
+          if (!r.n) v.add(nullptr); else v.add(serialized(String(k == 0 ? r.lo : k == 1 ? r.hi : r.mean, dg)));
+        }
       }
     } else if (verb == "facts" && (a == "" || a == "day" || a == "week")) {
       const bool was = newsWeek;
@@ -1121,7 +1251,7 @@ struct RoomApp : App {
       d["every"] = stream;
     } else if (verb == "page") {
       const int n = args.toInt();
-      if (n < 1 || n > PAGES) { cmd::error("page 1 now, 2 history, 3 days, 4 what stands out, 5 comfort, 6 outlook, 7 height, 8 sensors"); return true; }
+      if (n < 1 || n > PAGES) { cmd::error("page 1 now, 2 history, 3 days, 4 year, 5 what stands out, 6 comfort, 7 outlook, 8 height, 9 sensors"); return true; }
       if (!isOpen(this)) { cmd::error("open room first"); return true; }
       if (!can((Page)(n - 1))) { cmd::error("no sensor for that page is plugged in"); return true; }
       page = (Page)(n - 1);
@@ -1138,7 +1268,7 @@ struct RoomApp : App {
   // ---------------------------------------------------------------- invented data for pictures. The real history goes on afterwards
   struct Kept { float val[CHANNELS], shown, zero, lift, metres, humidFix, tempFix; bool metric, guess; Ch what; int span; } kept;
   bool demoPage(int n) {
-    constexpr int MAX = 17;
+    constexpr int MAX = 19;
     if (n < 1 || n > MAX) { cmd::error("demo 1 to " + String(MAX)); return true; }
     if (demo) endDemo();
     fakeLog = (Log*)heap_caps_malloc(sizeof(Log), MALLOC_CAP_SPIRAM);
@@ -1183,10 +1313,27 @@ struct RoomApp : App {
     span = n == 4 ? 3 : 2;
     steps.clear();
     lift = zero = NAN;
-    static const Page P[] = {NOW, NOW, GRAPH, GRAPH, COMFORT, OUTLOOK, HEIGHT, PLUGS, PLUGS, OPTIONS, EDIT, NOW, OUTLOOK, EDIT, DAYS, NEWS, NEWS};
+    static const Page P[] = {NOW, NOW, GRAPH, GRAPH, COMFORT, OUTLOOK, HEIGHT, PLUGS, PLUGS, OPTIONS, EDIT, NOW, OUTLOOK, EDIT, DAYS, NEWS, NEWS, YEAR, YEAR};
     page = P[n - 1];
     newsAt = 0;
     newsWeek = n == 17;
+    if (page == YEAR || page == NOW) {
+      yearSpan = n == 19 ? 2 : 0;
+      if ((fakeYear = (Year*)heap_caps_malloc(sizeof(Year), MALLOC_CAP_SPIRAM))) {
+        fakeYear->clear();
+        const time_t t = net::timeValid() ? time(nullptr) : 1798680600;
+        struct tm m;
+        localtime_r(&t, &m);
+        fakeYear->today(dayNumber(m.tm_year + 1900, m.tm_mon + 1, m.tm_mday));
+        for (int a = 0; a < Year::N; a++) {
+          if (a > 200 && a < 214) continue;
+          const float mid = 22 + 3.6f * cosf((a - 160) / 365.0f * TWO_PI) + 1.1f * sinf(a * 0.41f) + 0.6f * sinf(a * 1.7f), w = 2.1f + 0.7f * sinf(a * 0.9f);
+          Range r;
+          r.lo = mid - w, r.hi = mid + w, r.mean = mid, r.n = 96;
+          fakeYear->put(TEMP, a, r);
+        }
+      }
+    }
     if (page == HEIGHT) {
       for (int i = 0; i < 150; i++) steps.push(i < 40 ? 0.1f * sinf(i) : i < 62 ? (i - 40) * 0.14f : i < 95 ? 3.05f + 0.1f * sinf(i) : i < 118 ? 3 + (i - 95) * 0.14f : 6.1f + 0.1f * sinf(i));
       shown = lift = steps.at(149);
@@ -1206,6 +1353,10 @@ struct RoomApp : App {
     demo = 0;
     free(fakeLog);
     fakeLog = nullptr;
+    free(fakeYear);
+    fakeYear = nullptr;
+    newsAt = 0;
+    newsWeek = false;
     memcpy(val, kept.val, sizeof val);
     shown = kept.shown, zero = kept.zero, lift = kept.lift, metres = kept.metres, humidFix = kept.humidFix, tempFix = kept.tempFix, metric = kept.metric, what = kept.what, span = kept.span, guess = kept.guess;
     for (float& v : val) v = NAN;  // from before the pictures: the next reading fills them

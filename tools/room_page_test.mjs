@@ -52,7 +52,7 @@ const shot = (p, n, full = true) => p.screenshot({ path: path.join(out, n + '.pn
   await shot(p, 'start')
   await p.click('#connect2')
   await p.waitForFunction(() => document.querySelector('#state span').textContent === 'Live', null, { timeout: 20000 })
-  check(p.seen.filter(l => l.startsWith('room history')).length === 12, 'asks for a day and a week of each value')
+  check(p.seen.filter(l => l.startsWith('room history')).length === 12 && p.seen.filter(l => l.startsWith('room year')).length === 6, 'asks for a day, a week and a year of each value')
   await p.waitForTimeout(5500)
   check(p.seen.includes('ping'), 'stays in touch')
   const cards = await p.locator('.card h3').allInnerTexts()
@@ -138,7 +138,7 @@ for (const colorScheme of ['light', 'dark']) { // a look around
   await p.click('#demo')
   await p.waitForTimeout(400)
   await shot(p, 'demo_' + colorScheme)
-  for (const r of ['1 hour', '6 hours', '7 days']) { await p.click(`#ranges >> text="${r}"`); await p.waitForTimeout(150); await shot(p, 'demo_' + colorScheme + '_' + r.replace(' ', '')) }
+  for (const r of ['1 hour', '6 hours', '30 days', '1 year', '7 days']) { await p.click(`#ranges >> text="${r}"`); await p.waitForTimeout(150); await shot(p, 'demo_' + colorScheme + '_' + r.replace(' ', '')) }
   check(await p.locator('#facts li').count() >= 4 && !/NaN|undefined|Infinity/.test(await p.locator('body').innerText()), 'what stands out: ' + (await p.locator('#facts li').allInnerTexts()).join(' | ').replaceAll('\n', ': '))
   check(await p.evaluate(() => localStorage.getItem('tkit-room-past')) === null, 'invented readings are not kept')
   await p.context().close()
@@ -151,11 +151,11 @@ for (const colorScheme of ['light', 'dark']) { // a look around
     const log1 = new Log(); log1.take('tempC', 15, [20, null, 22], at(0)); log1.take('tempC', 15, [null, 21, 23], at(0))
     const log2 = new Log(); log2.back(JSON.parse(JSON.stringify(log1.keep())))
     const bad = new Log(); for (const x of [null, 5, {}, { tempC: 3 }, { tempC: ['a', 1, 2] }, { tempC: [1.5, 2] }]) bad.back(x)
-    return { a: airings(l), t: [ticks(0, 1, 4), ticks(983, 987, 4), ticks(29.3, 29.9, 4), ticks(0, 1800, 4)], keep: [...log2.coarse.tempC.values()].map(v => v[0]), none: bad.coarse.tempC.size, w: water(20, 50), n: readCsv('time,tempC\r\n2026-12-30 10:00:00,20.5\r\nrubbish\r\n2026-12-30 10:02:00,\r\n', new Log()), empty: facts(new Log(), 0, DAY, null, true) }
+    return { a: airings(l), t: [ticks(0, 1, 4), ticks(983, 987, 4), ticks(29.3, 29.9, 4), ticks(0, 1800, 4)], keep: [...log2.coarse.tempC.values()].map(v => v[0]), none: bad.coarse.tempC.size, w: water(20, 50), n: readCsv('time,tempC\r\n2026-12-30 10:00:00,20.5\r\nrubbish\r\n2026-12-30 10:02:00,\r\n', new Log()), days: (() => { const l = new Log(); l.takeDays('tempC', { lastDay: '2026-12-30', low: [18, null, 19], high: [23, null, 24], mean: [20, null, 21] }); l.takeDays('co2', { error: 'x' }); const m = new Log(); m.backDays(JSON.parse(JSON.stringify(l.keepDays()))); m.backDays({ tempC: [[1], null, ['a', 1, 2, 3]] }); const e = +new Date(2026, 11, 30, 15); return m.points('tempC', e - 30 * DAY, e).map(p => [new Date(p.t).getDate(), p.v, p.lo, p.hi]).join('|') })(), empty: facts(new Log(), 0, DAY, null, true) }
   })
   console.log('     ', JSON.stringify(r))
   check(r.a.length === 1 && Math.abs(r.a[0].perHour - 3) < 0.2, 'airing: the air is replaced three times an hour')
-  check(r.keep.join() === '20,21,23' && r.none === 0 && Math.abs(r.w - 8.6) < 0.2 && r.n === 1 && !r.empty.length, 'memory, moisture and tables')
+  check(r.keep.join() === '20,21,23' && r.none === 0 && Math.abs(r.w - 8.6) < 0.2 && r.n === 1 && !r.empty.length && r.days === '28,20,18,23|30,21,19,24', 'memory, moisture and tables')
   await p.context().close()
 }
 check(!errors.length, 'no errors in the page ' + errors.join(' / '))

@@ -314,7 +314,7 @@ struct SettingsApp : App {
   struct Part { String name; uint32_t size; };
   static String sizeName(uint32_t n) { return n < 1024 ? String(n) + " bytes" : n < 100 * 1024 ? String(n / 1024.0f, 1) + " KB" : String(n / 1024) + " KB"; }
   static String fileName(const String& path) {
-    static const char* const KNOWN[][2] = {{"/room.bin", "Room, seven days of values"}, {"/light.json", "Lights"}, {"/stations.json", "Radio stations"}, {"/guests.json", "Guest Wi-Fi"}, {"/quiz.json", "Quiz questions"}, {"/nfcme.json", "NFC, about you"}, {"/far.json", "Wi-Fi, places"}};
+    static const char* const KNOWN[][2] = {{"/room.bin", "Room, seven days of values"}, {"/year.bin", "Room, every day of a year"}, {"/light.json", "Lights"}, {"/stations.json", "Radio stations"}, {"/guests.json", "Guest Wi-Fi"}, {"/quiz.json", "Quiz questions"}, {"/nfcme.json", "NFC, about you"}, {"/far.json", "Wi-Fi, places"}};
     for (auto& k : KNOWN) if (path == k[0]) return k[1];
     const int slash = path.lastIndexOf('/'), dot = path.lastIndexOf('.');
     const App* a = findApp(path.substring(slash + 1, dot > slash ? dot : path.length()));
