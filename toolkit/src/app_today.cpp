@@ -229,6 +229,7 @@ struct TodayApp : App {
     return true;
   }
 
+  static void note(digest::Note& n, room::Mood mood, const char* text, const char* more) { n.mood = mood; strlcpy(n.text, text, sizeof n.text); strlcpy(n.more, more, sizeof n.more); }
   // Invented numbers for pictures: a morning, a day with things to do, an evening, a new T-Embed, and one where nothing is going on
   bool demoPage(int n) {
     constexpr int DEMOS = 6;
@@ -265,7 +266,7 @@ struct TodayApp : App {
       a.fresh = room::freshness(1432), a.ppm = 1432;
       a.feel = room::comfort(22, 74);
       strlcpy(a.humid, "74%", sizeof a.humid);
-      a.odd = {room::NOTE, "3.4 F warmer than usual", "At this time it mostly is 68 F"};
+      note(a.odd, room::NOTE, "3.4 F warmer than usual", "At this time it mostly is 68 F");
       strlcpy(all.device.version, FW_VERSION, sizeof all.device.version), strlcpy(all.device.before, "2.4.0", sizeof all.device.before);
       all.device.fresh = true;
     }
@@ -273,7 +274,7 @@ struct TodayApp : App {
     if (n == 4) {
       b.percent = 22;
       strlcpy(b.lasts, "8 hours", sizeof b.lasts), b.lastsH = 36;
-      a.open = {room::NOTE, "A window is open since 8:52 PM", "It got 8 F colder in 48 minutes"};
+      note(a.open, room::NOTE, "A window is open since 8:52 PM", "It got 8 F colder in 48 minutes");
       a.sky = room::outlook(-6.8f, 1001);
       c.newMoon = all.now + 3600;
     }
