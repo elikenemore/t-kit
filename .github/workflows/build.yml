@@ -23,10 +23,11 @@ jobs:
             ~/.platformio
             toolkit/.pio/libdeps
           key: pio-${{ runner.os }}-${{ hashFiles('toolkit/platformio.ini') }}
-      - name: Test the sensors and screens on the computer
+      - name: Test the sensors, screens and commands on the computer
         run: |
           g++ -std=c++17 -Itoolkit/src tools/room_test.cpp -o /tmp/room_test && /tmp/room_test
           tools/screens.sh /tmp/screens
+          tools/cmd_test.sh
       - run: pip install platformio==6.2.0 'esptool>=5,<6'
       - run: pio run -d toolkit
       - name: Collect the files

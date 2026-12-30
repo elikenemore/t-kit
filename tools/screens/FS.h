@@ -11,6 +11,7 @@ struct File {
   size_t read(uint8_t* b, size_t n);
   size_t write(const uint8_t* b, size_t n);
   void close();
+  bool seek(size_t to) { s->at = to; return true; }
   String readString() { std::string o(size(), 0); o.resize(read((uint8_t*)&o[0], o.size())); return String(o); }
   size_t readBytes(char* b, size_t n) { return read((uint8_t*)b, n); }
   size_t print(const String& t) { return write((const uint8_t*)t.c_str(), t.length()); }
@@ -33,7 +34,8 @@ struct Files {  // in memory
   bool remove(const String& p) { return remove(p.c_str()); }
   bool rename(const char* a, const char* b);
   bool rename(const String& a, const char* b) { return rename(a.c_str(), b); }
-  size_t usedBytes() { return 412 * 1024; }
-  size_t totalBytes() { return 3520 * 1024; }
+  size_t used = 412 * 1024, total = 3520 * 1024;
+  size_t usedBytes() { return used; }
+  size_t totalBytes() { return total; }
 };
 extern Files LittleFS;

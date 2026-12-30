@@ -11,12 +11,18 @@ struct JsonNode {
   std::vector<std::shared_ptr<JsonNode>> list;
   std::vector<std::pair<std::string, std::shared_ptr<JsonNode>>> map;
   bool alive() const { if (real) return true; for (auto& e : map) if (e.second->alive()) return true; return false; }
+  static void quote(std::string& o, const std::string& s) {  // the real one leaves the other bytes below 32 as they are, too
+    static const char FROM[] = "\"\\\b\f\n\r\t", TO[] = "\"\\bfnrt";
+    o += '"';
+    for (char c : s) if (!c) o += "\\u0000"; else if (const char* p = strchr(FROM, c)) { o += '\\'; o += TO[p - FROM]; } else o += c;
+    o += '"';
+  }
   void print(std::string& o) const {
     if (kind == NUL) o += "null";
     if (kind == RAW) o += s;
-    if (kind == TEXT) { o += '"'; for (char c : s) { if (c == '"' || c == '\\') o += '\\'; if (c == '\n') o += "\\n"; else o += c; } o += '"'; }
+    if (kind == TEXT) quote(o, s);
     if (kind == LIST) { o += '['; for (size_t i = 0; i < list.size(); i++) { if (i) o += ','; list[i]->print(o); } o += ']'; }
-    if (kind == MAP) { o += '{'; bool first = true; for (auto& e : map) { if (!e.second->alive()) continue; if (!first) o += ','; first = false; o += '"' + e.first + "\":"; e.second->print(o); } o += '}'; }
+    if (kind == MAP) { o += '{'; bool first = true; for (auto& e : map) { if (!e.second->alive()) continue; if (!first) o += ','; first = false; quote(o, e.first); o += ':'; e.second->print(o); } o += '}'; }
   }
 };
 struct Raw { String s; };
@@ -31,7 +37,7 @@ struct JsonVariant {
   bool set(const char* v) { put(v ? JsonNode::TEXT : JsonNode::NUL, v ? v : ""); return true; }
   bool set(bool v) { set(Raw{v ? "true" : "false"}); return true; }
   bool set(std::nullptr_t) { put(JsonNode::NUL, ""); return true; }
-  template <class T, class = std::enable_if_t<std::is_arithmetic<T>::value>> bool set(T v) { char b[40]; if (std::is_floating_point<T>::value) snprintf(b, sizeof b, "%.7g", (double)v); else snprintf(b, sizeof b, "%lld", (long long)v); put(JsonNode::RAW, b); return true; }
+  template <class T, class = std::enable_if_t<std::is_arithmetic<T>::value>> bool set(T v) { if (!std::isfinite((double)v)) return set(nullptr); char b[40]; if (std::is_floating_point<T>::value) snprintf(b, sizeof b, "%.7g", (double)v); else snprintf(b, sizeof b, "%lld", (long long)v); put(JsonNode::RAW, b); return true; }
   template <class T, class = std::enable_if_t<!std::is_base_of<JsonVariant, std::decay_t<T>>::value>> JsonVariant& operator=(const T& v) { set(v); return *this; }
   JsonVariant() {}
   JsonVariant(const JsonVariant&) = default;

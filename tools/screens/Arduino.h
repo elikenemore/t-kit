@@ -1,5 +1,5 @@
 #pragma once
-// Just enough of Arduino to run the drawing code of the firmware on a PC. Only for tools/screens.cpp.
+// Just enough of Arduino to run the drawing code of the firmware on a PC. Only for tools/screens.cpp and tools/cmd_test.cpp.
 #include <ctype.h>
 #include <math.h>
 #include <stdint.h>
@@ -11,6 +11,7 @@
 #include <string>
 #include <type_traits>
 #include "esp_heap_caps.h"
+#include "esp_system.h"
 using std::isnan; using std::max; using std::min; using std::abs;
 #define PI 3.1415926535897932384626433832795
 #define TWO_PI 6.283185307179586476925286766559
@@ -31,6 +32,7 @@ void detachInterrupt(int pin);
 typedef void* TaskHandle_t;
 int xTaskCreatePinnedToCore(void (*f)(void*), const char*, int, void* p, int, TaskHandle_t*, int);  // runs it for a moment
 inline void vTaskDelete(TaskHandle_t) {}
+inline unsigned uxTaskGetStackHighWaterMark(TaskHandle_t) { return 9000; }
 #define HIGH 1
 #define LOW 0
 #define OUTPUT 1
@@ -83,9 +85,9 @@ class String {
   char& operator[](size_t i) { return s[i]; }
   char charAt(size_t i) const { return (*this)[i]; }
   String substring(int a) const { return a >= (int)s.size() ? String() : String(s.substr(a)); }
-  String substring(int a, int b) const { return a >= (int)s.size() || b <= a ? String() : String(s.substr(a, b - a)); }
-  int indexOf(char c, int from = 0) const { return (int)s.find(c, from); }
-  int indexOf(const String& o, int from = 0) const { return (int)s.find(o.s, from); }
+  String substring(unsigned a, unsigned b) const { if (a > b) std::swap(a, b); return a >= s.size() ? String() : String(s.substr(a, b - a)); }  // -1 is the end, and the two may be the wrong way round
+  int indexOf(char c, unsigned from = 0) const { const char* p = from < s.size() ? strchr(s.c_str() + from, c) : nullptr; return p ? p - s.c_str() : -1; }  // a zero byte ends the search
+  int indexOf(const String& o, unsigned from = 0) const { const char* p = from < s.size() ? strstr(s.c_str() + from, o.c_str()) : nullptr; return p ? p - s.c_str() : -1; }
   bool concat(const char* p, size_t n) { s.append(p, n); return true; }
   int lastIndexOf(char c) const { return (int)s.rfind(c); }
   void remove(int i, int n = 1 << 30) { if (i < (int)s.size()) s.erase(i, n); }
@@ -93,7 +95,7 @@ class String {
   void toLowerCase() { for (char& c : s) c = tolower(c); }
   void toUpperCase() { for (char& c : s) c = toupper(c); }
   void trim() { while (s.size() && isspace((uint8_t)s.back())) s.pop_back(); while (s.size() && isspace((uint8_t)s[0])) s.erase(0, 1); }
-  long toInt() const { return atol(s.c_str()); }
+  long toInt() const { return constrain(atol(s.c_str()), (long)INT32_MIN, (long)INT32_MAX); }  // a long has 32 bits there
   float toFloat() const { return atof(s.c_str()); }
   bool startsWith(const String& o) const { return s.rfind(o.s, 0) == 0; }
   bool endsWith(const String& o) const { return s.size() >= o.s.size() && s.compare(s.size() - o.s.size(), o.s.size(), o.s) == 0; }
@@ -102,11 +104,13 @@ class String {
   String& operator+=(const String& o) { s += o.s; return *this; }
   String& operator+=(const char* o) { s += o; return *this; }
   String& operator+=(char c) { s += c; return *this; }
-  bool operator==(const String& o) const { return s == o.s; }
-  bool operator==(const char* o) const { return s == o; }
-  bool operator!=(const String& o) const { return s != o.s; }
-  bool operator!=(const char* o) const { return s != o; }
+  bool operator==(const String& o) const { return s.size() == o.s.size() && !strcmp(c_str(), o.c_str()); }
+  bool operator==(const char* o) const { return !strcmp(c_str(), o); }  // only up to a zero byte
+  bool operator!=(const String& o) const { return !(*this == o); }
+  bool operator!=(const char* o) const { return !(*this == o); }
   bool operator<(const String& o) const { return s < o.s; }
+  char* begin() { return &s[0]; }
+  char* end() { return &s[0] + s.size(); }
   std::string::const_iterator begin() const { return s.begin(); }
   std::string::const_iterator end() const { return s.end(); }
  private:
@@ -118,5 +122,7 @@ inline String operator+(const String& a, const char* b) { return String(a.s + b)
 inline String operator+(const char* a, const String& b) { return String(a + b.s); }
 inline String operator+(const String& a, char b) { return String(a.s + b); }
 #include "Print.h"
-struct Chip { uint32_t getHeapSize() { return 320 * 1024; } uint32_t getFreeHeap() { return 141 * 1024; } uint32_t getFreePsram() { return 7000 * 1024; } void restart(); };
+struct Chip { uint32_t getHeapSize() { return 320 * 1024; } uint32_t getFreeHeap() { return 141 * 1024; } uint32_t getFreePsram() { return 7000 * 1024; } uint32_t getMinFreeHeap() { return 98 * 1024; } uint32_t getMaxAllocHeap() { return 90 * 1024; } void restart(); };
 extern Chip ESP;
+struct Port { int available(); int read(); };  // USB. Only tools/cmd_test.cpp has one
+extern Port Serial;
