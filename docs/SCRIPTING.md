@@ -135,7 +135,7 @@ Good sources without a key: open-meteo.com (weather), ip-api.com/json (rough pla
 
 `cmd("...")` runs a device command and returns its answer as a table, or nil and the reason. Every app has commands; `apps` lists them. Examples: `cmd("wifi list")`, `cmd("ble list")`, `cmd("info")`.
 
-`cmd("room now")` has what the plugged-in sensors measure: `tempC`, `humidity`, `hPa`, `co2`, `lux`, and `caseC`, the warmth inside the device, which is always there. What nobody measures is missing, so check for nil. `cmd("room history temp 24").values` is a list for `screen.graph`. See [ROOM.md](ROOM.md).
+`cmd("room now")` has what the plugged-in sensors measure: `tempC`, `humidity`, `hPa`, `co2`, `lux`, and `caseC`, the warmth inside the device, which is always there. What nobody measures is missing, so check for nil. `cmd("room history temp 5")` has `values`, one for every `everyMinutes`, with nil where nothing was measured: go through them by number, not with `ipairs`, and put `0 / 0` in the gaps for `screen.graph`. [`examples/air.lua`](../examples/air.lua) does all this, and [ROOM.md](ROOM.md) has the rest.
 
 ## Events
 

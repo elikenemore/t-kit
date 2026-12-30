@@ -263,7 +263,7 @@ pio run -t upload
 | `web` | The phone page. The build packs it into the firmware |
 | `pc` | Helper for the computer: page over USB, Claude, speech recognition, MCP server |
 | `docs` | Lua guide, Smart Life setup and pictures |
-| `examples` | A Lua app to start from |
+| `examples` | Lua apps to start from |
 | `tools` | Check every app on a real device, draw the Room and Battery screens on a computer (`tools/screens.sh`), test the sensor math (`tools/room_test.cpp`), take the pictures, build Claude for the phone page, play the guest games on a computer |
 
 To add an app in C++, copy a small one such as `app_battery.cpp` and add it to `main.cpp`. Every app also answers text commands over USB, Wi-Fi and Bluetooth: send `help`.

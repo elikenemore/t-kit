@@ -63,7 +63,7 @@ struct RoomApp : App {
   uint32_t fed[CHANNELS] = {};  // the reading that went into soft last
   bool guess = false;           // the temperature is worked out from the warmth in the case
   uint32_t readAt = 0, noteAt = 0, savedAt = 0, streamAt = 0, nudgedAt = 0;
-  bool dirty = false;
+  bool dirty = false, unsaved = false;  // unsaved: the last try did not work
   // It had no power for a time that nobody knows until the clock is set again: since when, and rtcS() when it came back
   int64_t offSince = 0;
   uint32_t bootS = 0;
@@ -204,6 +204,7 @@ struct RoomApp : App {
     bootS = now;
     savedAt = millis();
     esp_register_shutdown_handler([] { roomApp()->sleeping(); });  // every restart on purpose comes past here, an update too
+    if (LittleFS.exists("/room.tmp")) LittleFS.remove("/room.tmp");  // the power went while it was saving. The one before is whole
     File f = LittleFS.exists("/room.bin") ? LittleFS.open("/room.bin", "r") : File();
     const bool good = f && f.size() == sizeof(Log) && f.read((uint8_t*)log, sizeof(Log)) == sizeof(Log) && log->magic == MAGIC && log->size == sizeof(Log) && log->sum == log->check();
     if (f) f.close();
@@ -239,9 +240,14 @@ struct RoomApp : App {
     place(log->week);
     dirty = true;
   }
-  bool save() {
-    if (!log || !dirty) return true;
+  void save() {
+    if (!log || !dirty) return;
     dirty = false;
+    const bool was = unsaved;
+    unsaved = !write();
+    if (unsaved && !was) ui::toast("No space left to keep the history", col::warn, 4000);
+  }
+  bool write() {
     savedAt = millis();
     log->magic = MAGIC;
     log->size = sizeof(Log);
@@ -922,6 +928,7 @@ struct RoomApp : App {
     if (verb == "now") {
       nowJson(d);
       if (searching()) d["searching"] = true;
+      if (unsaved) d["notSaved"] = true;
       d["sensors"] = chips.count();
     } else if (verb == "history") {
       int c = 0;

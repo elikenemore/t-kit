@@ -8,8 +8,23 @@ struct Wires {
   virtual bool write(uint8_t addr, const uint8_t* b, int n) = 0;  // false = nobody answered. n = 0 only asks who is there
   virtual bool read(uint8_t addr, uint8_t* b, int n) = 0;
   virtual void rest(int ms) = 0;                                  // only 1 or 2 ms, while looking for new ones
-  bool cmd(uint8_t a, std::initializer_list<uint8_t> b) { return write(a, b.begin(), b.size()); }
-  bool reg(uint8_t a, uint8_t r, uint8_t* b, int n) { return write(a, &r, 1) && read(a, b, n); }
+  // A plug that sits loosely loses a word now and then, so everything is tried three times
+  bool cmd(uint8_t a, std::initializer_list<uint8_t> b) { return write(a, b.begin(), b.size()) || write(a, b.begin(), b.size()) || write(a, b.begin(), b.size()); }
+  bool reg(uint8_t a, uint8_t r, uint8_t* b, int n) {
+    for (int i = 0; i < 3; i++) if (write(a, &r, 1) && read(a, b, n)) return true;
+    return false;
+  }
+  // For chips that send no check bytes: only what arrives twice the same is believed. n up to 24
+  bool sure(uint8_t a, uint8_t r, uint8_t* b, int n) {
+    uint8_t c[24];
+    if (!reg(a, r, b, n)) return false;
+    for (int i = 0; i < 4; i++) {
+      if (!reg(a, r, c, n)) return false;
+      if (!memcmp(b, c, n)) return true;
+      memcpy(b, c, n);
+    }
+    return false;
+  }
 };
 
 enum Kind : uint8_t { NO_CHIP, BME280, BMP280, BMP390, SHT4X, SHT3X, AHT20, SCD4X, BH1750, LPS22, KINDS };
@@ -120,18 +135,18 @@ class Chips {
     switch (a) {
       case 0x76: case 0x77:
         if (w.reg(a, 0xD0, &id, 1) && (id == 0x60 || (id >= 0x56 && id <= 0x58))) {
-          if (!w.reg(a, 0x88, b, 24)) return NO_CHIP;
+          if (!w.sure(a, 0x88, b, 24)) return NO_CHIP;
           c.c280.read(b);
           memcpy(c.mark, b, 8);
           if (!c.c280.T1 || !c.c280.P1) return NO_CHIP;
           if (id != 0x60) return BMP280;
           uint8_t h1;
-          if (!w.reg(a, 0xA1, &h1, 1) || !w.reg(a, 0xE1, b, 7)) return NO_CHIP;
+          if (!w.sure(a, 0xA1, &h1, 1) || !w.sure(a, 0xE1, b, 7)) return NO_CHIP;
           c.c280.readHumid(h1, b);
           return BME280;
         }
         if (w.reg(a, 0x00, &id, 1) && (id == 0x50 || id == 0x60)) {
-          if (!w.reg(a, 0x31, b, 21)) return NO_CHIP;
+          if (!w.sure(a, 0x31, b, 21)) return NO_CHIP;
           c.c390.read(b);
           memcpy(c.mark, b, 8);
           return BMP390;
@@ -160,7 +175,7 @@ class Chips {
   // Another board of the same kind in the same socket has another calibration. With the old one its numbers would look right and be wrong
   bool same(Chip& c, uint8_t reg) {
     uint8_t b[8];
-    if (!w.reg(c.addr, reg, b, 8)) return false;
+    if (!w.sure(c.addr, reg, b, 8)) return false;
     if (!memcmp(b, c.mark, 8)) return true;
     c.misses = 100;  // forget it, the search finds the new one
     return false;
@@ -193,7 +208,7 @@ class Chips {
           uint8_t s;
           if (!w.reg(a, 0xF3, &s, 1)) return false;
           if (s & 8) return again(c, now);
-          if (!w.reg(a, 0xF7, b, c.kind == BME280 ? 8 : 6)) return false;
+          if (!w.sure(a, 0xF7, b, c.kind == BME280 ? 8 : 6)) return false;
           const int32_t p = (int32_t)b[0] << 12 | b[1] << 4 | b[2] >> 4, t = (int32_t)b[3] << 12 | b[4] << 4 | b[5] >> 4;
           if (t == 0x80000) return false;  // it has not measured at all
           const double f = c.c280.fine(t);
@@ -205,7 +220,7 @@ class Chips {
           uint8_t s;
           if (!w.reg(a, 0x03, &s, 1)) return false;
           if ((s & 0x60) != 0x60) return again(c, now);
-          if (!w.reg(a, 0x04, b, 6)) return false;
+          if (!w.sure(a, 0x04, b, 6)) return false;
           const double t = c.c390.temp((uint32_t)b[5] << 16 | b[4] << 8 | b[3]);
           return done(c, now, t, NAN, c.c390.hPa((uint32_t)b[2] << 16 | b[1] << 8 | b[0], t));
         }
@@ -258,7 +273,7 @@ class Chips {
           uint8_t s;
           if (!w.reg(a, 0x27, &s, 1)) return false;
           if ((s & 3) != 3) return again(c, now);
-          if (!w.reg(a, 0x28, b, 5)) return false;
+          if (!w.sure(a, 0x28, b, 5)) return false;
           const int32_t p = (int32_t)b[2] << 16 | b[1] << 8 | b[0];
           return p && done(c, now, (int16_t)le16(b + 3) / 100.0f, NAN, p / 4096.0f);
         }

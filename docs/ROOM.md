@@ -61,9 +61,21 @@ uv run tools/room_log.py --hours 168     # seven days
 uv run tools/room_log.py --live 5        # a new row every 5 seconds
 ```
 
-The file opens in any spreadsheet.
+The file opens in any spreadsheet. For a picture of a graph, let the T-Embed draw it:
+
+```sh
+uv run --with pyserial,pillow python tools/tk.py "open room" "room page 2" "wait 1" "shot graph.png"
+```
+
+## When something goes wrong
+
+- A plug that sits loosely loses a word now and then. Everything is read twice or has a check byte, so wrong numbers don't get through.
+- If a pulled plug leaves the wires blocked, T-Kit frees them again within a few seconds.
+- If the storage is full, Room says so once and keeps the last saved history. If the power goes while it is saving, the history saved before that stays.
 
 ## For programs
+
+[`examples/air.lua`](../examples/air.lua) is a small app on top of Room: one gauge and a score for the air.
 
 The commands work over USB and the phone page, like those of every app. Answers are always in C, %, hPa, ppm and lux, and what nobody measures is left out.
 

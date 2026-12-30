@@ -345,13 +345,31 @@ static void powerBegin() {
   pmu.enableCharge();
 }
 
+// A plug that is pulled in the middle of a word can leave a chip holding the data wire down. Then nobody on it is heard any more,
+// the battery chip too. A few ticks of the clock let it finish the word.
+static void freeWires() {
+  if (digitalRead(PIN_I2C_SDA) == HIGH) return;  // they are free
+  Wire.end();
+  pinMode(PIN_I2C_SDA, INPUT_PULLUP);
+  pinMode(PIN_I2C_SCL, OUTPUT_OPEN_DRAIN);
+  for (int i = 0; i < 9 && digitalRead(PIN_I2C_SDA) == LOW; i++) {
+    digitalWrite(PIN_I2C_SCL, LOW);
+    delayMicroseconds(6);
+    digitalWrite(PIN_I2C_SCL, HIGH);
+    delayMicroseconds(6);
+  }
+  Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, 100000);
+  Wire.setTimeOut(20);
+}
+
 void powerPoll() {
-  static uint8_t silent = 0;
+  static uint32_t silent = 0;
   Power p;
   uint16_t v;
   p.ok = gauge16(0x2C, v) && v <= 100;
-  if (!p.ok && power.ok && ++silent < 4) return;  // one missed answer is no reason to show an empty battery: the last values stay for 8 s
-  silent = 0;
+  silent = p.ok ? 0 : silent + 1;
+  if (silent && silent % 3 == 0) freeWires();
+  if (silent && silent < 4 && power.ok) return;  // one missed answer is no reason to show an empty battery: the last values stay for 8 s
   if (p.ok) {
     p.percent = v;
     if (gauge16(0x08, v)) p.mv = v;

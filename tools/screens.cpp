@@ -21,7 +21,8 @@ Files LittleFS;
 static std::map<std::string, std::string> disk;
 size_t fs::File::size() const { return disk[path].size(); }
 size_t fs::File::read(uint8_t* b, size_t n) { auto& f = disk[path]; n = std::min(n, f.size() - at); memcpy(b, f.data() + at, n); at += n; return n; }
-size_t fs::File::write(const uint8_t* b, size_t n) { disk[path].append((const char*)b, n); return n; }
+static size_t space = 1 << 20;  // what is left for one file
+size_t fs::File::write(const uint8_t* b, size_t n) { n = std::min(n, space); disk[path].append((const char*)b, n); return n; }
 bool Files::exists(const char* p) { return disk.count(p); }
 fs::File Files::open(const char* p, const char* mode) { fs::File f; f.path = p; f.good = *mode == 'w' || disk.count(p); if (*mode == 'w') disk[p] = ""; return f; }
 bool Files::remove(const char* p) { return disk.erase(p); }
@@ -87,6 +88,7 @@ struct Dummy : App { using App::App; void loop(const Input&) override {} void dr
 
 // An SHT41 for temperature and humidity and a BMP390 for pressure, pretended on the wires
 static bool plugged = false;
+static int loose = 0;  // of a hundred words, so many get lost, and half as many arrive wrong
 static float airC = 22, airH = 45;
 static uint32_t rawP = 0x6bb3cb;
 static void plugIn() {
@@ -96,6 +98,7 @@ static void plugIn() {
   memcpy(r + 0x31, CAL, sizeof CAL);
   r[0] = 0x60, r[3] = 0x70, r[7] = 0xd1, r[8] = 0xba, r[9] = 0x82;
   Wire.onWrite = [](int a, const std::vector<uint8_t>& b) {
+    if (rand() % 100 < loose) return false;
     if (!plugged || (a != 0x44 && a != 0x77)) return false;
     if (!b.empty()) reg = b[0];
     if (a == 0x77 && b.size() == 2) r[b[0]] = b[1];
@@ -103,13 +106,14 @@ static void plugIn() {
   };
   Wire.onRead = [](int a, int n) {
     std::vector<uint8_t> o;
-    if (!plugged) return o;
+    if (!plugged || rand() % 100 < loose) return o;
     r[4] = rawP, r[5] = rawP >> 8, r[6] = rawP >> 16;
     if (a == 0x77) for (int i = 0; i < n; i++) o.push_back(r[(reg + i) & 255]);
     if (a == 0x44) for (float v : {(airC + 45) / 175 * 65535, (airH + 6) / 125 * 65535}) {
       const uint8_t b[2] = {(uint8_t)((int)v >> 8), (uint8_t)(int)v};
       o.insert(o.end(), {b[0], b[1], room::crc8(b, 2)});
     }
+    if (rand() % 200 < loose && o.size()) o[rand() % o.size()] ^= 1 << rand() % 8;
     return o;
   };
 }
@@ -119,12 +123,13 @@ static void check(bool ok, const char* what) { printf("%s  %s\n", ok ? "ok  " : 
 static void copyOut() { FILE* f = fopen("out/room.bin", "wb"); fwrite(disk["/room.bin"].data(), 1, disk["/room.bin"].size(), f); fclose(f); }
 
 // Started again after a power cut: the clocks begin at zero, and only ten minutes later the real time is known
-static int later() {
+static int later(bool broken) {
   char b[65536];
   FILE* f = fopen("out/room.bin", "rb");
   disk["/room.bin"].assign(b, fread(b, 1, sizeof b, f));
   fclose(f);
   remove("out/room.bin");
+  disk["/room.tmp"] = "half";  // the power went while it was saving
   canvas.setColorDepth(16);
   canvas.createSprite(SCREEN_W, SCREEN_H);
   ms = 1000;
@@ -140,6 +145,8 @@ static int later() {
   std::vector<float> v;
   for (int i = 0; i < 1200; i++) pass(Input(), 500);
   hours(v);
+  if (broken) return !(v.size() == 180 && v[179] == 24 && isnan(v[150]) && !disk.count("/room.tmp"));
+  check(!disk.count("/room.tmp"), "what a power cut left behind is gone");
   check(v.size() == 180 && v[179] == 24 && v[176] == 24 && v[168] > 26, "after a power cut the old curve is still there, right before the new one");
   wall = 1798680600 + 3600 + 3 * 3600;  // three hours after it was saved
   for (int i = 0; i < 20; i++) pass(Input(), 500);
@@ -152,7 +159,7 @@ static int later() {
 }
 
 int main(int argc, char** argv) {
-  if (argc > 1) return later();
+  if (argc > 1) return later(argc > 2);
   canvas.setColorDepth(16);
   canvas.createSprite(SCREEN_W, SCREEN_H);
   static Dummy sound("sound", "Sound", "Level, spectrum, tuner, recorder", Icon::Sound, rgb(74, 222, 128)), clock("clock", "Clock", "Alarms, timers, weather", Icon::Clock, rgb(45, 212, 191)), set("settings", "Settings", "Screen, sound, time, about", Icon::Gear, rgb(148, 163, 184));
@@ -234,6 +241,54 @@ int main(int argc, char** argv) {
   check(answer.find("tempC") == std::string::npos && answer.find("\"sensors\":0") != std::string::npos, "pulled out: gone within a minute");
   room->command("warn", "warm off");
 
+  // ---------------------------------------------------------------- things that go wrong
+  plugged = true;
+  airC = 22;
+  for (int i = 0; i < 300; i++) pass(Input(), 200);
+  srand(3);
+  loose = 10;
+  int seen = 0, wrong = 0;
+  for (int i = 0; i < 20000; i++) {
+    pass(Input(), 200);
+    if (i % 10) continue;
+    room->command("now", "");
+    float t = NAN, p = NAN;
+    if (const char* q = strstr(answer.c_str(), "\"tempC\":")) t = atof(q + 8);
+    if (const char* q = strstr(answer.c_str(), "\"hPa\":")) p = atof(q + 6);
+    seen += !isnan(t) && !isnan(p);
+    wrong += (!isnan(t) && fabsf(t - 22) > 0.5f) || (!isnan(p) && fabsf(p - 983.7f) > 3);
+  }
+  printf("loose contact: readings in %d of 2000 looks, %d of them wrong\n", seen, wrong);
+  check(seen > 1900 && wrong < 20, "a loose contact hardly shows");
+  loose = 0;
+
+  const std::string whole = disk["/room.bin"];
+  space = 5000;
+  answer.clear();
+  current->exit();
+  openApp("room");
+  frame();
+  save("storage_full");
+  room->command("now", "");
+  check(disk["/room.bin"] == whole && !disk.count("/room.tmp") && answer.find("notSaved") != std::string::npos, "storage full: says so, and the old file stays whole");
+  space = 1 << 20;
+  pass(Input(), 6000);
+  current->exit();
+  openApp("room");
+  room->command("now", "");
+  check(disk["/room.bin"] != whole && answer.find("notSaved") == std::string::npos, "space again: saved");
+  for (int kind = 0; kind < 3; kind++) {
+    const std::string good = disk["/room.bin"];
+    if (kind == 0) disk["/room.bin"].resize(9000);
+    if (kind == 1) disk["/room.bin"][7777] ^= 8;
+    if (kind == 2) disk["/room.bin"].clear();
+    copyOut();
+    check(!system((std::string(argv[0]) + " later broken").c_str()), kind == 0 ? "half a file: starts afresh" : kind == 1 ? "one wrong bit: starts afresh" : "an empty file: starts afresh");
+    disk["/room.bin"] = good;
+  }
+
+  plugged = false;
+  for (int i = 0; i < 400; i++) pass(Input(), 200);
   power.usb = power.charging = false;
   power.ma = -180;
   for (int i = 0; i < 200; i++) pass(Input(), 4000);
