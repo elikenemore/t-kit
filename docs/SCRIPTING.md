@@ -135,6 +135,8 @@ Good sources without a key: open-meteo.com (weather), ip-api.com/json (rough pla
 
 `cmd("...")` runs a device command and returns its answer as a table, or nil and the reason. Every app has commands; `apps` lists them. Examples: `cmd("wifi list")`, `cmd("ble list")`, `cmd("info")`.
 
+`cmd("room now")` has what the plugged-in sensors measure: `tempC`, `humidity`, `hPa`, `co2`, `lux`, and `caseC`, the warmth inside the device, which is always there. What nobody measures is missing, so check for nil. `cmd("room history temp 24").values` is a list for `screen.graph`. See [ROOM.md](ROOM.md).
+
 ## Events
 
 With a function `event(e)` the app hears what the rest of the device notices, for example `e.event == "nfc"` with `e.uid`. Wi-Fi scans report `networks`. Which events come depends on what is listening; to react to infrared or radio, start listening first with the command of that app.

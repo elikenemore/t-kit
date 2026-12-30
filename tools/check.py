@@ -23,9 +23,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 # A random press in these could send a code, switch a real device, change settings or power off,
 # or lose something the owner saved: the Wi-Fi password, paired computers, stickers, alarms, stations.
 HANDS_OFF = {"rf", "ir", "smart", "create", "guests", "extend", "prank", "settings", "battery", "claude", "link",
-             "wifi", "knob", "nfc", "clock", "radio"}
+             "wifi", "knob", "nfc", "clock", "radio", "room"}
 SPOKEN = {"wifi": "settings wifi"}  # "wifi" by itself is a command of the device, not of the app
-CALM = {"battery": 8, "clock": 8}   # these ask for fewer pictures per second on purpose
+CALM = {"battery": 8, "clock": 8, "room": 11}   # these ask for fewer pictures per second on purpose
 SLOW = 14                           # below this a screen feels sluggish
 LEAK = 6000                         # bytes; Wi-Fi and Bluetooth keep small buffers of their own
 

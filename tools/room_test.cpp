@@ -1,0 +1,192 @@
+// Tests toolkit/src/room_core.h and room_chips.h on a PC, with the examples from the makers' data sheets and made-up sensors on made-up wires.
+// c++ -std=c++17 -Itoolkit/src tools/room_test.cpp -o room_test && ./room_test
+#include <stdio.h>
+#include <functional>
+#include <initializer_list>
+#include <map>
+#include <memory>
+#include <vector>
+#include "room_chips.h"
+using namespace room;
+
+static int bad = 0;
+static void check(bool ok, const char* what) { printf("%s  %s\n", ok ? "ok  " : "FAIL", what); bad += !ok; }
+static bool near(double a, double b, double by) { return fabs(a - b) <= by; }
+
+// ================================================================ made-up sensors
+struct Part {
+  bool there = true;
+  int broken = 0;  // so many answers get a wrong bit
+  std::vector<uint8_t> got;
+  virtual ~Part() {}
+  virtual bool write(const uint8_t* b, int n) { got.assign(b, b + n); return true; }
+  virtual bool read(uint8_t* b, int n) = 0;
+};
+struct Regs : Part {
+  uint8_t r[256] = {};
+  bool write(const uint8_t* b, int n) override { got.assign(b, b + n); if (n == 2) r[b[0]] = b[1]; return true; }
+  bool read(uint8_t* b, int n) override { for (int i = 0; i < n; i++) b[i] = r[((got.empty() ? 0 : got[0]) + i) & 255]; return true; }
+};
+struct Talker : Part {  // answers a command with bytes
+  std::map<std::vector<uint8_t>, std::vector<uint8_t>> says;
+  bool strict = true;
+  std::vector<std::vector<uint8_t>> heard;
+  bool write(const uint8_t* b, int n) override { Part::write(b, n); if (n) heard.push_back(got); return !n || !strict || says.count(got); }
+  bool read(uint8_t* b, int n) override {
+    auto it = says.find(got);
+    if (it == says.end() || (int)it->second.size() < n) return false;
+    for (int i = 0; i < n; i++) b[i] = it->second[i];
+    return true;
+  }
+};
+struct Fake : Wires {
+  std::map<uint8_t, std::shared_ptr<Part>> parts;
+  int asked = 0;
+  bool write(uint8_t a, const uint8_t* b, int n) override { asked++; auto p = parts.find(a); return p != parts.end() && p->second->there && p->second->write(b, n); }
+  bool read(uint8_t a, uint8_t* b, int n) override {
+    auto p = parts.find(a);
+    if (p == parts.end() || !p->second->there || !p->second->read(b, n)) return false;
+    if (p->second->broken) { p->second->broken--; b[n - 1] ^= 4; }
+    return true;
+  }
+  void rest(int) override {}
+};
+static std::vector<uint8_t> sealed(std::initializer_list<uint16_t> w) {
+  std::vector<uint8_t> o;
+  for (uint16_t x : w) { const uint8_t b[2] = {(uint8_t)(x >> 8), (uint8_t)x}; o.push_back(b[0]); o.push_back(b[1]); o.push_back(crc8(b, 2)); }
+  return o;
+}
+static void put16(uint8_t* p, int v) { p[0] = v; p[1] = v >> 8; }
+static void bosch280(uint8_t* r) {  // the example in the BMP280 data sheet, chapter 3.12
+  const int c[] = {27504, 26435, -1000, 36477, -10685, 3024, 2855, 140, -7, 15500, -14600, 6000};
+  for (int i = 0; i < 12; i++) put16(r + 0x88 + i * 2, c[i]);
+  const uint32_t p = 415148, t = 519888;
+  r[0xF7] = p >> 12, r[0xF8] = p >> 4, r[0xF9] = p << 4, r[0xFA] = t >> 12, r[0xFB] = t >> 4, r[0xFC] = t << 4;
+}
+static const uint8_t CAL390[] = {0x98, 0x6c, 0xa9, 0x4a, 0xf9, 0xe3, 0x1c, 0x61, 0x16, 0x06, 0x01, 0x51, 0x4a, 0xde, 0x5d, 0x03, 0xfa, 0xf9, 0x0e, 0x06, 0xf5};
+static const uint8_t RAW390[] = {0xcb, 0xb3, 0x6b, 0xd1, 0xba, 0x82};
+
+static uint32_t run(Chips& c, uint32_t from, uint32_t ms) { for (uint32_t i = 0; i < ms; i++) c.poll(from + i); return from + ms; }
+
+int main() {
+  puts("-- numbers");
+  { Regs r; bosch280(r.r);
+    Bosch280 c; c.read(r.r + 0x88);
+    check(near(c.temp(519888), 25.08, 0.005) && near(c.hPa(415148, c.fine(519888)), 1006.5327, 0.005), "BMP280: the data sheet's example, 25.08 C and 1006.53 hPa"); }
+  { Bosch390 c; c.read(CAL390);
+    const double t = c.temp(0x82bad1);
+    check(near(t, 25.770746, 0.001) && near(c.hPa(0x6bb3cb, t), 983.7055, 0.01), "BMP390: numbers from a real one, 25.77 C and 983.71 hPa"); }
+  { const uint8_t b[] = {0xBE, 0xEF}; check(crc8(b, 2) == 0x92, "check byte: the data sheet's example, BEEF is 92"); }
+  check(near(shtTemp(0x6666), 25, 0.01) && near(sht4Humid(0x8000), 56.5, 0.01) && near(sht3Humid(0x8000), 50, 0.01), "SHT3x, SHT4x");
+  { const uint8_t b[] = {0x1C, 0x80, 0x00, 0x06, 0x00, 0x00}; check(near(ahtHumid(b), 50, 0.01) && near(ahtTemp(b), 25, 0.01), "AHT20"); }
+  for (int c = 0; c < CHANNELS; c++) {
+    static const float V[] = {-12.34f, 45.6f, 1013.24f, 812, 214, 31.5f};
+    const float back = unpack((Ch)c, pack((Ch)c, V[c]));
+    check(near(back, V[c], c == LIGHT ? 1 : 0.02) && pack((Ch)c, NAN) == NOTHING && isnan(unpack((Ch)c, NOTHING)), "two bytes for each value are enough");
+  }
+
+  puts("-- sensors on the wires");
+  { Fake w;
+    auto bme = std::make_shared<Regs>(); bosch280(bme->r); bme->r[0xD0] = 0x60;
+    bme->r[0xA1] = 75; put16(bme->r + 0xE1, 355); bme->r[0xE3] = 0; bme->r[0xE4] = 333 >> 4; bme->r[0xE5] = (333 & 15) | (50 & 15) << 4; bme->r[0xE6] = 50 >> 4; bme->r[0xE7] = 30;
+    bme->r[0xFD] = 28000 >> 8; bme->r[0xFE] = 28000 & 255;
+    auto sht = std::make_shared<Talker>(); sht->says[{0x89}] = sealed({1, 2}); sht->says[{0xFD}] = sealed({0x6000, 0x7000});
+    auto scd = std::make_shared<Talker>(); scd->strict = false; scd->says[{0xE4, 0xB8}] = sealed({0x8000}); scd->says[{0xEC, 0x05}] = sealed({762, 0x6800, 0x6000});
+    auto lux = std::make_shared<Talker>(); lux->says[{0x01}] = {}; lux->says[{0x10}] = {1, 0};
+    w.parts[0x76] = bme; w.parts[0x44] = sht; w.parts[0x62] = scd; w.parts[0x23] = lux;
+    Chips c(w);
+    float v[CHANNELS];
+    uint32_t t = run(c, 1000, 500);
+    check(c.looked && c.count() == 4, "finds all four within half a second");
+    t = run(c, t, 3000);
+    c.best(t, v);
+    check(near(v[TEMP], shtTemp(0x6000), 0.01) && near(v[HUMID], sht4Humid(0x7000), 0.01), "believes the SHT4x about temperature and humidity");
+    check(near(v[PRESS], 1006.53, 0.01) && near(v[LIGHT], 256 / 1.2, 0.01), "pressure from the BME280, light from the BH1750");
+    check(isnan(v[CO2]), "the CO2 sensor has nothing to say yet");
+    t = run(c, t, 4000);
+    c.best(t, v);
+    check(isnan(v[CO2]), "and waits while it says that nothing is new");
+    scd->says[{0xE4, 0xB8}] = sealed({0x8006});
+    t = run(c, t, 4000);
+    c.best(t, v);
+    check(v[CO2] == 762, "then the CO2 arrives");
+    sht->broken = 2;
+    t = run(c, t, 5000);
+    check(c.count() == 4, "two garbled answers are forgiven");
+    sht->there = false;
+    t = run(c, t, 30000);
+    c.best(t, v);
+    check(c.count() == 3 && v[TEMP] > 24.9 && v[TEMP] < 25.2 && v[HUMID] > 0, "the SHT4x is pulled out: the BME280 takes over");
+    sht->there = true;
+    t = run(c, t, 12000);
+    c.best(t, v);
+    check(c.count() == 4 && near(v[TEMP], shtTemp(0x6000), 0.01), "plugged in again: it is back");
+    scd->heard.clear();
+    c.sleep();
+    check(scd->heard.size() == 1 && scd->heard[0] == std::vector<uint8_t>({0x3F, 0x86}), "going to sleep stops the CO2 sensor"); }
+  { Fake w;
+    auto p = std::make_shared<Regs>(); p->r[0] = 0x60; memcpy(p->r + 0x31, CAL390, 21); memcpy(p->r + 4, RAW390, 6); p->r[3] = 0x70;
+    auto s3 = std::make_shared<Talker>(); s3->says[{0xF3, 0x2D}] = sealed({0}); s3->says[{0x24, 0x00}] = sealed({0x6666, 0x8000});
+    auto aht = std::make_shared<Talker>(); std::vector<uint8_t> a = {0x1C, 0x80, 0x00, 0x06, 0x00, 0x00}; a.push_back(crc8(a.data(), 6));
+    aht->says[{}] = a; aht->says[{0xAC, 0x33, 0x00}] = a;
+    auto lps = std::make_shared<Regs>(); lps->r[0x0F] = 0xB1; const uint32_t raw = 1000 * 4096; lps->r[0x28] = raw, lps->r[0x29] = raw >> 8, lps->r[0x2A] = raw >> 16; put16(lps->r + 0x2B, 2150);
+    w.parts[0x77] = p; w.parts[0x45] = s3; w.parts[0x38] = aht; w.parts[0x5D] = lps;
+    Chips c(w);
+    float v[CHANNELS];
+    uint32_t t = run(c, 0xFFFFFFFFu - 1500, 4000);  // the milliseconds start over in between
+    int good = 0;
+    for (auto& k : c.chip) good += k.goodAt != 0;
+    c.best(t, v);
+    check(c.count() == 4 && good == 4, "BMP390, SHT3x, AHT20 and LPS22, while the clock starts over");
+    check(near(v[PRESS], 983.71, 0.01) && near(v[TEMP], 25, 0.01) && near(v[HUMID], 50, 0.01), "and the best of each is taken"); }
+  { Fake w; Chips c(w); run(c, 1000, 1000); check(c.looked && !c.count(), "nothing plugged in");
+    const int n = w.asked; run(c, 2000, 7000); check(w.asked - n <= 11, "and then it hardly asks any more"); }
+
+  puts("-- smoothing");
+  { Smooth s; uint32_t t = 0; float v = 0;
+    for (int i = 0; i < 20; i++) v = s.add(21 + (i % 2) * 0.1f, t += 2000, 12, 1.5f);
+    check(near(v, 21.05, 0.06), "calm");
+    v = s.add(85, t += 2000, 12, 1.5f); check(near(v, 21.05, 0.06), "one wrong value does not show");
+    v = s.add(21, t += 2000, 12, 1.5f); v = s.add(26, t += 2000, 12, 1.5f); v = s.add(26, t += 2000, 12, 1.5f);
+    check(near(v, 26, 0.01), "a real jump shows at the second reading"); }
+
+  puts("-- history");
+  { static Day d; float x[CHANNELS]; for (float& f : x) f = NAN;
+    d.clear(100000);
+    for (uint32_t s = 100000; s < 100000 + 7200; s += 5) { x[TEMP] = 20 + (s - 100000) / 3600.0f; d.add(s, x); }
+    check(near(d.at(TEMP, 0), 22, 0.05) && near(d.at(TEMP, 30), 21, 0.05) && isnan(d.at(TEMP, 70)) && isnan(d.at(HUMID, 0)), "two hours are written down");
+    check(near(slope(d, TEMP, 30), 1, 0.02), "it gets 1 C warmer an hour");
+    const Range r = range(d, TEMP, 720); check(near(r.lo, 20, 0.05) && near(r.hi, 22, 0.05) && r.hiAge == 0, "lowest and highest");
+    d.advance(100000 + 7200 + 3600); check(isnan(d.at(TEMP, 5)) && near(d.at(TEMP, 31), 22, 0.05), "an hour asleep leaves a gap");
+    d.add(100000 + 10805, x); d.openGap(3, 60); check(near(d.at(TEMP, 91), 22, 0.05) && isnan(d.at(TEMP, 31)), "and it can be made longer later");
+    d.openGap(0, 100000); check(range(d, TEMP, 720).n == 0, "even longer than a day");
+    d.shift(5000000); check(isnan(d.at(TEMP, 0)), "off for a year"); }
+
+  puts("-- weather");
+  auto pressure = [](std::function<float(float)> f, int slots) { static Day d; d.clear(0); for (int a = 0; a < slots; a++) d.v[PRESS][Day::N - 1 - a] = pack(PRESS, f(a / 30.0f)); return weather(d); };
+  { Weather w = pressure([](float h) { return 990 + h * 1.2f; }, 200); check(near(w.change, -3.6, 0.05) && !w.moved, "falling 3.6 in three hours");
+    check(!strcmp(outlook(w.change, NAN).word, "Wind and rain likely"), "that means wind and rain"); }
+  { Weather w = pressure([](float h) { return 990 + h * 0.3f - (h < 1 ? 2.4f : 0); }, 200); check(near(w.change, -0.9, 0.1) && w.moved, "carried upstairs an hour ago: only the weather counts"); }
+  { Weather w = pressure([](float h) { return 990 - h; }, 20); check(isnan(w.change) && w.minutes == 38, "40 minutes are too little"); }
+  { Weather w = pressure([](float h) { return h > 0.5f && h < 1.2f ? NAN : 990 - h * 0.5f; }, 90); check(near(w.change, 1.5, 0.1) && !w.moved, "a gap does no harm"); }
+
+  puts("-- what it means");
+  check(near(dewPoint(20, 50), 9.26, 0.05) && near(dewPoint(25, 100), 25, 0.05), "dew point");
+  check(near(waterGrams(20, 50), 8.65, 0.08), "water in the air");
+  check(near(feelsLike(32.2222f, 70), 41, 0.4) && near(feelsLike(21, 50), 20.6, 0.6) && feelsLike(10, 50) == 10, "90 F at 70 % feels like 106 F");
+  check(near(seaLevel(954.61f, 11.75f, 500), 1013.25, 0.1), "500 m up, at sea level");
+  check(near(climbed(1000, 999.65f, 20), 3.0, 0.1) && climbed(1000, 1001, 20) < -8, "one floor is 0.35 hPa");
+  check(near(humidAt(40, 25, 23), 45.1, 0.3), "2 C cooler, the same water: 45 %");
+  check(!strcmp(comfort(21, 45).word, "Comfortable") && !strcmp(comfort(21, 20).word, "Very dry") && !strcmp(comfort(27, 65).word, "Sticky") && !strcmp(comfort(10, 45).word, "Cold") && !strcmp(comfort(21, NAN).word, "Comfortable"), "comfort");
+  check(freshness(600).mood == FINE && freshness(1300).mood == NOTE && freshness(2500).mood == BAD, "CO2");
+  check(near(niceStep(3.2f, 4), 1, 1e-4) && near(niceStep(0.13f, 4), 0.05, 1e-4) && near(niceStep(900, 4), 500, 1e-2) && niceStep(0, 4) == 1 && niceStep(NAN, 4) == 1, "steps on a scale");
+
+  puts("-- battery");
+  { uint8_t v[360]; memset(v, 255, sizeof v);
+    for (int i = 0; i < 30; i++) v[100 + i] = 80 - i / 3;
+    for (int i = 0; i < 40; i++) v[200 + i] = (60 + i) | 128;
+    check(near(drain(v, 360, 240), 9 / (29 * 240 / 3600.0), 0.01), "percent an hour, charging and sleep left out");
+    check(isnan(drain(v, 105, 240)), "too short to say"); }
+  printf(bad ? "%d FAILED\n" : "all good\n", bad);
+  return bad != 0;
+}

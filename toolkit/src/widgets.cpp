@@ -1,6 +1,8 @@
 // The bigger graphics: gauges, radar, donut, waterfall, QR codes, pulse trains.
 #include <qrcodegen.h>
+#include <time.h>
 #include "core.h"
+#include "room_core.h"
 
 namespace ui {
 uint16_t heat(float v) {
@@ -32,6 +34,90 @@ void spinner(TFT_eSprite& g, int cx, int cy, int r, uint16_t color) {
     int age = (at - k + 12) % 12;
     g.fillCircle(cx + lroundf(sinf(a) * r), cy - lroundf(cosf(a) * r), max(1, r / 7), blend(color, col::panel2, min(255, age * 32)));
   }
+}
+
+void loading(TFT_eSprite& g, const String& title, const String& sub, uint16_t color, float part) {
+  text(g, title, SCREEN_W / 2, 92, col::text, 2, C);
+  text(g, fit(g, sub, 304), SCREEN_W / 2, 114, col::dim, 1, C);
+  if (isnan(part)) spinner(g, SCREEN_W / 2, 60, 17, color);
+  else {
+    text(g, String((int)(constrain(part, 0.0f, 1.0f) * 100)) + "%", SCREEN_W / 2, 40, color, 3, C);
+    bar(g, SCREEN_W / 2 - 70, 72, 140, 8, part, color);
+  }
+}
+
+void splash(TFT_eSprite& g, float part) {
+  text(g, FW_NAME, SCREEN_W / 2, 54, col::text, 3, C);
+  text(g, "T-Embed CC1101 multi-tool", SCREEN_W / 2, 84, col::dim, 1, C);
+  bar(g, SCREEN_W / 2 - 70, 114, 140, 6, part, rgb(56, 189, 248));
+  text(g, FW_VERSION, SCREEN_W / 2, 152, col::dim, 0, C);
+}
+
+void timeAxis(TFT_eSprite& g, int x, int y, int w, int minutes) {
+  const bool days = minutes > 48 * 60;
+  for (int k = 0; k <= 4; k++) {
+    const int ago = minutes * (4 - k) / 4;
+    String s = "now";
+    if (ago && net::timeValid()) {
+      static const char* const DAY[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+      time_t t = time(nullptr) - ago * 60;
+      struct tm m;
+      localtime_r(&t, &m);
+      char b[8];
+      snprintf(b, sizeof b, "%d:%02d", m.tm_hour % 12 ? m.tm_hour % 12 : 12, m.tm_min);
+      s = days ? DAY[m.tm_wday] : b;
+    } else if (ago) s = days ? "-" + String(ago / 1440.0f, ago % 1440 ? 1 : 0) + " d" : ago < 60 ? "-" + String(ago) + " min" : "-" + String(ago / 60.0f, ago % 60 ? 1 : 0) + " h";
+    text(g, s, x + w * k / 4, y, col::dim, 0, k == 4 ? R : k ? C : L);
+  }
+}
+
+void chart(TFT_eSprite& g, int x, int y, int w, int h, int n, const std::function<float(int)>& at, uint16_t color, int minutes, float minSpan, int digits) {
+  static float v[SCREEN_W];  // one for each column: the average of what falls on it
+  w = min(w, (int)SCREEN_W);
+  float lo = NAN, hi = NAN;
+  for (int c = 0; c < w; c++) v[c] = NAN;
+  for (int i = 0, c = -1, k = 0; i < n; i++) {
+    const float f = at(i);
+    if (isnan(f)) continue;
+    const int to = n > 1 ? (w - 1) * i / (n - 1) : w - 1;
+    k = to == c ? k + 1 : 1;
+    c = to;
+    v[c] = k == 1 ? f : v[c] + (f - v[c]) / k;
+    if (isnan(lo) || f < lo) lo = f;
+    if (isnan(hi) || f > hi) hi = f;
+  }
+  timeAxis(g, x, y + h + 5, w, minutes);
+  if (isnan(lo)) { g.drawFastHLine(x, y + h, w, col::line); return; }
+  if (hi - lo < minSpan) { const float mid = (lo + hi) / 2; lo = mid - minSpan / 2; hi = mid + minSpan / 2; }
+  const float pad = (hi - lo) * 0.08f, step = room::niceStep(hi - lo + 2 * pad, 5);
+  lo -= pad, hi += pad;
+  auto py = [&](float f) { return y + h - 1 - (int)((h - 1) * (f - lo) / (hi - lo)); };
+  for (float f = ceilf(lo / step) * step; f <= hi; f += step) {
+    const int gy = py(f);
+    g.drawFastHLine(x, gy, w, col::panel2);
+    if (gy > y + 1 || digits == 0) text(g, String(fabsf(f) < step / 100 ? 0.0f : f, digits), x - 5, gy - 4, col::dim, 0, R);
+  }
+  g.drawFastHLine(x, y + h, w, col::line);
+  const int wide = n > 1 ? (w - 1) / (n - 1) + 1 : 1;  // columns between two neighbours
+  const uint16_t under = blend(col::bg, color, 55);
+  int px = -1, qy = 0;
+  for (int c = 0; c < w; c++) {
+    if (isnan(v[c])) continue;
+    const int cy = py(v[c]);
+    if (px >= 0 && c - px <= wide * 2) {
+      for (int q = px + 1; q <= c; q++) {
+        const int ly = qy + (cy - qy) * (q - px) / (c - px);
+        g.drawFastVLine(x + q, ly, y + h - ly, under);
+      }
+      g.drawWideLine(x + px, qy, x + c, cy, 2.2f, color);
+    } else {
+      for (int q = px + 3; px >= 0 && q < c - 2; q += 5) g.drawFastHLine(x + q, qy + (cy - qy) * (q - px) / (c - px), 2, col::line);
+      g.fillRect(x + c - (c > 0), cy - 1, 2, 2, color);
+    }
+    px = c;
+    qy = cy;
+  }
+  if (px >= w - 1 - wide * 2) g.fillSmoothCircle(x + px, qy, 3, col::text, col::bg);
 }
 
 void bars(TFT_eSprite& g, int x, int y, float dbm, uint16_t color) {

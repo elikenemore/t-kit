@@ -14,7 +14,7 @@
 
 </div>
 
-T-Kit replaces the software on the T-Embed CC1101 with 21 apps that explain what they find in plain words. It tells you what kind of remote you just pressed, which Wi-Fi channel is crowded, what is on a tag and whether a tracker is following you. You can drive all of it from a phone, open a guest Wi-Fi with party games, and ask Claude to write a new app that is on the device a minute later.
+T-Kit replaces the software on the T-Embed CC1101 with 22 apps that explain what they find in plain words. It tells you what kind of remote you just pressed, which Wi-Fi channel is crowded, what is on a tag and whether a tracker is following you. You can drive all of it from a phone, open a guest Wi-Fi with party games, and ask Claude to write a new app that is on the device a minute later.
 
 <table>
 <tr>
@@ -99,6 +99,7 @@ If the port does not show up, hold the knob down while you plug the cable in. To
 | **Lights** | Lamp, flashlight, mood light, dances to sound |
 | **Games** | Six games made for a knob |
 | **Pranks** | A joke Bluetooth device, hidden noises, a TV remote with a mind of its own |
+| **Room** | Temperature, humidity, air pressure, CO2 and light from a small sensor you plug in, with graphs for a week, comfort, a weather outlook and how many floors you climbed. [How it works](docs/ROOM.md) |
 | **Battery** | Charge, health, use over time |
 | **Settings** | Screen, sound, time, storage |
 
@@ -242,6 +243,7 @@ Version 2.5 was tested on one T-Embed CC1101, a Windows PC, an iPhone and a home
 | **Create** | A PC found the phone remote, clicker, wheel and MIDI knob, and played notes with MIDI | Pairing with phones, Home Assistant |
 | **Guest Wi-Fi** | A phone joined, gave a name, wished for a game and played a whole quiz. A PC used the internet through it at about 7 Mbit/s, also while other apps were opened. It could not reach the home network | Several guests at the same time, a whole evening on battery |
 | **Extender** | A laptop used the internet through it, also after a restart and with a new name and password | Phone and laptop together, hotel networks with a login page, networks with a user name and password |
+| **Room** | Not on a real device yet. The sensor math, the history and the screens passed tests on a PC with made-up sensors | Everything on the device: each sensor board, the side socket, saving through sleep |
 | **Pranks** | A PC saw the joke device, also while another app was open | Pairing the joke device with a phone, the ghost remote on a real TV |
 | **Phone page** | Over Wi-Fi in a browser. Over Bluetooth the connection itself, with a test program on the PC | The page over Bluetooth, on the T-Embed's own network, on an iPhone |
 | **Claude** | A focus timer, from the question to the running app in one minute | Speaking the request into the T-Embed |
@@ -262,7 +264,7 @@ pio run -t upload
 | `pc` | Helper for the computer: page over USB, Claude, speech recognition, MCP server |
 | `docs` | Lua guide, Smart Life setup and pictures |
 | `examples` | A Lua app to start from |
-| `tools` | Check every app on a real device, take the pictures, build Claude for the phone page, play the guest games on a computer |
+| `tools` | Check every app on a real device, draw the Room and Battery screens on a computer (`tools/screens.sh`), test the sensor math (`tools/room_test.cpp`), take the pictures, build Claude for the phone page, play the guest games on a computer |
 
 To add an app in C++, copy a small one such as `app_battery.cpp` and add it to `main.cpp`. Every app also answers text commands over USB, Wi-Fi and Bluetooth: send `help`.
 

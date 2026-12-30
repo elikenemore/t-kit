@@ -346,9 +346,12 @@ static void powerBegin() {
 }
 
 void powerPoll() {
+  static uint8_t silent = 0;
   Power p;
   uint16_t v;
   p.ok = gauge16(0x2C, v) && v <= 100;
+  if (!p.ok && power.ok && ++silent < 4) return;  // one missed answer is no reason to show an empty battery: the last values stay for 8 s
+  silent = 0;
   if (p.ok) {
     p.percent = v;
     if (gauge16(0x08, v)) p.mv = v;
@@ -357,6 +360,7 @@ void powerPoll() {
     if (gauge16(0x10, v)) p.leftMah = v;
     if (gauge16(0x12, v)) p.fullMah = v;
     if (gauge16(0x3C, v)) p.designMah = v;
+    if (gauge16(0x2A, v) && v < 5000) p.cycles = v;
   }
   if (pmuOk) {
     p.usb = pmu.isVbusIn();
@@ -383,7 +387,14 @@ static void quiet() {
   bus::deselect();
 }
 
+static void tellApps() {
+  static bool told = false;  // switching off falls back to sleep
+  if (!told) for (App* a : apps) a->sleeping();
+  told = true;
+}
+
 void sleepNow(uint32_t wakeAfterS) {
+  tellApps();
   radiosOff();
   quiet();
   while (digitalRead(PIN_SIDE_KEY) == LOW) delay(10);  // or it wakes at once
@@ -398,6 +409,7 @@ void sleepNow(uint32_t wakeAfterS) {
 }
 
 void powerOff() {
+  tellApps();
   radiosOff();
   quiet();
   if (pmuOk) pmu.shutdown();

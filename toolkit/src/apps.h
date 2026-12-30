@@ -11,6 +11,7 @@ App* soundApp();     // app_sound.cpp
 App* lightApp();     // app_light.cpp
 App* clockApp();     // app_clock.cpp
 App* batteryApp();   // app_battery.cpp
+App* roomApp();      // app_room.cpp: temperature, humidity, pressure from plugged-in sensors
 App* gameApp();      // app_game.cpp
 App* settingsApp();  // app_settings.cpp
 App* linkApp();      // app_link.cpp

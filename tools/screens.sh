@@ -1,0 +1,22 @@
+#!/bin/sh
+# Builds and starts tools/screens.cpp. The pictures land in the folder given (default: shots/screens) as PNG.
+set -e
+cd "$(dirname "$0")/.."
+OUT=$(realpath -m "${1:-shots/screens}")
+T=$(mktemp -d)
+mkdir -p "$OUT" "$T/out"
+L=toolkit/lib/TFT_eSPI
+F="-O1 -g -w -fno-pie ${CXXFLAGS:-} -Itools/screens -Itoolkit/lib/qrcodegen/src -I$L -Itoolkit/src"
+gcc $F -c toolkit/lib/qrcodegen/src/qrcodegen.c -o "$T/qr.o"
+for f in tools/screens $L/TFT_eSPI toolkit/src/ui toolkit/src/widgets toolkit/src/icons toolkit/src/home toolkit/src/app_room toolkit/src/app_battery; do
+  echo "$f.cpp" "$T/$(basename $f).o"
+done | F="$F" xargs -P 4 -L 1 sh -c 'g++ -std=gnu++17 $F -c "$0" -o "$1"'
+g++ -no-pie ${CXXFLAGS:-} "$T"/*.o -o "$T/screens"
+(cd "$T" && ./screens)
+python3 - "$T/out" "$OUT" <<'P' || cp "$T"/out/*.ppm "$OUT"
+import pathlib, sys
+from PIL import Image
+for f in sorted(pathlib.Path(sys.argv[1]).glob("*.ppm")):
+    Image.open(f).save(pathlib.Path(sys.argv[2]) / (f.stem + ".png"), optimize=True)
+P
+echo "Pictures: $OUT"

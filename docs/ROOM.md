@@ -1,0 +1,68 @@
+# Room: sensors you plug in
+
+**Tools > Room** shows what the air around you is like. The T-Embed has no thermometer for the room and no barometer inside, so plug in a small sensor board. Without one, Room still shows and records how warm it is inside the case.
+
+<img src="room/now.png" width="420" alt="Temperature, humidity, CO2, pressure and light on one page"> <img src="room/history.png" width="420" alt="Temperature over 24 hours">
+<img src="room/comfort.png" width="420" alt="The comfort map"> <img src="room/outlook.png" width="420" alt="Weather outlook from the air pressure">
+
+<sub>These pictures were drawn on a PC by the firmware's own drawing code (`tools/screens.sh`). The readings are invented.</sub>
+
+## Which sensor
+
+Any of these, with a Qwiic or STEMMA QT socket. Room finds them by itself and you can combine several.
+
+| Board | Measures |
+|---|---|
+| BME280 | Temperature, humidity, air pressure. The best one to start with |
+| SHT40, SHT41, SHT45, SHT30, SHT31 | Temperature and humidity, more exact |
+| AHT20, AHT21 | Temperature and humidity, cheap |
+| BMP390, BMP388 | Air pressure, fine enough for single steps of a stair |
+| BMP280, LPS22 | Air pressure |
+| SCD40, SCD41 | CO2, temperature, humidity |
+| BH1750 | Light |
+
+When two sensors measure the same thing, the more exact one is shown.
+
+**Where to plug it in.** The side socket nearer to the knob should carry the I2C wires (data 8, clock 18, 3.3 V). The one farther from the knob has pins 43 and 44 instead. Nobody has checked this on the device for this app yet, so if nothing shows up after a few seconds, try the other socket.
+
+## Pages
+
+| Page | What it shows |
+|---|---|
+| **Now** | Everything at once, with the last three hours in small |
+| **History** | One hour to seven days. Hold the knob for the next value. A dotted line means that it was asleep or off |
+| **Comfort** | Where you are between too cold, too hot, too dry and too damp, and where you came from in the last six hours |
+| **Weather outlook** | What the air pressure of the last three hours usually means. A hint, not a forecast |
+| **Height** | Press where you start, then climb: feet or metres, and floors |
+| **Sensors plugged in** | What it found and whether it answers |
+
+Hold the knob for **Adjust**: units, corrections, and the height of your place. With that height the pressure reads like in the weather report. If you carry the T-Embed up a stair, the outlook leaves that jump out and only counts the weather.
+
+**Guess the room** (only without a sensor) learns once how much warmer the case is than the room. It is rough, and it pauses while charging.
+
+## Good to know
+
+- The history has a value every 2 minutes for a day and every 15 minutes for a week. It is written to the flash every 20 minutes while a calm app or the home screen is open, when you leave Room, and before sleep.
+- While the T-Embed sleeps, nothing is measured.
+- Room uses no radio. It pauses while the NFC app is open, because the tag reader is on the same wires.
+- A CO2 sensor uses a lot of power. Room stops it when the T-Embed goes to sleep.
+
+## For programs
+
+The commands work over USB and the phone page, like those of every app. Answers are always in C, %, hPa, ppm and lux, and what nobody measures is left out.
+
+```
+room now
+>{"time":1798680600,"tempC":21.54,"humidity":47.8,"hPa":981.20,"seaHpa":1012.4,"co2":692,"lux":214,"caseC":32.8,"dewC":10.1,"feelsC":21.3,"comfort":"Comfortable","air":"Fresh","hPaIn3h":-1.8,"outlook":"Rain may come","climbedM":0.0,"sensors":3}
+
+room history pressure 24
+>{"what":"pressure","everyMinutes":2,"until":1798680600,"values":[986.71,986.70,null, ...]}
+
+room stream 5
+!{"event":"room","time":1798680605,"tempC":21.54, ...}
+```
+
+- `history <temp|humidity|pressure|co2|light|inside> <hours>`: oldest first, the last one is now. Above 24 hours there is one value every 15 minutes.
+- `stream <seconds>` sends an event that often until `room stream off`.
+- `sensors` lists the boards with their addresses and uncorrected readings.
+- `hPa` is what the sensor measures. `seaHpa` only comes when the height of the place is set.

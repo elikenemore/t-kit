@@ -1,0 +1,342 @@
+#pragma once
+// The thinking behind the Room app, without any hardware: what the sensor chips' numbers mean, smoothing, a week of history,
+// and what can be concluded from it. tools/room_test.cpp tests it on a PC.
+#include <math.h>
+#include <stdint.h>
+#include <string.h>
+
+namespace room {
+// ================================================================ what is measured
+enum Ch : uint8_t { TEMP, HUMID, PRESS, CO2, LIGHT, INSIDE, CHANNELS };  // C, %, hPa, ppm, lux, C at the battery
+constexpr int16_t NOTHING = INT16_MIN;
+
+struct Limits { float lo, hi; };
+inline Limits limits(Ch c) {  // what the sensors can measure. Anything else is a fault on the wire
+  static const Limits L[] = {{-45, 90}, {0, 100}, {300, 1110}, {250, 32000}, {0, 100000}, {-30, 90}};
+  return L[c];
+}
+inline bool sane(Ch c, float v) { return !isnan(v) && v >= limits(c).lo && v <= limits(c).hi; }
+
+// Two bytes for each value in the history: 0.01 C, 0.01 %, 0.02 hPa, 1 ppm, light in steps the eye can tell apart
+inline int16_t pack(Ch c, float v) {
+  if (isnan(v)) return NOTHING;
+  float x = c == PRESS ? (v - 700) * 50 : c == CO2 ? v : c == LIGHT ? log2f(1 + fmaxf(v, 0)) * 1500 : v * 100;
+  return (int16_t)lroundf(fminf(fmaxf(x, -32767), 32767));
+}
+inline float unpack(Ch c, int16_t x) {
+  if (x == NOTHING) return NAN;
+  return c == PRESS ? x / 50.0f + 700 : c == CO2 ? x : c == LIGHT ? exp2f(x / 1500.0f) - 1 : x / 100.0f;
+}
+
+// ================================================================ from raw numbers to units, as the makers' data sheets say
+inline uint16_t le16(const uint8_t* b) { return b[0] | b[1] << 8; }
+inline uint16_t be16(const uint8_t* b) { return b[0] << 8 | b[1]; }
+
+struct Bosch280 {  // BMP280 and BME280
+  uint16_t T1, P1;
+  int16_t T2, T3, P[10], H2, H4, H5;
+  uint8_t H1, H3;
+  int8_t H6;
+  void read(const uint8_t* c) {  // 24 bytes from 0x88
+    T1 = le16(c), T2 = le16(c + 2), T3 = le16(c + 4), P1 = le16(c + 6);
+    for (int i = 2; i <= 9; i++) P[i] = le16(c + 4 + i * 2);
+  }
+  void readHumid(uint8_t a1, const uint8_t* e) {  // 0xA1, and 7 bytes from 0xE1
+    H1 = a1, H2 = le16(e), H3 = e[2];
+    H4 = (int8_t)e[3] * 16 | (e[4] & 15);
+    H5 = (int8_t)e[5] * 16 | e[4] >> 4;
+    H6 = e[6];
+  }
+  double fine(int32_t raw) const {
+    double a = (raw / 16384.0 - T1 / 1024.0) * T2, b = raw / 131072.0 - T1 / 8192.0;
+    return a + b * b * T3;
+  }
+  float temp(int32_t raw) const { return fine(raw) / 5120.0; }
+  float hPa(int32_t raw, double fine) const {
+    double a = fine / 2 - 64000, b = a * a * P[6] / 32768;
+    b += a * P[5] * 2;
+    b = b / 4 + P[4] * 65536.0;
+    a = (P[3] * a * a / 524288 + P[2] * a) / 524288;
+    a = (1 + a / 32768) * P1;
+    if (a == 0) return NAN;
+    double p = (1048576.0 - raw - b / 4096) * 6250 / a;
+    return (p + (P[9] * p * p / 2147483648.0 + p * P[8] / 32768 + P[7]) / 16) / 100;
+  }
+  float humid(int32_t raw, double fine) const {
+    double h = fine - 76800;
+    h = (raw - (H4 * 64.0 + H5 / 16384.0 * h)) * (H2 / 65536.0 * (1 + H6 / 67108864.0 * h * (1 + H3 / 67108864.0 * h)));
+    h *= 1 - H1 * h / 524288;
+    return fmin(fmax(h, 0), 100);
+  }
+};
+
+struct Bosch390 {  // BMP388 and BMP390
+  double t1, t2, t3, p[12];
+  void read(const uint8_t* c) {  // 21 bytes from 0x31
+    t1 = le16(c) * 256.0;
+    t2 = ldexp(le16(c + 2), -30);
+    t3 = ldexp((int8_t)c[4], -48);
+    p[1] = ldexp((int16_t)le16(c + 5) - 16384, -20);
+    p[2] = ldexp((int16_t)le16(c + 7) - 16384, -29);
+    p[3] = ldexp((int8_t)c[9], -32);
+    p[4] = ldexp((int8_t)c[10], -37);
+    p[5] = le16(c + 11) * 8.0;
+    p[6] = le16(c + 13) / 64.0;
+    p[7] = (int8_t)c[15] / 256.0;
+    p[8] = (int8_t)c[16] / 32768.0;
+    p[9] = ldexp((int16_t)le16(c + 17), -48);
+    p[10] = ldexp((int8_t)c[19], -48);
+    p[11] = ldexp((int8_t)c[20], -65);
+  }
+  double temp(uint32_t raw) const { double a = raw - t1; return a * t2 + a * a * t3; }
+  double hPa(uint32_t raw, double t) const {
+    double r = raw, a = p[5] + t * (p[6] + t * (p[7] + t * p[8])), b = r * (p[1] + t * (p[2] + t * (p[3] + t * p[4])));
+    return (a + b + r * r * (p[9] + p[10] * t) + r * r * r * p[11]) / 100;
+  }
+};
+
+inline uint8_t crc8(const uint8_t* b, int n) {  // Sensirion and Aosong
+  uint8_t c = 0xFF;
+  while (n--) {
+    c ^= *b++;
+    for (int i = 0; i < 8; i++) c = c & 0x80 ? c << 1 ^ 0x31 : c << 1;
+  }
+  return c;
+}
+inline bool words(const uint8_t* b, int n) {  // n words with a check byte after each
+  for (int i = 0; i < n; i++) if (crc8(b + i * 3, 2) != b[i * 3 + 2]) return false;
+  return true;
+}
+inline float shtTemp(uint16_t r) { return -45 + 175 * r / 65535.0f; }  // SHT3x, SHT4x, SCD4x
+inline float sht3Humid(uint16_t r) { return 100 * r / 65535.0f; }     // and SCD4x
+inline float sht4Humid(uint16_t r) { return fminf(fmaxf(-6 + 125 * r / 65535.0f, 0), 100); }
+inline float ahtHumid(const uint8_t* b) { return ((uint32_t)b[1] << 12 | b[2] << 4 | b[3] >> 4) * 100 / 1048576.0f; }
+inline float ahtTemp(const uint8_t* b) { return ((uint32_t)(b[3] & 15) << 16 | b[4] << 8 | b[5]) * 200 / 1048576.0f - 50; }
+
+// ================================================================ smoothing
+// The middle one of the last three drops a single wrong value, then a running average calms what is left.
+// A jump that stays is real (somebody opened a window), so the second time in a row it follows at once.
+struct Smooth {
+  float last[3], v = NAN;
+  int n = 0;
+  uint32_t at = 0;
+  void clear() { n = 0; v = NAN; }
+  float add(float x, uint32_t ms, float tauS, float jump) {
+    if (isnan(x)) return v;
+    last[n % 3] = x;
+    n = n == 5 ? 3 : n + 1;  // 3 to 5: full
+    float a = last[0], b = last[1], c = last[2];
+    float mid = n < 3 ? x : fmaxf(fminf(a, b), fminf(fmaxf(a, b), c));
+    float dt = (ms - at) / 1000.0f;
+    at = ms;
+    v = isnan(v) || fabsf(mid - v) > jump ? mid : v + (mid - v) * (1 - expf(-dt / tauS));
+    return v;
+  }
+};
+
+// ================================================================ history
+// One value for every step seconds and channel, the newest at the end. It is short enough to be moved along instead of going round.
+template <int COUNT, int STEP>
+struct Track {
+  static constexpr int N = COUNT, S = STEP;
+  int16_t v[CHANNELS][N];
+  float sum[CHANNELS];
+  uint16_t cnt[CHANNELS];
+  uint32_t slot;  // of the newest one
+  void clear(uint32_t nowS) {
+    for (auto& c : v) for (auto& x : c) x = NOTHING;
+    begin(nowS / S);
+  }
+  void begin(uint32_t s) { slot = s; memset(sum, 0, sizeof sum); memset(cnt, 0, sizeof cnt); }
+  void shift(uint32_t k) {
+    int m = k > (uint32_t)N ? N : k;
+    for (auto& c : v) {
+      memmove(c, c + m, (N - m) * sizeof *c);
+      for (int i = N - m; i < N; i++) c[i] = NOTHING;
+    }
+  }
+  void advance(uint32_t nowS) {
+    uint32_t s = nowS / S;
+    if (s > slot) { shift(s - slot); begin(s); }
+  }
+  void add(uint32_t nowS, const float* x) {
+    advance(nowS);
+    for (int c = 0; c < CHANNELS; c++) {
+      if (isnan(x[c]) || cnt[c] == UINT16_MAX) continue;
+      sum[c] += x[c];
+      v[c][N - 1] = pack((Ch)c, sum[c] / ++cnt[c]);
+    }
+  }
+  float at(Ch c, int age) const { return age < 0 || age >= N ? NAN : unpack(c, v[c][N - 1 - age]); }  // 0 = now
+  // The device was off for longer than it knew: what is older than this many steps moves k steps back
+  void openGap(int age, uint32_t k) {
+    int old = N - age, m = k > (uint32_t)old ? old : k;
+    if (age < 0 || old <= 0) return;
+    for (auto& c : v) {
+      memmove(c, c + m, (old - m) * sizeof *c);
+      for (int i = old - m; i < old; i++) c[i] = NOTHING;
+    }
+  }
+};
+using Day = Track<720, 120>;   // 24 hours, every 2 minutes
+using Week = Track<672, 900>;  // 7 days, every 15 minutes
+
+struct Range { float lo = NAN, hi = NAN, mean = NAN; int loAge = 0, hiAge = 0, n = 0; };
+template <class T>
+Range range(const T& t, Ch c, int slots) {
+  Range r;
+  double sum = 0;
+  for (int a = 0; a < slots && a < T::N; a++) {
+    float x = t.at(c, a);
+    if (isnan(x)) continue;
+    if (isnan(r.lo) || x < r.lo) r.lo = x, r.loAge = a;
+    if (isnan(r.hi) || x > r.hi) r.hi = x, r.hiAge = a;
+    sum += x;
+    r.n++;
+  }
+  if (r.n) r.mean = sum / r.n;
+  return r;
+}
+
+// How fast it changes, per hour: the straight line that fits best. NAN when less than a third of the time is known
+template <class T>
+float slope(const T& t, Ch c, int slots) {
+  double sx = 0, sy = 0, sxx = 0, sxy = 0;
+  int n = 0, first = 0, last = 0;
+  for (int a = 0; a < slots && a < T::N; a++) {
+    float y = t.at(c, a);
+    if (isnan(y)) continue;
+    double x = -a * (T::S / 3600.0);
+    if (!n) first = a;
+    last = a;
+    sx += x, sy += y, sxx += x * x, sxy += x * y;
+    n++;
+  }
+  double d = n * sxx - sx * sx;
+  return n < 3 || (last - first) * 3 < slots || n * 4 < slots || d <= 0 ? NAN : (n * sxy - sx * sy) / d;
+}
+
+// Air pressure over the last three hours. Carrying the device up one floor changes it as much as hours of weather do,
+// but within a minute. Such steps are taken out again, so that only the weather is left.
+constexpr float STEP_HPA = 0.25f;  // in two minutes. The fastest weather is about 0.1
+struct Weather {
+  float change = NAN;  // hPa in 3 hours
+  bool moved = false;
+  int minutes = 0;     // how much of the time is known
+};
+inline Weather weather(const Day& d) {
+  constexpr int N = 90;
+  Weather w;
+  float shift = 0, was = NAN;
+  int n = 0, wasAge = 0, span = 0;
+  double sx = 0, sy = 0, sxx = 0, sxy = 0;
+  for (int a = 0; a < N; a++) {
+    float p = d.at(PRESS, a);
+    if (isnan(p)) continue;
+    if (!isnan(was) && fabsf(p - was) > STEP_HPA * (a - wasAge)) { shift += was - p; w.moved = true; }
+    was = p, wasAge = a;
+    const double x = -a / 30.0, y = p + shift;  // x in hours
+    sx += x, sy += y, sxx += x * x, sxy += x * y;
+    n++;
+    span = a;
+  }
+  w.minutes = span * 2;
+  double k = n * sxx - sx * sx;
+  if (span >= 25 && n >= 15 && k > 0) w.change = (n * sxy - sx * sy) / k * 3;
+  return w;
+}
+
+// ================================================================ what it means
+inline float dewPoint(float t, float h) {
+  if (isnan(t) || isnan(h) || h <= 0) return NAN;
+  float g = logf(h / 100) + 17.62f * t / (243.12f + t);
+  return 243.12f * g / (17.62f - g);
+}
+inline float humidAt(float h, float from, float to) {  // the same air, warmer or cooler
+  auto most = [](float t) { return expf(17.62f * t / (243.12f + t)); };
+  return fminf(h * most(from) / most(to), 100);
+}
+inline float waterGrams(float t, float h) { return isnan(t) || isnan(h) ? NAN : 216.7f * (h / 100 * 6.112f * expf(17.62f * t / (243.12f + t)) / (273.15f + t)); }  // in a cubic metre
+inline float feelsLike(float t, float h) {  // the heat index of the US weather service, below 27 C its short form
+  if (isnan(t) || isnan(h)) return NAN;
+  float f = t * 1.8f + 32, s = 0.5f * (f + 61 + (f - 68) * 1.2f + h * 0.094f), i = (s + f) / 2;
+  if (f < 68) return t;
+  if (i >= 80) {
+    i = -42.379f + 2.04901523f * f + 10.14333127f * h - 0.22475541f * f * h - 0.00683783f * f * f - 0.05481717f * h * h + 0.00122874f * f * f * h + 0.00085282f * f * h * h - 0.00000199f * f * f * h * h;
+    if (h < 13 && f <= 112) i -= (13 - h) / 4 * sqrtf((17 - fabsf(f - 95)) / 17);
+    else if (h > 85 && f <= 87) i += (h - 85) / 10 * (87 - f) / 5;
+  }
+  return (i - 32) / 1.8f;
+}
+inline float seaLevel(float hPa, float t, float metres) {  // what the weather report would say
+  if (isnan(hPa)) return NAN;
+  if (isnan(t)) t = 15;
+  return hPa * powf(1 - 0.0065f * metres / (t + 0.0065f * metres + 273.15f), -5.257f);
+}
+inline float climbed(float from, float now, float t) {  // metres between two pressures
+  if (isnan(from) || isnan(now)) return NAN;
+  return 29.271f * ((isnan(t) ? 20 : t) + 273.15f) * logf(from / now);
+}
+
+enum Mood : uint8_t { FINE, NOTE, BAD };
+struct Say { const char* word; const char* why; Mood mood; };
+inline Say comfort(float t, float h) {
+  if (isnan(t)) return {"", "", FINE};
+  float dew = dewPoint(t, h);
+  if (t < 16) return {"Cold", "Heat a little, or wear more", t < 12 ? BAD : NOTE};
+  if (t > 30) return {"Hot", "Drink enough, keep the sun out", t > 34 ? BAD : NOTE};
+  if (isnan(h)) return t < 19 ? Say{"Cool", "", NOTE} : t > 26.5f ? Say{"Warm", "", NOTE} : Say{"Comfortable", "", FINE};
+  if (h > 70) return {"Too damp", "Air it well, or mold can grow", h > 80 ? BAD : NOTE};
+  if (dew > 18) return {"Sticky", "There is a lot of water in the air", NOTE};
+  if (h < 25) return {"Very dry", "Hard on skin, eyes and nose", BAD};
+  if (h < 33) return {"A bit dry", "A plant or a wet towel helps", NOTE};
+  if (t < 19) return {"Cool", "Fine for sleeping", FINE};
+  if (t > 26.5f) return {"Warm", "Fine if the air moves", NOTE};
+  return {"Comfortable", "Warmth and humidity are just right", FINE};
+}
+inline Say freshness(float ppm) {
+  if (isnan(ppm)) return {"", "", FINE};
+  if (ppm < 800) return {"Fresh", "Like after airing", FINE};
+  if (ppm < 1200) return {"Okay", "Air it when you get up", FINE};
+  if (ppm < 1800) return {"Stuffy", "Open a window for ten minutes", NOTE};
+  return {"Very stuffy", "Open a window now", BAD};
+}
+inline const char* brightness(float lux) {
+  return isnan(lux) ? "" : lux < 1 ? "Dark" : lux < 30 ? "Dim" : lux < 150 ? "Cozy" : lux < 400 ? "Enough to read" : lux < 1500 ? "Bright" : lux < 15000 ? "Daylight" : "Sunshine";
+}
+// change: in 3 hours. sea: at sea level, NAN if nobody said how high up this place is
+inline Say outlook(float change, float sea) {
+  if (isnan(change)) return {"", "", FINE};
+  if (change <= -6) return {"Storm likely", "Falling very fast", BAD};
+  if (change <= -3.5f) return {"Wind and rain likely", "Falling fast", NOTE};
+  if (change <= -1.5f) return {"Rain may come", "Falling", NOTE};
+  if (change >= 6) return {"Clearing, but gusty", "Rising very fast", NOTE};
+  if (change >= 1.5f) return {"Getting better", "Rising", FINE};
+  if (isnan(sea)) return {"No big change", change < -0.5f ? "Falling slowly" : change > 0.5f ? "Rising slowly" : "Steady", FINE};
+  if (sea >= 1022) return {"Stays dry and calm", change < -0.5f ? "High, falling slowly" : "High and steady", FINE};
+  if (sea < 1003) return {"Stays unsettled", change > 0.5f ? "Low, rising slowly" : "Low and steady", NOTE};
+  return {"No big change", change < -0.5f ? "Falling slowly" : change > 0.5f ? "Rising slowly" : "Steady", FINE};
+}
+
+// ================================================================ numbers for the side of a graph
+inline float niceStep(float span, int most) {  // 1, 2 or 5 with zeros, so that at most this many fit
+  if (!(span > 0) || most < 1) return 1;
+  float raw = span / most, mag = powf(10, floorf(log10f(raw)));
+  for (float k : {1.0f, 2.0f, 5.0f}) if (raw <= k * mag * 1.0001f) return k * mag;
+  return 10 * mag;
+}
+
+// ================================================================ the battery
+// v: one value every slotS seconds, oldest first. 0..100 percent, +128 on USB, 255 = asleep or off.
+// Percent an hour while it is awake on battery, NAN until it has seen half an hour and 2 % go
+inline float drain(const uint8_t* v, int n, int slotS) {
+  int used = 0, slots = 0;
+  for (int i = 1; i < n; i++) {
+    if (v[i] == 255 || v[i - 1] == 255 || (v[i] | v[i - 1]) & 128) continue;
+    used += (v[i - 1] & 127) - (v[i] & 127);
+    slots++;
+  }
+  float hours = slots * (float)slotS / 3600;
+  return hours < 0.5f || used < 2 ? NAN : used / hours;
+}
+}  // namespace room

@@ -1,0 +1,201 @@
+// Draws the screens of the Room and Battery apps, the home screen and the start-up on a PC, with the firmware's own drawing code
+// (toolkit/src and TFT_eSPI), and presses the knob a few thousand times to see that nothing breaks. The readings are invented.
+// tools/screens.sh builds and starts it. out/NAME.ppm are the pictures.
+#include <time.h>
+#include <map>
+#include "../toolkit/src/apps.h"
+#include "../toolkit/src/core_internal.h"
+#include "../toolkit/src/extender.h"
+#include "../toolkit/src/guest.h"
+
+// ================================================================ the rest of the device, pretended
+static uint32_t ms = 60000;
+static uint32_t rtc0 = 0;
+static time_t wall = 0;
+uint32_t millis() { return ms; }
+uint64_t esp_clk_rtc_time() { return (uint64_t)(ms / 1000 + rtc0) * 1000000; }
+SPIClass SPI;
+TwoWire Wire;
+Files LittleFS;
+static std::map<std::string, std::string> disk;
+size_t fs::File::size() const { return disk[path].size(); }
+size_t fs::File::read(uint8_t* b, size_t n) { auto& f = disk[path]; n = std::min(n, f.size() - at); memcpy(b, f.data() + at, n); at += n; return n; }
+size_t fs::File::write(const uint8_t* b, size_t n) { disk[path].append((const char*)b, n); return n; }
+bool Files::exists(const char* p) { return disk.count(p); }
+fs::File Files::open(const char* p, const char* mode) { fs::File f; f.path = p; f.good = *mode == 'w' || disk.count(p); if (*mode == 'w') disk[p] = ""; return f; }
+bool Files::remove(const char* p) { return disk.erase(p); }
+bool Files::rename(const char* a, const char* b) { disk[b] = disk[a]; disk.erase(a); return true; }
+
+Settings settings;
+Power power;
+TFT_eSPI tft;
+TFT_eSprite canvas(&tft);
+std::vector<App*> apps;
+static App* current = nullptr;
+static std::string answer;
+static bool wentHome = false;
+void goHome() { wentHome = true; }
+void openApp(const char* id) { for (App* a : apps) if (!strcmp(a->id, id)) { if (current && current != a) current->exit(); current = a; a->enter(); } }
+bool isOpen(const App* a) { return current == a; }
+App* currentApp() { return current; }
+void noteActivity() {}
+void sleepNow(uint32_t) { for (App* a : apps) a->sleeping(); }
+void powerOff() {}
+namespace leds { void fill565(uint16_t, uint8_t) {} void show() {} void off() {} }
+namespace sfx { void tick() {} void ok() {} void err() {} void tone(float, int, float) {} }
+namespace store {
+static std::map<std::string, JsonDocument> docs;
+bool load(const char* p, JsonDocument& d) { if (!docs.count(p)) return false; d.n = docs[p].n; return true; }
+bool save(const char* p, const JsonDocument& d) { docs[p] = d; return true; }
+}
+namespace net { bool timeValid() { return wall != 0; } }
+extern "C" time_t time(time_t* t) noexcept { const time_t v = wall ? wall + ms / 1000 : ms / 1000; if (t) *t = v; return v; }
+namespace cmd {
+void reply(const JsonDocument& d) { answer.clear(); d.n->print(answer); }
+void event(const JsonDocument& d) { reply(d); }
+void error(const String& s) { answer = "error: " + s.s; }
+void ok() { answer = "ok"; }
+bool listening() { return true; }
+}
+namespace guest { bool on() { return false; } int phones() { return 0; } }
+namespace extender { bool on() { return false; } int count() { return 0; } }
+namespace scripts { const std::vector<App*>& all() { static std::vector<App*> none; return none; } }
+
+// ================================================================ pictures
+static void save(const std::string& name) {
+  FILE* f = fopen(("out/" + name + ".ppm").c_str(), "wb");
+  if (!f) { puts("make a folder called out first"); exit(1); }
+  fprintf(f, "P6 %d %d 255\n", SCREEN_W, SCREEN_H);
+  const uint8_t* p = (const uint8_t*)canvas.getPointer();
+  for (int i = 0; i < SCREEN_W * SCREEN_H; i++, p += 2) {
+    const uint16_t c = p[0] << 8 | p[1];
+    const uint8_t rgb[3] = {(uint8_t)((c >> 11) * 255 / 31), (uint8_t)((c >> 5 & 63) * 255 / 63), (uint8_t)((c & 31) * 255 / 31)};
+    fwrite(rgb, 1, 3, f);
+  }
+  fclose(f);
+}
+static void frame() {
+  canvas.fillSprite(col::bg);
+  if (current) current->draw(canvas); else home::draw(canvas);
+  ui::drawToast(canvas);
+}
+static void pass(const Input& in, int dt = 33) { ms += dt; for (App* a : apps) a->background(); if (current) current->loop(in); frame(); }
+
+struct Dummy : App { using App::App; void loop(const Input&) override {} void draw(TFT_eSprite&) override {} };
+
+static int bad = 0;
+static void check(bool ok, const char* what) { printf("%s  %s\n", ok ? "ok  " : "FAIL", what); bad += !ok; }
+static void copyOut() { FILE* f = fopen("out/room.bin", "wb"); fwrite(disk["/room.bin"].data(), 1, disk["/room.bin"].size(), f); fclose(f); }
+
+// Started again after a power cut: the clocks begin at zero, and only ten minutes later the real time is known
+static int later() {
+  char b[65536];
+  FILE* f = fopen("out/room.bin", "rb");
+  disk["/room.bin"].assign(b, fread(b, 1, sizeof b, f));
+  fclose(f);
+  remove("out/room.bin");
+  canvas.setColorDepth(16);
+  canvas.createSprite(SCREEN_W, SCREEN_H);
+  ms = 1000;
+  apps = {roomApp()};
+  power.ok = true;
+  power.tempC = 24;
+  openApp("room");
+  auto hours = [&](std::vector<float>& v) {
+    v.clear();
+    roomApp()->command("history", "inside 6");
+    for (const char* p = strchr(answer.c_str(), '[') + 1; *p && *p != ']'; p = *p == ',' ? p + 1 : p) { v.push_back(*p == 'n' ? NAN : atof(p)); while (*p && *p != ',' && *p != ']') p++; }
+  };
+  std::vector<float> v;
+  for (int i = 0; i < 1200; i++) pass(Input(), 500);
+  hours(v);
+  check(v.size() == 180 && v[179] == 24 && v[176] == 24 && v[168] > 26, "after a power cut the old curve is still there, right before the new one");
+  wall = 1798680600 + 3600 + 3 * 3600;  // three hours after it was saved
+  for (int i = 0; i < 20; i++) pass(Input(), 500);
+  hours(v);
+  int gap = 0, at = 179;
+  while (at > 0 && !isnan(v[at])) at--;
+  while (at > 0 && isnan(v[at])) at--, gap++;
+  check(gap >= 88 && gap <= 92 && v[at] > 26, "when the clock is set, it moves back by the three hours without power");
+  return bad;
+}
+
+int main(int argc, char** argv) {
+  if (argc > 1) return later();
+  canvas.setColorDepth(16);
+  canvas.createSprite(SCREEN_W, SCREEN_H);
+  static Dummy sound("sound", "Sound", "Level, spectrum, tuner, recorder", Icon::Sound, rgb(74, 222, 128)), clock("clock", "Clock", "Alarms, timers, weather", Icon::Clock, rgb(45, 212, 191)), set("settings", "Settings", "Screen, sound, time, about", Icon::Gear, rgb(148, 163, 184));
+  apps = {roomApp(), &sound, &clock, batteryApp(), &set};
+  for (App* a : apps) a->shelf = TOOLS;
+  setenv("TZ", "CST6CDT,M3.2.0,M11.1.0", 1);
+  tzset();
+  wall = 1798680600 - ms / 1000;  // Dec 30, 2026
+  power.ok = true, power.percent = 72, power.tempC = 30.4f, power.fullMah = 1236, power.leftMah = 890, power.designMah = 1300, power.ma = -124, power.mv = 3910;
+
+  home::enter();
+  for (int i = 0; i < 40; i++) { ms += 33; frame(); }
+  save("home");
+  canvas.fillSprite(col::bg);
+  ui::splash(canvas, 0.6f);
+  save("start");
+  for (App* a : {roomApp(), batteryApp()}) {
+    openApp(a->id);
+    a->command("demo", "1");
+    int pages = 0;
+    sscanf(answer.c_str(), "{\"ok\":true,\"pages\":%d", &pages);
+    for (int n = 1; n <= pages; n++) {
+      a->command("demo", String(n));
+      for (int i = 0; i < 60; i++) { ms += 33; frame(); }
+      save(std::string(a->id) + "_" + (n < 10 ? "0" : "") + std::to_string(n));
+    }
+    Input back;
+    back.back = true;
+    a->loop(back);
+    a->exit();
+  }
+
+  // ---------------------------------------------------------------- the real app, without any sensor: an hour of the warmth in the case
+  App* room = roomApp();
+  openApp("room");
+  for (int i = 0; i < 7200; i++) { power.tempC = 30 + 2 * sinf(i / 900.0f); pass(Input(), 500); }
+  save("real_now");
+  room->command("now", "");
+  puts(answer.c_str());
+  check(answer.find("\"caseC\":") != std::string::npos && answer.find("tempC") == std::string::npos, "says only what it can know");
+  room->command("history", "inside 1");
+  check(std::count(answer.begin(), answer.end(), ',') >= 30 && std::count(answer.begin(), answer.end(), 'n') < 8, "an hour is written down");
+  room->sleeping();
+  check(disk.count("/room.bin") && !disk.count("/room.tmp"), "going to sleep saves it");
+  copyOut();
+  check(!system((std::string(argv[0]) + " later").c_str()), "a new start reads it");
+  printf("the file has %d bytes\n", (int)disk["/room.bin"].size());
+  check(!room->command("bad", ""), "an unknown command is not answered");
+  for (const char* c : {"history", "history x 3", "history temp 900", "correct temp 20", "correct temp", "height 99999", "page 5", "page 99", "zero", "clear"}) {
+    const std::string s = c;
+    const size_t sp = s.find(' ');
+    answer.clear();
+    if (!room->command(s.substr(0, sp), sp == std::string::npos ? String() : String(s.substr(sp + 1)))) continue;  // unknown: the core says so
+    if (answer.rfind("error", 0)) { printf("     %s -> %s\n", c, answer.c_str()); check(false, "a bad command gets an error"); }
+  }
+
+  // ---------------------------------------------------------------- a child with the knob
+  srand(7);
+  for (int i = 0; i < 40000; i++) {
+    Input in;
+    const int r = rand() % 100;
+    if (r < 40) in.turn = rand() % 9 - 4;
+    else if (r < 60) in.click = true;
+    else if (r < 70) in.hold = true;
+    else if (r < 74) in.back = true;
+    if (rand() % 400 == 0) room->command("demo", String(1 + rand() % 13));
+    if (rand() % 900 == 0) power.ok = !power.ok;
+    if (rand() % 900 == 0) power.usb = power.charging = !power.usb;
+    if (rand() % 50 == 0) wall = wall ? 0 : 1798680600;
+    wentHome = false;
+    pass(in, rand() % 60);
+    if (wentHome) openApp(rand() % 3 ? "room" : "battery");
+  }
+  check(true, "40000 random presses");
+  printf(bad ? "%d FAILED\n" : "all good\n", bad);
+  return bad != 0;
+}

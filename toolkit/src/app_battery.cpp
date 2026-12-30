@@ -4,6 +4,7 @@
 #include <esp_private/esp_clk.h>
 #include <time.h>
 #include "apps.h"
+#include "room_core.h"
 
 namespace {
 // One value every 4 minutes for 24 hours, kept in memory that survives sleep and restarts.
@@ -89,8 +90,21 @@ struct BatteryApp : App {
 
   // ---------------------------------------------------------------- words
   const char* state() const { return p().full ? "Full" : p().charging ? "Charging" : p().usb ? "On USB power" : "On battery"; }
-  int minutes() const {  // left, or until full. -1 = cannot say yet
+  // Percent an hour while it is awake on battery, from the hours that are written down. NAN = not enough yet
+  float usual(int slots = SLOTS) const {
+    uint8_t v[SLOTS];
+    const History& h = shown();
+    if (h.magic != MAGIC && !demo) return NAN;
+    for (int i = 0; i < slots; i++) v[i] = h.last + 1 < (uint32_t)(slots - i) ? 255 : h.v[(h.last + SLOTS * 2 - slots + 1 + i) % SLOTS];
+    return room::drain(v, slots, SLOT_S);
+  }
+  int minutes(bool* byHabit = nullptr) const {  // left, or until full. -1 = cannot say yet
     float ma = demo ? p().ma : use;
+    if (!p().usb && (isnan(ma) || ma >= -5 || !p().fullMah)) {  // the chip does not say what it uses now, the last day does
+      const float per = usual();
+      if (byHabit) *byHabit = true;
+      return isnan(per) ? -1 : min(6000.0f, p().percent * 60 / per);
+    }
     if (isnan(ma) || !p().fullMah) return -1;
     if (!p().usb) return ma < -5 ? min<int>(p().leftMah * 60 / -ma, 6000) : -1;
     if (!p().charging || p().full || ma < 20) return -1;
@@ -129,10 +143,11 @@ struct BatteryApp : App {
 
     const int tx = 164;
     ui::text(g, state(), tx, 32, c, 2);
-    int m = minutes();
+    bool habit = false;
+    int m = minutes(&habit);
     if (m >= 0) {
       ui::text(g, "About " + span(m), tx, 53, col::text);
-      ui::text(g, p().usb ? "until it is full" : "left at this pace", tx, 69, col::dim);
+      ui::text(g, p().usb ? "until it is full" : habit ? "left, as on other days" : "left at this pace", tx, 69, col::dim);
     } else {
       ui::text(g, p().full ? "You can unplug it" : p().usb ? "Not charging now" : "Working out how", tx, 53, col::text);
       ui::text(g, p().full ? "any time." : p().usb ? "" : "long it lasts ...", tx, 69, col::dim);
@@ -158,13 +173,7 @@ struct BatteryApp : App {
       g.drawFastHLine(x, gy, w, k == 4 ? col::line : col::panel2);
       if (k % 2 == 0) ui::text(g, String(100 - k * 25), x - 5, gy - 4, col::dim, 0, ui::R);
     }
-    for (int k = 0; k <= 4; k++) {
-      int gx = x + w * k / 4, ago = H[range] * 60 * (4 - k) / 4;
-      String s = "now";
-      if (ago && net::timeValid()) { time_t t = time(nullptr) - ago * 60; struct tm m; localtime_r(&t, &m); char b[8]; snprintf(b, sizeof b, "%d:%02d", m.tm_hour % 12 ? m.tm_hour % 12 : 12, m.tm_min); s = b; }
-      else if (ago) s = ago < 60 ? "-" + String(ago) + " min" : "-" + String(ago / 60.0f, ago % 60 ? 1 : 0) + " h";
-      ui::text(g, s, k == 4 ? x + w : gx, y + h + 5, col::dim, 0, k == 4 ? ui::R : k ? ui::C : ui::L);
-    }
+    ui::timeAxis(g, x, y + h + 5, w, H[range] * 60);
     int px = -1, py = 0, seen = 0, first = -1, lastV = -1;
     bool usb = false, gap = false;
     const History& past = shown();
@@ -196,7 +205,8 @@ struct BatteryApp : App {
     }
     else {
       int d = lastV - first;
-      ui::text(g, d ? String(d > 0 ? "up " : "down ") + String(abs(d)) + "%" : String("steady"), SCREEN_W - 10, 27, d > 0 ? rgb(56, 189, 248) : col::dim, 1, ui::R);
+      const float per = usual(n);
+      ui::text(g, !isnan(per) ? String(per, per < 9.5f ? 1 : 0) + "% an hour" : d ? String(d > 0 ? "up " : "down ") + String(abs(d)) + "%" : String("steady"), SCREEN_W - 10, 27, isnan(per) && d > 0 ? rgb(56, 189, 248) : col::dim, 1, ui::R);
       if (px >= 0) g.fillSmoothCircle(px, py, 3, col::text, col::bg);
     }
     ui::footer(g, "Pages", H[range] == 24 ? "Show 1 hour" : "Show " + String(H[range + 1]) + " hours");
@@ -208,8 +218,8 @@ struct BatteryApp : App {
     ui::gauge(g, 74, 88, 52, 9, h / 100.0f, c, String(h), "% health");
     const int x = 146;
     ui::text(g, healthWord(h), x, 31, c, 2);
-    ui::text(g, "Holds " + String(p().fullMah) + " of", x, 52, col::text);
-    ui::text(g, String(p().designMah) + " mAh when new", x, 68, col::dim, 1);
+    ui::text(g, "Holds " + String(p().fullMah) + " of " + String(p().designMah) + " mAh", x, 52, col::text);
+    ui::text(g, p().cycles > 0 ? "Filled " + String(p().cycles) + (p().cycles == 1 ? " time so far" : " times so far") : String("The second is when new"), x, 68, col::dim, 1);
     // thermometer
     float t = p().tempC;
     uint16_t tc = t < 5 ? rgb(56, 189, 248) : t < 40 ? col::good : t < 50 ? col::warn : col::bad;
@@ -260,6 +270,9 @@ struct BatteryApp : App {
       d["designMah"] = power.designMah;
       d["healthPercent"] = health();
       d["health"] = healthWord(health());
+      if (power.cycles >= 0) d["cycles"] = power.cycles;
+      const float per = usual();
+      if (!isnan(per)) d["percentPerHour"] = serialized(String(per, 1));
     } else if (verb == "history") {
       int hours = args.length() ? args.toInt() : 24, n = hours * 3600 / SLOT_S;
       if (hours < 1 || hours > 24) { cmd::error("history <hours, 1 to 24>"); return true; }
@@ -298,6 +311,7 @@ struct BatteryApp : App {
     fake.tempC = 29.4f;
     fake.fullMah = 1236;
     fake.designMah = 1300;
+    fake.cycles = 41;
     fake.leftMah = fake.fullMah * fake.percent / 100;
     fake.usb = fake.charging = n == 2 || n == 7;
     fake.vbusMv = 5060;

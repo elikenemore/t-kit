@@ -32,18 +32,27 @@ static void shelve(Shelf s, std::initializer_list<App*> list) {
   for (App* a : list) { a->shelf = s; apps.push_back(a); }
 }
 
+static void bootScreen(float part) {
+  static bool first = true;
+  canvas.fillSprite(col::bg);
+  ui::splash(canvas, part);
+  pushCanvas(first);
+  first = false;
+}
+
 void setup() {
   coreBegin();
   shelve(SIGNALS, {rfApp(), sensorsApp(), wifiApp(), bleApp(), irApp(), nfcApp()});
   shelve(CONNECT, {guestApp(), extenderApp(), claudeApp(), linkApp(), smartApp(), createApp(), knobApp()});
-  shelve(TOOLS, {soundApp(), clockApp(), batteryApp(), settingsApp()});
+  shelve(TOOLS, {roomApp(), soundApp(), clockApp(), batteryApp(), settingsApp()});
   shelve(PLAY, {radioApp(), lightApp(), gameApp(), prankApp()});
   scripts::begin();
-  canvas.fillSprite(col::bg);
-  ui::text(canvas, FW_NAME, SCREEN_W / 2, 62, col::text, 3, ui::C);
-  ui::text(canvas, "T-Embed CC1101 multi-tool", SCREEN_W / 2, 92, col::dim, 1, ui::C);
-  pushCanvas(true);
-  for (int i = 0; i < LED_COUNT; i++) { leds::hsv(i, i * 45, 255, 255); leds::show(); delay(45); }
+  for (int i = 0; i < LED_COUNT; i++) {  // the bar on the screen and the ring fill together
+    bootScreen((i + 1.0f) / LED_COUNT);
+    leds::hsv(i, i * 45, 255, 255);
+    leds::show();
+    delay(30);
+  }
   sfx::tone(660, 70, 0.5f);
   sfx::tone(990, 110, 0.5f);
   remote::begin();

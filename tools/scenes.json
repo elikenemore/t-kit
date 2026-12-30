@@ -21,6 +21,7 @@
     {"name": "who", "do": ["open smart", "smart demo 16"], "color": "#b070ff"},
     {"name": "radar", "do": ["open smart", "smart demo 32"], "color": "#b070ff"},
     {"name": "prank", "do": ["open prank", "prank demo 5"], "color": "#a3e635"},
+    {"name": "room", "do": ["open room", "room demo 1"], "color": "#fb9278"},
     {"name": "clock", "do": ["open clock", "clock demo 7"], "color": "#2dd4bf"},
     {"name": "game", "do": ["open game", "game demo 4"], "color": "#7dd3fc"}
   ],

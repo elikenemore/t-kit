@@ -1,0 +1,972 @@
+// Room: temperature, humidity, air pressure, CO2 and light right here, from small sensor boards in the I2C socket, with a week of
+// history and what it means. Without one it still shows how warm it is inside the case. It uses no radio at all.
+#include <LittleFS.h>
+#include <esp_heap_caps.h>
+#include <esp_private/esp_clk.h>
+#include <time.h>
+#include <algorithm>
+#include "apps.h"
+#include "core_internal.h"
+#include "room_chips.h"
+
+namespace {
+using namespace room;
+
+struct I2c : Wires {
+  bool write(uint8_t a, const uint8_t* b, int n) override {
+    Wire.beginTransmission(a);
+    if (n) Wire.write(b, n);
+    return Wire.endTransmission() == 0;
+  }
+  bool read(uint8_t a, uint8_t* b, int n) override {
+    if (Wire.requestFrom((int)a, n) != n) return false;
+    for (int i = 0; i < n; i++) b[i] = Wire.read();
+    return true;
+  }
+  void rest(int ms) override { delay(ms); }
+};
+
+// ================================================================ the history, in PSRAM and in a file
+struct Log {
+  uint32_t magic, size, session, rtcS;  // rtcS: seconds on the clock that goes on while it sleeps, when it was written
+  int64_t epoch;                        // the real time then, 0 = the clock was not set
+  int64_t offSince;                     // see RoomApp
+  uint32_t bootS;
+  Day day;
+  Week week;
+  uint32_t sum;
+  uint32_t check() const {
+    uint32_t h = 2166136261u;
+    for (const uint8_t* p = (const uint8_t*)this; p < (const uint8_t*)&sum; p++) h = (h ^ *p) * 16777619u;
+    return h;
+  }
+};
+constexpr uint32_t MAGIC = 0x526F6F31;
+RTC_NOINIT_ATTR uint32_t session, sessionNot;  // survives sleep and restarts, not a power cut. That is how to tell whether the clock kept going
+uint32_t rtcS() { return esp_clk_rtc_time() / 1000000; }
+
+constexpr uint16_t WATER = rgb(96, 165, 250), SKY = rgb(167, 139, 250), LEAF = rgb(52, 211, 153), SUN = rgb(250, 204, 21), WARM = rgb(251, 146, 120);
+
+struct RoomApp : App {
+  RoomApp() : App("room", "Room", "Temperature, air and pressure here", Icon::Home, WARM), chips(wire) {}
+  enum Page : uint8_t { NOW, GRAPH, COMFORT, OUTLOOK, HEIGHT, PLUGS, PAGES, OPTIONS, EDIT, WIPE } page = NOW;
+  enum Opt : uint8_t { UNITS, TEMP_FIX, HUMID_FIX, HIGH_UP, FROM_CASE, NUDGE, CLEAR };
+
+  I2c wire;
+  Chips chips;
+  Log* log = nullptr;     // the real one
+  Log* fakeLog = nullptr; // invented, for pictures
+  bool tried = false;
+  float val[CHANNELS] = {NAN, NAN, NAN, NAN, NAN, NAN};  // smoothed and corrected: what is shown and written down
+  Smooth soft[CHANNELS], quick;
+  uint32_t readAt = 0, noteAt = 0, savedAt = 0, streamAt = 0, nudgedAt = 0;
+  bool dirty = false;
+  // It had no power for a time that nobody knows until the clock is set again: since when, and rtcS() when it came back
+  int64_t offSince = 0;
+  uint32_t bootS = 0;
+  // kept
+  bool metric = false, nudge = true;
+  float tempFix = 0, humidFix = 0, metres = NAN, caseFix = NAN;
+  // on the screen
+  Ch what = TEMP;
+  int span = 2;
+  float shown = NAN;
+  float zero = NAN, lift = NAN;
+  ui::Trace steps;
+  Weather sky;
+  uint32_t skyAt = 0;
+  ui::List opts;
+  std::vector<uint8_t> optIds;
+  Opt editing = UNITS;
+  float editV = 0;
+  int stream = 0;         // seconds, 0 = off
+  int demo = 0;
+
+  const Log* L() const { return fakeLog ? fakeLog : log; }
+  bool has(Ch c) const { return !isnan(val[c]); }
+  bool addOn() const { return demo ? demo != 2 && demo != 9 && demo != 12 : chips.count() > 0; }
+  bool guessed() const { return !addOn() && has(TEMP); }  // worked out from the warmth in the case
+  bool searching() const { return demo ? demo == 12 : !chips.looked; }
+
+  // ---------------------------------------------------------------- units and words
+  float conv(Ch c, float v) const {
+    if (metric) return v;
+    return c == TEMP || c == INSIDE ? v * 1.8f + 32 : c == PRESS ? v / 33.8639f : v;
+  }
+  const char* unit(Ch c) const {
+    static const char* const US[] = {"F", "%", "inHg", "ppm", "lux", "F"}, *const SI[] = {"C", "%", "hPa", "ppm", "lux", "C"};
+    return (metric ? SI : US)[c];
+  }
+  int digits(Ch c) const { return c == TEMP || c == INSIDE ? 1 : c == PRESS ? metric ? 1 : 2 : 0; }
+  String num(Ch c, float v) const {
+    if (isnan(v)) return "--";
+    String s(conv(c, v), digits(c));
+    return s == "-0.0" ? String("0.0") : s;
+  }
+  static const char* nameOf(Ch c) {
+    static const char* const N[] = {"Temperature", "Humidity", "Air pressure", "CO2 in the air", "Light", "Inside the case"};
+    return N[c];
+  }
+  static const char* idOf(Ch c) {
+    static const char* const N[] = {"temp", "humidity", "pressure", "co2", "light", "inside"};
+    return N[c];
+  }
+  static uint16_t tempColor(float c) {
+    static const struct { float c; uint16_t to; } S[] = {{5, rgb(129, 140, 248)}, {15, rgb(56, 189, 248)}, {20, rgb(45, 212, 191)}, {24, rgb(74, 222, 128)}, {28, rgb(250, 204, 21)}, {34, rgb(248, 113, 90)}};
+    if (isnan(c)) return col::text;
+    int i = 0;
+    while (i < 4 && c > S[i + 1].c) i++;
+    return ui::blend(S[i].to, S[i + 1].to, 255 * constrain((c - S[i].c) / (S[i + 1].c - S[i].c), 0.0f, 1.0f));
+  }
+  uint16_t colorOf(Ch c) const {
+    switch (c) {
+      case TEMP: case INSIDE: return tempColor(val[c]);
+      case HUMID: return WATER;
+      case PRESS: return SKY;
+      case CO2: { const Mood m = freshness(val[CO2]).mood; return m == BAD ? col::bad : m == NOTE ? col::warn : LEAF; }
+      default: return SUN;
+    }
+  }
+  static uint16_t moodColor(Mood m) { return m == BAD ? col::bad : m == NOTE ? col::warn : col::good; }
+  float sea() const { return isnan(metres) ? NAN : seaLevel(val[PRESS], val[TEMP], metres); }
+
+  // ---------------------------------------------------------------- pages
+  bool can(Page p) const {
+    switch (p) {
+      case COMFORT: return has(TEMP) && has(HUMID);
+      case OUTLOOK: case HEIGHT: return has(PRESS);
+      default: return p < PAGES;
+    }
+  }
+  void turnPage(int by) {
+    const int dir = by > 0 ? 1 : -1;
+    int p = page;
+    for (int k = abs(by); k; k--) {
+      int q = p + dir;
+      while (q >= 0 && q < PAGES && !can((Page)q)) q += dir;
+      if (q < 0 || q >= PAGES) break;
+      p = q;
+    }
+    if (p != page) { page = (Page)p; sfx::tick(); }
+  }
+  void nextChannel() {
+    for (int i = 0; i < CHANNELS; i++) {
+      what = (Ch)((what + 1) % CHANNELS);
+      if (has(what)) return;
+    }
+  }
+
+  // ---------------------------------------------------------------- keeping it
+  void loadOptions() {
+    JsonDocument j;
+    if (!store::load("/room.json", j)) return;
+    metric = j["metric"] | false;
+    nudge = j["nudge"] | true;
+    tempFix = constrain(j["temp"] | 0.0f, -15.0f, 15.0f);
+    humidFix = constrain(j["humidity"] | 0.0f, -30.0f, 30.0f);
+    metres = j["metres"] | NAN;
+    caseFix = j["case"] | NAN;
+  }
+  void saveOptions() {
+    if (demo) return;
+    JsonDocument j;
+    j["metric"] = metric;
+    j["nudge"] = nudge;
+    j["temp"] = tempFix;
+    j["humidity"] = humidFix;
+    if (!isnan(metres)) j["metres"] = metres;
+    if (!isnan(caseFix)) j["case"] = caseFix;
+    if (!store::save("/room.json", j)) ui::toast("Could not save", col::bad);
+  }
+  bool ready() {
+    if (log) return true;
+    if (tried) return false;
+    tried = true;
+    loadOptions();
+    log = (Log*)heap_caps_malloc(sizeof(Log), MALLOC_CAP_SPIRAM);
+    if (!log) return false;
+    if (session != ~sessionNot || !session) { session = esp_random() | 1; sessionNot = ~session; }
+    const uint32_t now = rtcS();
+    bootS = now;
+    savedAt = millis();
+    File f = LittleFS.exists("/room.bin") ? LittleFS.open("/room.bin", "r") : File();
+    const bool good = f && f.size() == sizeof(Log) && f.read((uint8_t*)log, sizeof(Log)) == sizeof(Log) && log->magic == MAGIC && log->size == sizeof(Log) && log->sum == log->check();
+    if (f) f.close();
+    if (!good) { log->day.clear(now); log->week.clear(now); return true; }
+    uint32_t gap = 0;
+    if (log->session == session && now >= log->rtcS) { gap = now - log->rtcS; offSince = log->offSince; bootS = log->bootS; }
+    else if (log->epoch && net::timeValid() && time(nullptr) >= log->epoch) gap = time(nullptr) - log->epoch;
+    else offSince = log->epoch;  // it had no power. How long shows as soon as the clock is set
+    log->day.shift(max<uint32_t>(1, gap / Day::S));
+    log->week.shift(max<uint32_t>(1, gap / Week::S));
+    log->day.begin(now / Day::S);
+    log->week.begin(now / Week::S);
+    return true;
+  }
+  void placeOld() {  // the clock is set now: what was measured before the power cut moves to where it belongs
+    if (!offSince || !net::timeValid()) return;
+    const uint32_t now = rtcS();
+    const int64_t off = (int64_t)time(nullptr) - (now - bootS) - offSince;
+    offSince = 0;
+    if (off <= 0) return;
+    auto place = [&](auto& t) {
+      const uint32_t k = min<int64_t>(off / t.S, t.N);
+      if (k > 1) t.openGap(t.slot - bootS / t.S + 1, k - 1);
+    };
+    place(log->day);
+    place(log->week);
+    dirty = true;
+  }
+  bool save() {
+    if (!log || !dirty) return true;
+    dirty = false;
+    savedAt = millis();
+    log->magic = MAGIC;
+    log->size = sizeof(Log);
+    log->session = session;
+    log->rtcS = rtcS();
+    log->offSince = offSince;
+    log->bootS = bootS;
+    log->epoch = net::timeValid() ? time(nullptr) : 0;
+    log->sum = log->check();
+    File f = LittleFS.open("/room.tmp", "w");
+    if (!f) return false;
+    const size_t n = f.write((const uint8_t*)log, sizeof(Log));
+    f.close();
+    if (n != sizeof(Log)) { LittleFS.remove("/room.tmp"); return false; }
+    return LittleFS.rename("/room.tmp", "/room.bin");
+  }
+  // Writing to the flash stops everything for a moment, which the other apps must not feel
+  static bool calm() {
+    const App* a = currentApp();
+    return !a || !strcmp(a->id, "room") || !strcmp(a->id, "battery") || !strcmp(a->id, "settings");
+  }
+  void sleeping() override { chips.sleep(); save(); }
+
+  // ---------------------------------------------------------------- measuring
+  void read(uint32_t now) {
+    float x[CHANNELS];
+    chips.best(now, x);
+    x[INSIDE] = power.ok ? power.tempC : NAN;
+    if (isnan(x[TEMP]) && !isnan(caseFix) && !isnan(x[INSIDE]) && !power.charging) x[TEMP] = x[INSIDE] + caseFix;
+    else if (!isnan(x[TEMP]) && tempFix) {
+      // The same water in the air means another humidity when the real temperature is another one
+      if (!isnan(x[HUMID])) x[HUMID] = humidAt(x[HUMID], x[TEMP], x[TEMP] + tempFix);
+      x[TEMP] += tempFix;
+    }
+    if (!isnan(x[HUMID])) x[HUMID] = constrain(x[HUMID] + humidFix, 0.0f, 100.0f);
+    static const float TAU[] = {12, 12, 15, 20, 3, 30}, JUMP[] = {1.5f, 6, 1.5f, 250, 60, 3};
+    for (int c = 0; c < CHANNELS; c++) {
+      if (isnan(x[c])) { val[c] = NAN; soft[c].clear(); }
+      else val[c] = soft[c].add(x[c], now, TAU[c], c == LIGHT ? max(JUMP[c], soft[c].v * 0.3f) : JUMP[c]);
+    }
+    const float p = isnan(x[PRESS]) ? NAN : quick.add(x[PRESS], now, 1.5f, 0.6f);
+    if (isnan(p)) { quick.clear(); lift = zero = NAN; steps.clear(); }
+    else {
+      if (isnan(zero)) zero = p;
+      lift = climbed(zero, p, val[TEMP]);
+      if (page == HEIGHT && isOpen(this)) steps.push(lift);
+    }
+  }
+  void background() override {
+    const uint32_t now = millis();
+    if (stream && !demo && now - streamAt >= stream * 1000u) tell(now);
+    if (demo || !ready()) return;
+    const App* a = currentApp();
+    if (a && !strcmp(a->id, "nfc")) return;  // the wires belong to the tag reader for now
+    const bool open = a == this;
+    chips.every = open ? page == HEIGHT ? 700 : 2000 : 10000;
+    const bool fresh = chips.poll(now);
+    if (fresh || now - readAt >= (open ? 2000u : 10000u)) { readAt = now; read(now); }
+    if (now - noteAt >= 5000) {
+      noteAt = now;
+      placeOld();
+      const uint32_t s = rtcS();
+      log->day.add(s, val);
+      log->week.add(s, val);
+      dirty = true;
+      if (nudge && has(CO2) && val[CO2] > 1500 && (!nudgedAt || now - nudgedAt > 3600000)) {
+        nudgedAt = now | 1;
+        ui::toast("Stuffy in here. Open a window?", col::warn, 5000);
+      }
+      if (now - savedAt > 1200000 && calm()) save();  // every 20 minutes
+    }
+  }
+  const Weather& weatherNow() {
+    if (!skyAt || millis() - skyAt > 10000) { skyAt = millis() | 1; sky = weather(L()->day); }
+    return sky;
+  }
+
+  // ---------------------------------------------------------------- the knob
+  void enter() override {
+    if (demo) return;
+    page = NOW;
+    skyAt = 0;
+    shown = NAN;
+    if (!has(what)) nextChannel();
+    for (auto& c : chips.chip) if (c.goodAt && (int32_t)(c.at - millis()) > 2000) c.at = millis();  // a new reading at once
+  }
+  void exit() override {
+    endDemo();
+    if (page >= OPTIONS) page = NOW;
+    save();
+    leds::off();
+  }
+  int fps() override { return page == OPTIONS || page == EDIT || searching() ? 25 : 15; }
+
+  void loop(const Input& in) override {
+    if (demo && in.any()) { endDemo(); return; }
+    if (page < PAGES) {
+      if (in.back) { goHome(); return; }
+      if (in.turn) turnPage(in.turn);
+      if (!can(page)) page = NOW;  // the sensor was unplugged
+      if (in.hold) {
+        if (page == GRAPH) { nextChannel(); sfx::tick(); }
+        else { openOptions(); sfx::tick(); }
+      }
+      if (in.click) switch (page) {
+        case NOW: case COMFORT: metric = !metric; shown = NAN; saveOptions(); sfx::tick(); break;
+        case GRAPH: span = (span + 1) % 4; sfx::tick(); break;
+        case HEIGHT: zero = quick.v; lift = 0; steps.clear(); sfx::ok(); break;
+        case PLUGS: openOptions(); sfx::tick(); break;
+        default: break;
+      }
+      ring();
+      return;
+    }
+    if (page == OPTIONS) {
+      if (in.back) { page = NOW; return; }
+      const int c = opts.handle(in);
+      if (c >= 0) choose((Opt)optIds[c]);
+      return;
+    }
+    if (page == WIPE) {
+      if (in.back) openOptions();
+      else if (in.click) { wipe(); openOptions(); sfx::ok(); ui::toast("The history starts again"); }
+      return;
+    }
+    // EDIT
+    if (in.turn) { editV += in.turn * editStep(); clampEdit(); sfx::tick(); }
+    if (in.back) { sfx::tick(); openOptions(); }
+    else if (in.hold) { forgetEdit(); sfx::ok(); openOptions(); }
+    else if (in.click) { keepEdit(); sfx::ok(); openOptions(); }
+  }
+  void ring() {  // the lights glow softly in the color of the air
+    static uint32_t at = 0;
+    static uint16_t was = 0;
+    const uint16_t c = has(CO2) && freshness(val[CO2]).mood != FINE ? colorOf(CO2) : has(TEMP) ? tempColor(val[TEMP]) : color;
+    if (c == was && millis() - at < 2000) return;
+    was = c;
+    at = millis();
+    leds::fill565(c, 70);
+    leds::show();
+  }
+
+  // ---------------------------------------------------------------- options
+  static String plus(float v, int digits, const char* unit) { return fabsf(v) < 0.05f ? String("exact") : String(v > 0 ? "+" : "") + String(v, digits) + " " + unit; }
+  void openOptions() {
+    page = OPTIONS;
+    const int keep = opts.sel;
+    opts.clear();
+    optIds.clear();
+    auto add = [&](Opt o, const char* label, const String& v) { opts.add(label, v); optIds.push_back(o); };
+    add(UNITS, "Units", metric ? "C and hPa" : "F and inches");
+    if (addOn() && has(TEMP)) add(TEMP_FIX, "Correct the temperature", plus(metric ? tempFix : tempFix * 1.8f, 1, metric ? "C" : "F"));
+    if (has(HUMID)) add(HUMID_FIX, "Correct the humidity", plus(humidFix, 0, "%"));
+    if (has(PRESS)) add(HIGH_UP, "Height of this place", isnan(metres) ? String("not set") : tall(metres));
+    if (!addOn()) add(FROM_CASE, "Guess the room", isnan(caseFix) ? "off" : "on");
+    if (has(CO2)) add(NUDGE, "Say when it is stuffy", nudge ? "on" : "off");
+    add(CLEAR, "Start the history again", "");
+    opts.sel = constrain(keep, 0, (int)optIds.size() - 1);
+  }
+  String tall(float m) const { return String(lroundf(metric ? m : m * 3.28084f)) + (metric ? " m" : " ft"); }
+  void choose(Opt o) {
+    sfx::tick();
+    if (o == UNITS) { metric = !metric; saveOptions(); openOptions(); return; }
+    if (o == NUDGE) { nudge = !nudge; saveOptions(); openOptions(); return; }
+    if (o == CLEAR) { page = WIPE; return; }
+    editing = o;
+    editV = o == TEMP_FIX ? conv(TEMP, val[TEMP]) : o == HUMID_FIX ? val[HUMID] : o == HIGH_UP ? isnan(metres) ? 0 : metric ? metres : metres * 3.28084f
+            : has(TEMP) ? conv(TEMP, val[TEMP]) : conv(TEMP, 21);
+    if (o != HIGH_UP && isnan(editV)) return;
+    if (o == TEMP_FIX || o == FROM_CASE) editV = roundf(editV * 2) / 2;
+    else editV = roundf(editV);
+    page = EDIT;
+  }
+  float editStep() const { return editing == HIGH_UP ? metric ? 10 : 50 : editing == HUMID_FIX ? 1 : 0.5f; }
+  void clampEdit() {
+    if (editing == HIGH_UP) editV = constrain(editV, metric ? -400.0f : -1300.0f, metric ? 5000.0f : 16500.0f);
+    else if (editing == HUMID_FIX) editV = constrain(editV, 0.0f, 100.0f);
+    else editV = constrain(editV, conv(TEMP, -20), conv(TEMP, 50));
+  }
+  float editC() const { return metric ? editV : (editV - 32) / 1.8f; }
+  void keepEdit() {
+    if (demo) return;
+    if (editing == TEMP_FIX && has(TEMP)) { tempFix = constrain(tempFix + editC() - val[TEMP], -15.0f, 15.0f); soft[TEMP].clear(); soft[HUMID].clear(); }
+    if (editing == HUMID_FIX && has(HUMID)) { humidFix = constrain(humidFix + editV - val[HUMID], -30.0f, 30.0f); soft[HUMID].clear(); }
+    if (editing == HIGH_UP) metres = metric ? editV : editV / 3.28084f;
+    if (editing == FROM_CASE && has(INSIDE)) { caseFix = constrain(editC() - val[INSIDE], -30.0f, 15.0f); soft[TEMP].clear(); }
+    saveOptions();
+    readAt = 0;
+  }
+  void forgetEdit() {
+    if (demo) return;
+    if (editing == TEMP_FIX) tempFix = 0, soft[TEMP].clear(), soft[HUMID].clear();
+    if (editing == HUMID_FIX) humidFix = 0, soft[HUMID].clear();
+    if (editing == HIGH_UP) metres = NAN;
+    if (editing == FROM_CASE) caseFix = NAN;
+    saveOptions();
+    readAt = 0;
+  }
+  void wipe() {
+    if (demo || !log) return;
+    log->day.clear(rtcS());
+    log->week.clear(rtcS());
+    offSince = 0;
+    skyAt = 0;
+    dirty = true;
+    save();
+  }
+
+  // ---------------------------------------------------------------- drawing
+  static int large(TFT_eSprite& g, const String& s, int x, int y, uint16_t c) {  // 48 px in the round font, 0-9 . - only
+    g.setTextFont(6);
+    g.setTextColor(c);
+    const int w = g.drawString(s, x, y);
+    g.setTextFont(2);
+    return w;
+  }
+  void dots(TFT_eSprite& g) const {
+    int n = 0, me = 0;
+    for (int p = 0; p < PAGES; p++) if (can((Page)p)) { if (p == page) me = n; n++; }
+    for (int i = 0; i < n; i++) g.fillSmoothCircle(SCREEN_W / 2 - (n - 1) * 5 + i * 10, 147, i == me ? 3 : 2, i == me ? color : col::line, col::bg);
+  }
+  static void arrow(TFT_eSprite& g, int cx, int cy, int s, float up, uint16_t c) {  // up: -1 straight down, 0 level, 1 up
+    const float a = constrain(up, -1.0f, 1.0f) * PI / 2.4f, x = cosf(a), y = -sinf(a);
+    const float tx = cx + x * s, ty = cy + y * s;
+    g.drawWideLine(cx - x * s, cy - y * s, tx, ty, 3, c);
+    for (float b : {2.5f, -2.5f}) g.drawWideLine(tx, ty, tx + (x * cosf(b) - y * sinf(b)) * s * 0.8f, ty + (x * sinf(b) + y * cosf(b)) * s * 0.8f, 3, c);
+  }
+  void spark(TFT_eSprite& g, Ch c, int x, int y, int w, int h, uint16_t color, uint16_t bg) const {  // three hours, small
+    constexpr int N = 90;
+    const Range r = range(L()->day, c, N);
+    if (r.n < 2) return;
+    static const float LEAST[] = {1, 4, 1, 100, 50, 1};
+    const float pad = max(0.0f, LEAST[c] - (r.hi - r.lo)) / 2, lo = r.lo - pad, hi = r.hi + pad;
+    int px = -1, py = 0;
+    for (int a = N - 1; a >= 0; a--) {
+      const float v = L()->day.at(c, a);
+      if (isnan(v)) continue;
+      const int cx = x + (w - 1) * (N - 1 - a) / (N - 1), cy = y + h - 1 - (int)((h - 1) * (v - lo) / (hi - lo));
+      for (int q = px < 0 ? cx : px + 1; q <= cx; q++) {
+        const int qy = px < 0 ? cy : py + (cy - py) * (q - px) / (cx - px);
+        g.drawFastVLine(q, qy, y + h - qy, ui::blend(bg, color, 60));
+        g.drawFastVLine(q, qy, 2, ui::blend(bg, color, 200));
+      }
+      px = cx, py = cy;
+    }
+  }
+  void tile(TFT_eSprite& g, int x, int y, int w, int h, Ch c) const {
+    const uint16_t k = colorOf(c);
+    g.fillRoundRect(x, y, w, h, 6, col::panel);
+    static const char* const SHORT[] = {"TEMPERATURE", "HUMIDITY", "PRESSURE", "CO2", "LIGHT", "IN THE CASE"};
+    ui::text(g, SHORT[c], x + 7, y + 5, col::dim, 0);
+    String s = c == PRESS && metric ? String(lroundf(val[c])) : c == LIGHT && val[c] >= 10000 ? String(val[c] / 1000, 0) + "k" : num(c, val[c]);
+    const int vw = ui::text(g, s, x + 7, y + 15, col::text, 3);
+    if (x + 12 + vw + ui::textW(g, unit(c), 0) < x + w - 3) ui::text(g, unit(c), x + 10 + vw, y + 28, col::dim, 0);
+    if (h >= 50) spark(g, c, x + 5, y + 40, w - 10, h - 44, k, col::panel);
+  }
+  void nowDraw(TFT_eSprite& g) {
+    const Ch main = has(TEMP) ? TEMP : INSIDE;
+    const bool alone = !addOn();
+    if (!has(main)) {
+      if (searching()) return ui::loading(g, "Looking for sensors", "This takes a second", color);
+      bool some = false;
+      for (int c = 0; c < INSIDE; c++) some |= has((Ch)c);
+      if (!some) return chips.count() ? ui::loading(g, "Measuring for the first time", "A CO2 sensor needs ten seconds for it", color) : ui::message(g, "No readings yet", "The battery chip does not answer.\nTurn on for how to plug in a sensor.", col::warn);
+    }
+    // the big number
+    const float v = val[main];
+    if (!isnan(v)) {
+      if (isnan(shown)) shown = v;
+      ui::ease(shown, v, 400);
+      const uint16_t c = colorOf(main);
+      const int w = large(g, num(main, shown), 10, 34, c);
+      g.drawCircle(18 + w, 39, 3, col::dim);
+      g.drawCircle(18 + w, 39, 2, col::dim);
+      ui::text(g, unit(main), 25 + w, 36, col::dim, 2);
+      const float per = slope(L()->day, main, 30);
+      if (!isnan(per) && fabsf(per) > 0.4f) arrow(g, 26 + w, 66, 7, per / 3, c);
+    }
+    const Say s = comfort(has(TEMP) && !guessed() ? val[TEMP] : NAN, val[HUMID]);
+    if (guessed()) {
+      ui::text(g, "About", 10, 84, col::text, 2);
+      ui::text(g, "Guessed from the", 10, 104, col::dim);
+      ui::text(g, "warmth in the case", 10, 121, col::dim);
+    } else if (main == INSIDE && !isnan(v)) {
+      ui::text(g, "Inside the case", 10, 84, col::text, 2);
+      ui::text(g, "Warmer than the", 10, 104, col::dim);
+      ui::text(g, "room around it", 10, 121, col::dim);
+    } else if (*s.word) {
+      ui::text(g, s.word, 10, 84, moodColor(s.mood), 2);
+      ui::paragraph(g, s.why, 10, 104, 142, 2, col::dim);
+    }
+    // the rest
+    const int x = 164, y = 28, w = SCREEN_W - x - 6, h = 112;
+    if (alone) {
+      if (searching()) {
+        g.fillRoundRect(x, y, w, h, 6, col::panel);
+        ui::spinner(g, x + w / 2, y + 40, 13, color);
+        ui::text(g, "Looking for sensors", x + w / 2, y + 76, col::dim, 1, ui::C);
+        return;
+      }
+      g.fillRoundRect(x, y, w, h, 6, col::panel);
+      ui::icon(g, Icon::Plus, x + w / 2, y + 22, 22, color, col::panel);
+      ui::text(g, "Plug in a sensor", x + w / 2, y + 42, col::text, 1, ui::C);
+      ui::text(g, "for humidity, air", x + w / 2, y + 63, col::dim, 1, ui::C);
+      ui::text(g, "pressure or CO2", x + w / 2, y + 80, col::dim, 1, ui::C);
+      return;
+    }
+    Ch list[4];
+    int n = 0;
+    for (Ch c : {HUMID, CO2, PRESS, LIGHT, INSIDE}) if (n < 4 && has(c) && c != main) list[n++] = c;
+    if (n == 3) n = has(INSIDE) && list[2] == INSIDE ? 2 : 3;  // the case is the least interesting
+    const int cols = n > 2 ? 2 : 1, rows = n > 1 ? 2 : 1, cw = (w - (cols - 1) * 6) / cols, ch = (h - (rows - 1) * 6) / rows;
+    for (int i = 0; i < n; i++) tile(g, x + i % cols * (cw + 6), y + i / cols * (ch + 6), n == 3 && i == 2 ? w : cw, ch, list[i]);
+  }
+
+  static int minutesOf(int s) { static const int M[] = {60, 360, 1440, 10080}; return M[s]; }
+  static const char* spanName(int s) { static const char* const N[] = {"1 hour", "6 hours", "24 hours", "7 days"}; return N[s]; }
+  void graphDraw(TFT_eSprite& g) {
+    if (!has(what)) nextChannel();
+    const bool wide = span == 3;
+    const int n = wide ? Week::N : minutesOf(span) * 60 / Day::S;
+    const Log& l = *L();
+    const uint16_t c = colorOf(what);
+    const Range r = wide ? range(l.week, what, n) : range(l.day, what, n);
+    const int tw = ui::text(g, nameOf(what), 10, 28, col::text, 2);
+    ui::text(g, num(what, val[what]) + " " + unit(what), 18 + tw, 29, c);
+    if (r.n > 1) {
+      const String lo = num(what, r.lo), hi = num(what, r.hi);
+      ui::text(g, lo + " to " + hi, SCREEN_W - 10, 29, col::dim, 1, ui::R);
+    }
+    static const float LEAST[] = {2, 6, 2, 200, 40, 2}, LEAST_US[] = {3.6f, 6, 0.06f, 200, 40, 3.6f};
+    const float least = (metric ? LEAST : LEAST_US)[what];
+    const int digits = what == PRESS && !metric ? 2 : least < 4 && r.n && conv(what, r.hi) - conv(what, r.lo) < 4 ? 1 : 0;
+    const int x = what == PRESS || what == LIGHT || what == CO2 ? 40 : 32;
+    ui::chart(g, x, 50, SCREEN_W - x - 12, 74, n, [&](int i) { const float v = wide ? l.week.at(what, n - 1 - i) : l.day.at(what, n - 1 - i); return isnan(v) ? NAN : conv(what, v); }, c, minutesOf(span), least, digits);
+    if (r.n < 2) {
+      g.fillRect(x + 20, 66, SCREEN_W - x - 52, 38, col::bg);
+      ui::text(g, "Just started writing it down.", x + (SCREEN_W - x - 12) / 2, 68, col::text, 1, ui::C);
+      ui::text(g, "The curve grows from here.", x + (SCREEN_W - x - 12) / 2, 86, col::dim, 1, ui::C);
+    }
+  }
+
+  void comfortDraw(TFT_eSprite& g) {
+    // Every temperature with every humidity: green is where people feel well
+    constexpr int X = 30, Y = 30, W = 152, H = 96, CELL = 4;
+    constexpr float T0 = 12, T1 = 34;
+    static uint8_t mood[W / CELL * (H / CELL)];
+    static bool made = false;
+    if (!made) {
+      made = true;
+      for (int j = 0; j < H / CELL; j++) for (int i = 0; i < W / CELL; i++) {
+        const Say s = comfort(T0 + (T1 - T0) * (i + 0.5f) * CELL / W, 100 - 100.0f * (j + 0.5f) * CELL / H);
+        mood[j * (W / CELL) + i] = !strcmp(s.word, "Comfortable") ? 3 : s.mood;
+      }
+    }
+    static const uint16_t SHADE[] = {ui::blend(col::bg, col::good, 45), ui::blend(col::bg, col::warn, 40), ui::blend(col::bg, col::bad, 45), ui::blend(col::bg, col::good, 110)};
+    for (int j = 0; j < H / CELL; j++) for (int i = 0; i < W / CELL;) {  // whole runs at once
+      int k = i;
+      const uint8_t m = mood[j * (W / CELL) + i];
+      while (k < W / CELL && mood[j * (W / CELL) + k] == m) k++;
+      g.fillRect(X + i * CELL, Y + j * CELL, (k - i) * CELL, CELL, SHADE[m]);
+      i = k;
+    }
+    g.drawRect(X - 1, Y - 1, W + 2, H + 2, col::line);
+    for (int h : {20, 50, 80}) ui::text(g, String(h) + "%", X - 4, Y + H - H * h / 100 - 4, col::dim, 0, ui::R);
+    for (int t : {15, 20, 25, 30}) ui::text(g, String(lroundf(conv(TEMP, t))), X + (int)(W * (t - T0) / (T1 - T0)), Y + H + 5, col::dim, 0, ui::C);
+    auto spot = [&](float t, float h, int& x, int& y) {
+      x = X + constrain((int)(W * (t - T0) / (T1 - T0)), 3, W - 4);
+      y = Y + H - constrain((int)(H * h / 100), 3, H - 4);
+    };
+    int x, y;
+    for (int a = 180; a > 0; a -= 6) {  // where it came from: six hours
+      const float t = L()->day.at(TEMP, a), h = L()->day.at(HUMID, a);
+      if (isnan(t) || isnan(h)) continue;
+      spot(t, h, x, y);
+      g.fillCircle(x, y, 1, ui::blend(col::panel2, col::text, 220 - a));
+    }
+    spot(val[TEMP], val[HUMID], x, y);
+    g.fillSmoothCircle(x, y, 5, col::bg);
+    g.fillSmoothCircle(x, y, 4, col::text);
+
+    const Say s = comfort(val[TEMP], val[HUMID]);
+    const int tx = 194;
+    ui::text(g, s.word, tx, 30, moodColor(s.mood), 2);
+    auto row = [&](int y, const char* k, const String& v) { ui::text(g, k, tx, y, col::dim); ui::text(g, v, SCREEN_W - 10, y, col::text, 1, ui::R); };
+    row(51, "Feels like", num(TEMP, feelsLike(val[TEMP], val[HUMID])) + " " + unit(TEMP));
+    row(68, "Dew point", num(TEMP, dewPoint(val[TEMP], val[HUMID])) + " " + unit(TEMP));
+    row(85, "Water", String(waterGrams(val[TEMP], val[HUMID]), 1) + " g/m3");
+    if (has(CO2)) {
+      const Say f = freshness(val[CO2]);
+      row(102, "Humidity", num(HUMID, val[HUMID]) + " %");
+      ui::text(g, "Air", tx, 119, col::dim);
+      ui::text(g, f.word, SCREEN_W - 10, 119, f.mood == FINE ? col::good : moodColor(f.mood), 1, ui::R);
+    } else {
+      const Range r = range(L()->day, HUMID, Day::N);
+      row(102, "Humidity", num(HUMID, val[HUMID]) + " %");
+      if (r.n > 60) row(119, "24 hours", String(lroundf(r.lo)) + " to " + String(lroundf(r.hi)) + " %");
+    }
+  }
+
+  void outlookDraw(TFT_eSprite& g) {
+    const Weather& w = weatherNow();
+    const float level = sea(), p = isnan(level) ? val[PRESS] : level;
+    const Say s = outlook(w.change, level);
+    // the dial. Without the height of this place it is centred on what is measured
+    const float mid = isnan(level) ? roundf(val[PRESS] / 5) * 5 : 1013, part = constrain((p - mid) / 60 + 0.5f, 0.0f, 1.0f);
+    const int cx = 66, cy = 84, r = 50;
+    for (int k = 0; k < 27; k++) {
+      const int from = 45 + k * 10;
+      const float f = k / 26.0f;
+      g.drawArc(cx, cy, r, r - 8, from, from + 8, f <= part ? ui::blend(rgb(96, 165, 250), rgb(250, 204, 21), 255 * f) : col::panel2, col::bg);
+    }
+    const float a = (45 + 270 * part) * DEG_TO_RAD;
+    g.drawWideLine(cx - sinf(a) * 28, cy + cosf(a) * 28, cx - sinf(a) * 40, cy + cosf(a) * 40, 4, col::text);
+    ui::text(g, metric ? String(lroundf(p)) : num(PRESS, p), cx, cy - 13, col::text, 3, ui::C);
+    ui::text(g, unit(PRESS), cx, cy + 10, col::dim, 1, ui::C);
+    ui::text(g, isnan(level) ? "measured here" : "at sea level", cx, cy + 40, col::dim, 0, ui::C);
+    const int tx = 132;
+    if (isnan(w.change)) {
+      ui::text(g, "Still watching the air", tx, 34, col::text, 2);
+      ui::text(g, "The outlook needs about an", tx, 56, col::dim);
+      ui::text(g, "hour of air pressure.", tx, 73, col::dim);
+      ui::bar(g, tx, 98, SCREEN_W - tx - 12, 8, w.minutes / 50.0f, color);
+      ui::text(g, String(min(w.minutes, 50)) + " of 50 minutes", tx, 112, col::dim);
+      return;
+    }
+    ui::text(g, ui::fit(g, s.word, SCREEN_W - tx - 6, 2), tx, 30, moodColor(s.mood), 2);
+    arrow(g, tx + 10, 62, 9, w.change / 5, SKY);
+    ui::text(g, s.why, tx + 28, 49, col::text);
+    const float ch = metric ? w.change : w.change / 33.8639f;
+    ui::text(g, String(ch > 0 ? "+" : "") + String(ch, metric ? 1 : 2) + " " + unit(PRESS) + " in 3 hours", tx + 28, 66, col::dim);
+    // the last 24 hours, one bar for each
+    const int bx = tx, bw = SCREEN_W - tx - 12, by = 90, bh = 36;
+    const Range all = range(L()->day, PRESS, Day::N);
+    const float lo = all.lo - 0.5f, hi = max(all.hi, all.lo + 3) + 0.3f;
+    for (int k = 0; k < 24; k++) {
+      float sum = 0;
+      int n = 0;
+      for (int i = 0; i < 30; i++) { const float v = L()->day.at(PRESS, (23 - k) * 30 + i); if (!isnan(v)) sum += v, n++; }
+      const int x = bx + bw * k / 24, h = n ? max(2, (int)(bh * (sum / n - lo) / (hi - lo))) : 1;
+      g.fillRect(x, by + bh - h, bw / 24 - 1, h, n ? ui::blend(ui::blend(col::bg, SKY, 90), SKY, k * 255 / 23) : col::panel2);
+    }
+    ui::text(g, w.moved ? "24 h. Your own ups and downs are left out" : "the last 24 hours", bx, by + bh + 4, col::dim, 0);
+  }
+
+  void heightDraw(TFT_eSprite& g) {
+    const float m = isnan(lift) ? 0 : lift;
+    ui::ease(shown, m, 250);
+    const float v = metric ? shown : shown * 3.28084f;
+    // a wall with a storey every three metres slides past
+    const int wx = 14, wy = 30, ww = 78, wh = 110;
+    g.fillRoundRect(wx, wy, ww, wh, 6, col::panel);
+    const float px = 9;  // pixels for one metre
+    for (int f = floorf((shown - 7) / 3); f <= ceilf((shown + 7) / 3); f++) {
+      const int y = wy + wh / 2 + 12 + lroundf((shown - f * 3) * px);
+      if (y > wy + 2 && y < wy + wh - 3) g.fillRect(wx + 1, y, ww - 2, 2, f ? col::line : color);
+      for (int k = 0; k < 2; k++) {
+        const int a = max(y - 21, wy + 3), b = min(y - 8, wy + wh - 4);
+        if (b > a) g.fillRect(wx + 12 + k * 40, a, 14, b - a, ui::blend(col::panel, SUN, (f * 7 + k * 5) % 3 ? 40 : 110));
+      }
+    }
+    g.fillSmoothCircle(wx + ww / 2, wy + wh / 2 - 6, 4, col::text, col::panel);
+    g.fillSmoothRoundRect(wx + ww / 2 - 4, wy + wh / 2, 9, 12, 3, col::text, col::panel);
+    const int tx = 106;
+    const String s = (v > 0.05f ? "+" : "") + String(v, metric ? 1 : 0);
+    ui::text(g, s == "-0" || s == "-0.0" ? "0" : s, tx, 32, col::text, 3);
+    ui::text(g, metric ? "m" : "ft", tx + 4 + ui::textW(g, s, 3), 39, col::dim);
+    const int floors = lroundf(m / 3);
+    ui::text(g, fabsf(m) < 1.2f ? String("Where you set zero") : floors ? String(abs(floors)) + (abs(floors) == 1 ? " floor " : " floors ") + (floors > 0 ? "up" : "down") : String(m > 0 ? "A little higher" : "A little lower"), SCREEN_W - 12, 39, color, 1, ui::R);
+    float lo = -1.5f, hi = 1.5f;
+    for (int i = 0; i < steps.n; i++) lo = min(lo, steps.at(i) - 0.5f), hi = max(hi, steps.at(i) + 0.5f);
+    steps.draw(g, tx, 64, SCREEN_W - tx - 10, 56, lo, hi, color);
+    ui::text(g, "From the air pressure. The weather", tx, 126, col::dim, 0);
+    ui::text(g, "shifts it slowly: set zero again.", tx, 136, col::dim, 0);
+  }
+
+  struct Row { const char* name; const char* what; String now; bool ok; };
+  void plugsDraw(TFT_eSprite& g) {
+    std::vector<Row> rows;
+    if (demo && addOn()) {
+      rows.push_back({"SCD4x", about(SCD4X).what, "762 ppm", true});
+      rows.push_back({"BME280", about(BME280).what, metric ? "1009.3 hPa" : "29.80 inHg", true});
+      rows.push_back({"BH1750", about(BH1750).what, "214 lux", true});
+    } else if (!demo) for (auto& c : chips.chip) {
+      if (c.kind == NO_CHIP) continue;
+      String s = "waking up";
+      if (c.goodAt) for (Ch k : {CO2, PRESS, TEMP, LIGHT}) if (!isnan(c.v[k])) { s = num(k, c.v[k]) + " " + unit(k); break; }
+      rows.push_back({about(c.kind).name, about(c.kind).what, s, c.goodAt && !c.misses});
+    }
+    if (rows.empty()) {
+      ui::text(g, "How to plug in a sensor", 12, 29, col::text, 2);
+      static const char* const T[] = {"Get a small sensor board with a Qwiic or", "STEMMA QT socket, and its cable.", "Plug it into the side, nearer to the knob.", "It shows up here by itself."};
+      static const uint8_t N[] = {1, 0, 2, 3};
+      for (int i = 0; i < 4; i++) {
+        const int y = 50 + i * 17;
+        if (N[i]) { g.fillSmoothCircle(19, y + 8, 7, ui::blend(col::panel, color, 90), col::bg); ui::text(g, String(N[i]), 20, y + 4, col::text, 0, ui::C); }
+        ui::text(g, T[i], 34, y, col::text);
+      }
+      ui::text(g, "Good ones: BME280, SHT41, BMP390, SCD41", 34, 121, color);
+      return;
+    }
+    for (size_t i = 0; i < rows.size() && i < 3; i++) {
+      const int y = 28 + i * 38;
+      g.fillRoundRect(8, y, SCREEN_W - 16, 35, 6, col::panel);
+      g.fillSmoothCircle(22, y + 17, 4, rows[i].ok ? col::good : col::warn, col::panel);
+      ui::text(g, rows[i].name, 36, y + 3, col::text, 2);
+      ui::text(g, rows[i].what, 36, y + 19, col::dim, 1);
+      ui::text(g, rows[i].now, SCREEN_W - 18, y + 3, rows[i].ok ? color : col::dim, 1, ui::R);
+    }
+    if (rows.size() > 3) ui::text(g, "and " + String((int)rows.size() - 3) + " more", SCREEN_W - 12, 142, col::dim, 0, ui::R);
+  }
+
+  void editDraw(TFT_eSprite& g) {
+    static const char* const Q[] = {"", "What is the real temperature?", "What is the real humidity?", "How high up is this place?", "How warm is it in the room now?"};
+    const char* why = editing == HIGH_UP ? "Then the pressure reads like in the weather report. A map app knows it." : editing == FROM_CASE ? "It learns how much warmer the case is. Wait until the T-Embed was on for half an hour." : "Put a good thermometer next to the sensor and wait a while.";
+    ui::text(g, Q[editing], SCREEN_W / 2, 30, col::text, 2, ui::C);
+    const String s = String(editV, editing == TEMP_FIX || editing == FROM_CASE ? 1 : 0), u = editing == HIGH_UP ? metric ? "m" : "ft" : editing == HUMID_FIX ? "%" : metric ? "C" : "F";
+    g.setTextFont(6);
+    const int w = g.textWidth(s), x = (SCREEN_W - w - 8 - ui::textW(g, u, 2)) / 2;
+    large(g, s, x, 53, color);
+    ui::text(g, u, x + w + 8, 80, col::dim, 2);
+    ui::paragraph(g, editing == HUMID_FIX ? "Put a good hygrometer next to the sensor and wait a while." : why, 24, 107, SCREEN_W - 48, 2, col::dim);
+  }
+
+  void draw(TFT_eSprite& g) override {
+    static const char* const T[] = {"Room", "Room history", "Comfort", "Weather outlook", "Height", "Sensors plugged in", "", "Adjust", "Adjust", "Start again"};
+    ui::header(g, T[page], color);
+    if (!L()) { ui::message(g, "Not enough memory", "Try Settings, Restart.", col::bad); ui::footer(g, "", ""); return; }
+    const char* units = metric ? "Show F" : "Show C";
+    switch (page) {
+      case NOW: nowDraw(g); ui::footer(g, "Pages", units, "Back", "Adjust"); break;
+      case GRAPH: {
+        graphDraw(g);
+        int k = 0;
+        for (int c = 0; c < CHANNELS; c++) k += has((Ch)c);
+        ui::footer(g, "Pages", spanName((span + 1) % 4), "Back", k > 1 ? "Next one" : "");
+        break;
+      }
+      case COMFORT: comfortDraw(g); ui::footer(g, "Pages", units, "Back", "Adjust"); break;
+      case OUTLOOK: outlookDraw(g); ui::footer(g, "Pages", "", "Back", "Adjust"); break;
+      case HEIGHT: heightDraw(g); ui::footer(g, "Pages", "Zero here", "Back", "Adjust"); break;
+      case PLUGS: plugsDraw(g); ui::footer(g, "Pages", "Adjust"); break;
+      case OPTIONS: opts.draw(g, color); ui::footer(g, "Choose", "Change"); return;
+      case EDIT: editDraw(g); ui::footer(g, "Change", "Keep", "Undo", "Forget"); return;
+      case WIPE: ui::message(g, "Forget the whole history?", "Seven days of curves are gone then.\nCorrections and units stay.", col::bad); ui::footer(g, "", "Forget it", "No, go back"); return;
+      default: return;
+    }
+    if (page != HEIGHT) dots(g);
+  }
+
+  // ---------------------------------------------------------------- commands
+  const char* help() override {
+    return "now | history <temp|humidity|pressure|co2|light|inside> <hours, 1 to 168> | sensors | units <c|f> | correct <temp|humidity> <real value now, in C or %, or off> | height <metres above the sea|off> | zero | stream <seconds|off> | page <1-6> | clear yes";
+  }
+  static void put(JsonDocument& d, const char* k, float v, int digits) { if (!isnan(v)) d[k] = serialized(String(v, digits)); }
+  void nowJson(JsonDocument& d) {  // always in C, %, hPa, ppm and lux. What nobody measures is left out
+    if (net::timeValid()) d["time"] = (long)time(nullptr);
+    put(d, "tempC", val[TEMP], 2);
+    if (guessed()) d["tempGuessed"] = true;
+    put(d, "humidity", val[HUMID], 1);
+    put(d, "hPa", val[PRESS], 2);
+    put(d, "seaHpa", sea(), 1);
+    put(d, "co2", val[CO2], 0);
+    put(d, "lux", val[LIGHT], val[LIGHT] < 10 ? 1 : 0);
+    put(d, "caseC", val[INSIDE], 1);
+    if (has(TEMP) && has(HUMID)) {
+      put(d, "dewC", dewPoint(val[TEMP], val[HUMID]), 1);
+      put(d, "feelsC", feelsLike(val[TEMP], val[HUMID]), 1);
+    }
+    if (has(TEMP) && !guessed()) d["comfort"] = comfort(val[TEMP], val[HUMID]).word;
+    if (has(CO2)) d["air"] = freshness(val[CO2]).word;
+    if (has(PRESS)) {
+      const Weather& w = weatherNow();
+      put(d, "hPaIn3h", w.change, 1);
+      if (!isnan(w.change)) d["outlook"] = outlook(w.change, sea()).word;
+      put(d, "climbedM", lift, 1);
+    }
+  }
+  void tell(uint32_t now) {
+    streamAt = now;
+    if (!cmd::listening()) { stream = 0; return; }
+    if (!L()) return;
+    JsonDocument d;
+    d["event"] = id;
+    nowJson(d);
+    cmd::event(d);
+  }
+  bool command(const String& verb, const String& args) override {
+    if (verb == "demo") return demoPage(args.toInt());
+    if (demo) endDemo();
+    if (!ready()) { cmd::error("no memory for the history"); return true; }
+    JsonDocument d;
+    const int sp = args.indexOf(' ');
+    const String a = sp < 0 ? args : args.substring(0, sp), b = sp < 0 ? String() : args.substring(sp + 1);
+    if (verb == "now") {
+      nowJson(d);
+      if (searching()) d["searching"] = true;
+      d["sensors"] = chips.count();
+    } else if (verb == "history") {
+      int c = 0;
+      while (c < CHANNELS && a != idOf((Ch)c)) c++;
+      const int hours = b.length() ? b.toInt() : 24;
+      if (c == CHANNELS || hours < 1 || hours > 168) { cmd::error("history <temp|humidity|pressure|co2|light|inside> <hours, 1 to 168>"); return true; }
+      const bool wide = hours > 24;
+      const int s = wide ? Week::S : Day::S, n = hours * 3600 / s;
+      d["what"] = idOf((Ch)c);
+      d["everyMinutes"] = s / 60;
+      if (net::timeValid()) d["until"] = (long)time(nullptr);
+      JsonArray v = d["values"].to<JsonArray>();  // oldest first, null = not known
+      for (int i = n - 1; i >= 0; i--) {
+        const float x = wide ? log->week.at((Ch)c, i) : log->day.at((Ch)c, i);
+        if (isnan(x)) v.add(nullptr); else v.add(serialized(String(x, c == PRESS ? 2 : c == CO2 || c == LIGHT ? 0 : 1)));
+      }
+    } else if (verb == "sensors") {
+      JsonArray l = d["sensors"].to<JsonArray>();
+      for (auto& c : chips.chip) {
+        if (c.kind == NO_CHIP) continue;
+        JsonObject o = l.add<JsonObject>();
+        o["name"] = about(c.kind).name;
+        o["measures"] = about(c.kind).what;
+        o["address"] = String("0x") + String(c.addr, HEX);
+        if (c.goodAt) o["secondsAgo"] = (millis() - c.goodAt) / 1000; else o["waking"] = true;
+        for (int k = 0; k < INSIDE; k++) if (!isnan(c.v[k])) o["raw"][idOf((Ch)k)] = serialized(String(c.v[k], 2));
+      }
+      if (searching()) d["searching"] = true;
+    } else if (verb == "units" && (a == "c" || a == "f")) {
+      metric = a == "c";
+      shown = NAN;
+      saveOptions();
+      d["ok"] = true;
+    } else if (verb == "correct" && (a == "temp" || a == "humidity") && b.length()) {
+      const bool t = a == "temp", off = b == "off";
+      const float to = b.toFloat();
+      if (!off && (!has(t ? TEMP : HUMID) || (t && guessed()))) { cmd::error("no sensor measures that right now"); return true; }
+      if (!off && !(t ? to > -40 && to < 60 : to >= 0 && to <= 100)) { cmd::error("that can't be right"); return true; }
+      if (t) { tempFix = off ? 0 : constrain(tempFix + to - val[TEMP], -15.0f, 15.0f); soft[TEMP].clear(); }
+      else humidFix = off ? 0 : constrain(humidFix + to - val[HUMID], -30.0f, 30.0f);
+      soft[HUMID].clear();
+      readAt = 0;
+      saveOptions();
+      d["ok"] = true;
+      d["added"] = serialized(String(t ? tempFix : humidFix, 1));
+    } else if (verb == "height" && args.length()) {
+      if (args != "off" && (args.toFloat() < -430 || args.toFloat() > 8900)) { cmd::error("height <metres above the sea>, or off"); return true; }
+      metres = args == "off" ? NAN : args.toFloat();
+      saveOptions();
+      d["ok"] = true;
+    } else if (verb == "zero") {
+      if (!has(PRESS)) { cmd::error("no pressure sensor is plugged in"); return true; }
+      zero = quick.v;
+      lift = 0;
+      steps.clear();
+      d["ok"] = true;
+    } else if (verb == "stream") {
+      stream = args == "off" ? 0 : constrain(args.toInt(), 1L, 3600L);
+      streamAt = millis();
+      d["ok"] = true;
+      d["every"] = stream;
+    } else if (verb == "page") {
+      const int n = args.toInt();
+      if (n < 1 || n > PAGES) { cmd::error("page 1 now, 2 history, 3 comfort, 4 outlook, 5 height, 6 sensors"); return true; }
+      if (!isOpen(this)) { cmd::error("open room first"); return true; }
+      if (!can((Page)(n - 1))) { cmd::error("no sensor for that page is plugged in"); return true; }
+      page = (Page)(n - 1);
+      d["ok"] = true;
+    } else if (verb == "clear") {
+      if (args != "yes") { cmd::error("clear yes: forgets the whole history"); return true; }
+      wipe();
+      d["ok"] = true;
+    } else return false;
+    cmd::reply(d);
+    return true;
+  }
+
+  // ---------------------------------------------------------------- invented data for pictures. The real history goes on afterwards
+  struct Kept { float val[CHANNELS], shown, zero, lift, metres, humidFix, tempFix; bool metric; Ch what; int span; } kept;
+  bool demoPage(int n) {
+    constexpr int MAX = 13;
+    if (n < 1 || n > MAX) { cmd::error("demo 1 to " + String(MAX)); return true; }
+    if (demo) endDemo();
+    fakeLog = (Log*)heap_caps_malloc(sizeof(Log), MALLOC_CAP_SPIRAM);
+    if (!fakeLog) { cmd::error("no memory"); return true; }
+    memcpy(kept.val, val, sizeof val);
+    kept.shown = shown, kept.zero = zero, kept.lift = lift, kept.metres = metres, kept.humidFix = humidFix, kept.tempFix = tempFix, kept.metric = metric, kept.what = what, kept.span = span;
+    demo = n;
+    metric = false;
+    metres = 270;
+    tempFix = -0.8f;
+    humidFix = 0;
+    fakeLog->day.clear(0);
+    fakeLog->week.clear(0);
+    const bool alone = !addOn();
+    auto at = [&](float ago, float* x) {  // hours ago. A flat with a heater, two people and a front coming in
+      const float hour = fmodf(19.5f - ago + 240, 24), sun = max(0.0f, sinf((hour - 7) / 10 * PI)) * (hour > 7 && hour < 17), home = hour > 17 || hour < 8 ? 1 : 0.25f;
+      x[TEMP] = 20.4f + 1.9f * sinf((hour - 10) / 24 * TWO_PI) + 0.6f * sun + 0.12f * sinf(ago * 9);
+      x[HUMID] = 43 + 5 * home - 4 * sun + 2.2f * sinf(ago * 0.7f) + 0.5f * sinf(ago * 11);
+      x[PRESS] = 981.2f + (ago < 9 ? ago * 0.62f : 5.6f + 1.5f * sinf((ago - 9) / 11)) + 0.05f * sinf(ago * 17);
+      x[CO2] = 520 + 620 * home * (0.6f + 0.4f * sinf(ago * 1.9f)) - (hour > 18.6f ? 200 : 0);
+      x[LIGHT] = sun * 1800 + (hour > 17 && hour < 23 ? 214 : 0.3f);
+      x[INSIDE] = 30.5f + 1.8f * sinf((hour - 10) / 24 * TWO_PI) + (hour > 18 ? 1.2f : 0);
+      if (alone) for (int c = 0; c < INSIDE; c++) x[c] = NAN;
+    };
+    float x[CHANNELS];
+    for (int a = Week::N - 1; a >= 0; a--) if (a < 300 || a > 340) {
+      at(a / 4.0f, x);
+      for (int c = 0; c < CHANNELS; c++) fakeLog->week.v[c][Week::N - 1 - a] = pack((Ch)c, x[c]);
+    }
+    const int from = n == 13 ? 14 : Day::N;
+    for (int a = from - 1; a >= 0; a--) if (a < 330 || a > 390) {
+      at(a / 30.0f, x);
+      for (int c = 0; c < CHANNELS; c++) fakeLog->day.v[c][Day::N - 1 - a] = pack((Ch)c, x[c]);
+    }
+    at(0, val);
+    if (n == 12) for (float& v : val) v = NAN;
+    shown = NAN;
+    skyAt = 0;
+    what = n == 4 ? PRESS : n == 2 ? INSIDE : TEMP;
+    span = n == 4 ? 3 : 2;
+    steps.clear();
+    lift = zero = NAN;
+    static const Page P[] = {NOW, NOW, GRAPH, GRAPH, COMFORT, OUTLOOK, HEIGHT, PLUGS, PLUGS, OPTIONS, EDIT, NOW, OUTLOOK};
+    page = P[n - 1];
+    if (page == HEIGHT) {
+      for (int i = 0; i < 150; i++) steps.push(i < 40 ? 0.1f * sinf(i) : i < 62 ? (i - 40) * 0.14f : i < 95 ? 3.05f + 0.1f * sinf(i) : i < 118 ? 3 + (i - 95) * 0.14f : 6.1f + 0.1f * sinf(i));
+      shown = lift = steps.at(149);
+    }
+    if (page == OPTIONS) openOptions();
+    if (page == EDIT) { editing = TEMP_FIX; editV = 70.5f; }
+    if (!isOpen(this)) openApp(id);
+    noteActivity();
+    JsonDocument d;
+    d["ok"] = true;
+    d["pages"] = MAX;
+    cmd::reply(d);
+    return true;
+  }
+  void endDemo() {
+    if (!demo) return;
+    demo = 0;
+    free(fakeLog);
+    fakeLog = nullptr;
+    memcpy(val, kept.val, sizeof val);
+    shown = kept.shown, zero = kept.zero, lift = kept.lift, metres = kept.metres, humidFix = kept.humidFix, tempFix = kept.tempFix, metric = kept.metric, what = kept.what, span = kept.span;
+    steps.clear();
+    skyAt = 0;
+    page = NOW;
+  }
+};
+}  // namespace
+App* roomApp() { static RoomApp a; return &a; }

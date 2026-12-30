@@ -64,6 +64,7 @@ class App {
   virtual bool keepAwake() { return false; }  // true stops the auto sleep
   virtual void background() {}                // every pass even while closed: timers only, no drawing
   virtual bool busy() { return false; }       // true blocks deep sleep even while closed (a running timer)
+  virtual void sleeping() {}                  // the device is about to sleep or switch off: save now what only is in memory. Also called while closed
   // Command "<id> <verb> <args>" from the PC, the phone page or a script. Return true if handled. Can be called while the app is closed.
   virtual bool command(const String& verb, const String& args) { return false; }
   virtual const char* help() { return ""; }   // its commands in one line, e.g. "list | send <n>". Claude reads this
@@ -103,6 +104,13 @@ uint16_t blend(uint16_t a, uint16_t b, uint8_t t);  // t = 0 gives a, 255 gives 
 uint16_t heat(float v01);                           // dark blue, cyan, yellow, red: for waterfalls
 bool ease(float& v, float target, float tauMs = 80);  // call once per frame for smooth motion. false = arrived
 void spinner(TFT_eSprite& g, int cx, int cy, int r, uint16_t color);  // "working on it"
+// A whole page that says what is being waited for. part: 0..1 draws how far it is, NAN a spinner because nobody knows.
+void loading(TFT_eSprite& g, const String& title, const String& sub, uint16_t color, float part = NAN);
+void splash(TFT_eSprite& g, float part);  // the start-up picture
+// A graph with a scale. at(i): value i of n, oldest first, NAN = not known, drawn as a dotted gap. The newest is now, minutes is the whole width.
+// lo and hi follow the values, but never show less than minSpan. digits: after the point, on the scale.
+void chart(TFT_eSprite& g, int x, int y, int w, int h, int n, const std::function<float(int)>& at, uint16_t color, int minutes, float minSpan, int digits);
+void timeAxis(TFT_eSprite& g, int x, int y, int w, int minutes);  // the times under a graph that ends now: 10:30, or -2 h while the clock is not set
 void bars(TFT_eSprite& g, int x, int y, float dbm, uint16_t color);   // five signal bars, 28 x 16
 void lock(TFT_eSprite& g, int x, int y, uint16_t color);              // padlock, 8 x 11
 // Round gauge open at the bottom. big: text in the middle (digits only if r > 45), unit under it.
@@ -321,6 +329,7 @@ struct Power {
   int ma = 0;             // + charging, - draining
   float tempC = 0;
   int fullMah = 0, leftMah = 0, designMah = 0;
+  int cycles = -1;        // how often it was filled, as the chip counts it. -1 = not known
   bool usb = false;
   bool charging = false;
   bool full = false;
