@@ -76,7 +76,7 @@ constexpr uint16_t WATER = rgb(96, 165, 250), SKY = rgb(167, 139, 250), LEAF = r
 struct RoomApp : App {
   RoomApp() : App("room", "Room", "Temperature, air and pressure here", Icon::Home, WARM), chips(wire) {}
   enum Page : uint8_t { NOW, GRAPH, DAYS, USUAL, YEAR, NEWS, NIGHT, COMFORT, OUTLOOK, HEIGHT, PLUGS, PAGES, OPTIONS, EDIT, WIPE } page = NOW;
-  enum Opt : uint8_t { UNITS, TEMP_FIX, HUMID_FIX, HIGH_UP, FROM_CASE, NUDGE, CLEAR, TOO_WARM, TOO_COLD, TOO_DAMP, ASLEEP };  // editDraw has a list in this order
+  enum Opt : uint8_t { UNITS, TEMP_FIX, HUMID_FIX, HIGH_UP, FROM_CASE, NUDGE, CLEAR, TOO_WARM, TOO_COLD, TOO_DAMP, ASLEEP, LEFT };  // editDraw has a list in this order
 
   I2c wire;
   Chips chips;
@@ -84,6 +84,8 @@ struct RoomApp : App {
   Log* fakeLog = nullptr; // invented, for pictures
   Year* year = nullptr;   // in a file of its own, so that a new kind of log leaves it alone
   Year* fakeYear = nullptr;
+  LeftOpen* door = nullptr;
+  uint32_t doorWho = 0;
   uint32_t yearAt = 0, yearSaved = 0;
   bool yearNew = false;
   int yearSpan = 0;
@@ -98,7 +100,7 @@ struct RoomApp : App {
   int64_t offSince = 0;  // -1: nobody will ever know, because the clock was not set before either
   uint32_t bootS = 0;
   // kept
-  bool metric = false, nudge = true, asleep = false;  // asleep: also measures then
+  bool metric = false, nudge = true, askOpen = true, asleep = false;  // asleep: also measures then
   float tempFix = 0, humidFix = 0, metres = NAN, caseFix = NAN;
   Watch warm, damp;       // warnings for the temperature and the humidity, kept too
   uint32_t blinkAt = 0;
@@ -127,6 +129,7 @@ struct RoomApp : App {
   bool guessed() const { return guess && has(TEMP); }
   bool measured() const { return has(TEMP) && !guess; }
   void afresh(Ch c) { soft[c].clear(); fed[c] = 0; }
+  void corrected() { if (door) door->clear(rtcS()); }  // the old values and the new ones do not go together
   bool searching() const { return demo ? demo == 12 : !chips.looked; }
 
   // ---------------------------------------------------------------- units and words
@@ -206,6 +209,7 @@ struct RoomApp : App {
     if (!store::load("/room.json", j)) return;
     metric = j["metric"] | false;
     nudge = j["nudge"] | true;
+    askOpen = j["window"] | true;
     asleep = j["asleep"] | false;
     tempFix = constrain(j["temp"] | 0.0f, -15.0f, 15.0f);
     humidFix = constrain(j["humidity"] | 0.0f, -30.0f, 30.0f);
@@ -220,6 +224,7 @@ struct RoomApp : App {
     JsonDocument j;
     j["metric"] = metric;
     j["nudge"] = nudge;
+    j["window"] = askOpen;
     j["asleep"] = asleep;
     j["temp"] = tempFix;
     j["humidity"] = humidFix;
@@ -241,6 +246,8 @@ struct RoomApp : App {
     const uint32_t now = rtcS();
     bootS = now;
     savedAt = millis();
+    door = (LeftOpen*)heap_caps_malloc(sizeof(LeftOpen), MALLOC_CAP_SPIRAM);
+    if (door) door->begin(now);
     esp_register_shutdown_handler([] { roomApp()->sleeping(); });  // every restart on purpose comes past here, an update too
     if (LittleFS.exists("/room.tmp")) LittleFS.remove("/room.tmp");  // the power went while it was saving. The one before is whole
     File f = LittleFS.exists("/room.bin") ? LittleFS.open("/room.bin", "r") : File();
@@ -467,6 +474,11 @@ struct RoomApp : App {
         nudgedAt = now | 1;
         ui::toast("Stuffy in here. Open a window?", col::warn, 5000);
       }
+      if (door && measured()) {
+        if (const uint32_t who = chips.who(now); who != doorWho) { doorWho = who; corrected(); }
+        const Opened o = door->feed(s, val);
+        if (o.steps && askOpen) ui::toast(degrees(o.by) + " in " + String(o.steps) + " min. Is a window open?", col::warn, 8000);
+      }
       if (now - savedAt > 1200000 && calm()) save();  // every 20 minutes
       if (!yearAt || now - yearAt > 600000) { yearAt = now | 1; fillYear(); }
     }
@@ -588,6 +600,7 @@ struct RoomApp : App {
     }
     if (has(HUMID)) add(TOO_DAMP, "Warn when it is damper than", isnan(damp.hi) ? String("off") : num(HUMID, damp.hi) + "%");
     if (has(CO2)) add(NUDGE, "Say when it is stuffy", nudge ? "on" : "off");
+    if (measured()) add(LEFT, "Ask when a window stays open", askOpen ? "on" : "off");
     add(ASLEEP, "Measure while it sleeps", asleep ? "on" : "off");
     add(CLEAR, "Start the history again", "");
     opts.sel = constrain(keep, 0, (int)optIds.size() - 1);
@@ -597,6 +610,7 @@ struct RoomApp : App {
     sfx::tick();
     if (o == UNITS) { metric = !metric; saveOptions(); openOptions(); return; }
     if (o == NUDGE) { nudge = !nudge; saveOptions(); openOptions(); return; }
+    if (o == LEFT) { askOpen = !askOpen; saveOptions(); openOptions(); return; }
     if (o == ASLEEP) { asleep = !asleep; saveOptions(); openOptions(); if (asleep) ui::toast("Every 15 minutes, with a dark screen", color, 3000); return; }
     if (o == CLEAR) { page = WIPE; return; }
     editing = o;
@@ -625,6 +639,7 @@ struct RoomApp : App {
     if (editing == TOO_WARM) { warm.hi = editC(); if (warm.lo > warm.hi - 1) warm.lo = NAN; warm.out = false; }
     if (editing == TOO_COLD) { warm.lo = editC(); if (warm.hi < warm.lo + 1) warm.hi = NAN; warm.out = false; }
     if (editing == TOO_DAMP) { damp.hi = editV; damp.out = false; }
+    if (editing == TEMP_FIX || editing == HUMID_FIX) corrected();
     saveOptions();
     readAt = 0;
   }
@@ -637,6 +652,7 @@ struct RoomApp : App {
     if (editing == TOO_WARM) warm.hi = NAN;
     if (editing == TOO_COLD) warm.lo = NAN;
     if (editing == TOO_DAMP) damp.hi = NAN;
+    if (editing == TEMP_FIX || editing == HUMID_FIX) corrected();
     saveOptions();
     readAt = 0;
   }
@@ -1030,6 +1046,7 @@ struct RoomApp : App {
     return String(DAY[m.tm_wday]) + " " + (ui::hours24 ? ui::clockText(m.tm_hour, 0) : String(m.tm_hour % 12 ? m.tm_hour % 12 : 12) + (m.tm_hour < 12 ? " AM" : " PM"));
   }
   static String length(int steps, int step) { const int m = steps * step / 60; return m < 90 ? String(m) + " minutes" : String((m + 30) / 60) + " hours"; }
+  String degrees(float by) const { return (metric ? String(fabsf(by), 1) + " C" : String(lroundf(fabsf(by) * 1.8f)) + " F") + (by < 0 ? " colder" : " warmer"); }
   String warmth(float v) const { return String(conv(TEMP, v), 0); }
   template <class T>
   void readNews(const T& t) {
@@ -1040,6 +1057,13 @@ struct RoomApp : App {
     if (measured()) {
       const Usual u = usual(L()->week, TEMP);
       if (strange(u, val[TEMP], 1.2f)) say(TEMP, NOTE, String(fabsf(val[TEMP] - u.mean) * (metric ? 1 : 1.8f), 1) + " " + unit(TEMP) + (val[TEMP] > u.mean ? " warmer than usual" : " colder than usual"), "At this time it mostly is " + warmth(u.mean) + " " + unit(TEMP));
+    }
+    if (const WasOpen w = newsWeek || !measured() ? WasOpen() : wasOpen(L()->day); w.from) {
+      String a = clockTime(w.from, Day::S);
+      const String b = clockTime(w.to, Day::S), head = !w.to ? "A window is open since " + a : !net::timeValid() ? "A window was open " + a : "";
+      const int m = (w.from - w.to) * Day::S / 60;
+      if (a.length() > 3 && a.substring(a.length() - 3) == b.substring(b.length() - 3) && a.endsWith("M")) a = a.substring(0, a.length() - 3);
+      say(TEMP, m >= 30 ? NOTE : FINE, head.length() ? head : "A window was open from " + a + " to " + b, "It got " + degrees(w.by) + " in " + length(w.from - w.to, Day::S));
     }
     if (has(CO2)) {
       const int bad = lasting(t, CO2, T::N, [](float v) { return v > 1200; }, &known);
@@ -1421,6 +1445,7 @@ struct RoomApp : App {
       if (t) { tempFix = off ? 0 : constrain(tempFix + to - val[TEMP], -15.0f, 15.0f); afresh(TEMP); }
       else humidFix = off ? 0 : constrain(humidFix + to - val[HUMID], -30.0f, 30.0f);
       afresh(HUMID);
+      corrected();
       readAt = 0;
       saveOptions();
       d["ok"] = true;

@@ -51,6 +51,14 @@ Hold the knob for **Adjust**: units, corrections, and the height of your place. 
 
 **Warnings.** Under Adjust you can set a temperature that is too warm or too cold, and a humidity that is too damp. Then it beeps, blinks and says so, and again every five minutes. For that it has to stay awake, so keep it on USB. CO2 has its own reminder to open a window, which is on from the start.
 
+**Is a window open?** With a temperature sensor, Room asks once when the room gets colder much faster than it does by itself, like "5 F colder in 13 min. Is a window open?" Then it stays quiet for two hours. In the heat it asks the same when it gets warmer.
+
+- It asks after about 13 minutes, so airing for five or ten minutes is never a question. It needs a change of 2 F (1.2 C) at least, still going on, to below 72 F (22 C) and clearly under what the room had in the hour and a half before.
+- CO2 or the water in the air has to fall too, if there is a sensor for it. A thermometer alone needs 4 F (2 C) and 16 minutes, and never asks in the heat, as that could be the sun.
+- After you plug in a sensor, correct a reading or wake it up, it first watches the room for half an hour. It has to be awake to notice anything.
+- **The last 24 hours** also says from when to when a window was open, if the CO2 or humidity sensor agrees.
+- Turn it off with **Adjust > Ask when a window stays open**. The rules were tried on a PC with made-up rooms, not with real windows yet.
+
 With a sensor plugged in, the home screen shows temperature and humidity at the top, and the clock shows the temperature under the time.
 
 **Guess the room** (only without a sensor) learns once how much warmer the case is than the room. It is rough, and it pauses while charging.
