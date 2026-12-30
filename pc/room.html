@@ -18,7 +18,7 @@
 #hours rect.on{stroke:var(--ink);stroke-width:2}
 #hours .scale{display:flex;align-items:center;gap:8px;color:var(--ink2);font-size:.86rem;margin-top:8px}
 #hours .scale i{width:120px;height:9px;border-radius:5px;background:linear-gradient(90deg in oklab,color-mix(in oklab,var(--line) 8%,var(--surface)),var(--line))}
-@media (prefers-color-scheme:dark){:root{color-scheme:dark;--plane:#0b0b0b;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;--grid:#303030;--axis:#474747;--edge:rgba(255,255,255,.1);--line:#338ced;--wash:rgba(51,140,237,.16)}}
+@media screen and (prefers-color-scheme:dark){:root{color-scheme:dark;--plane:#0b0b0b;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;--grid:#303030;--axis:#474747;--edge:rgba(255,255,255,.1);--line:#338ced;--wash:rgba(51,140,237,.16)}}
 *{box-sizing:border-box;margin:0}
 [hidden]{display:none!important}
 body{background:var(--plane);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;padding:20px clamp(12px,3vw,36px) 48px;max-width:1500px;margin:auto}
@@ -41,6 +41,7 @@ h1{font-size:1.35rem;font-weight:650;margin-right:auto}
 .seg button{border:0;border-radius:0;padding:7px 12px}
 .seg button[aria-pressed=true]{background:var(--line);color:#fff;font-weight:600}
 .gap{flex:1}
+#room>.row>button{padding:7px 10px}
 #start{background:var(--surface);border:1px solid var(--edge);border-radius:12px;padding:26px;max-width:640px;margin:6vh auto}
 #start h2{font-size:1.15rem;margin-bottom:8px}
 #start ol{padding-left:20px;margin:10px 0 18px;color:var(--ink2)}
@@ -103,6 +104,30 @@ th,td{text-align:right;padding:5px 14px;border-bottom:1px solid var(--grid);whit
 th{position:sticky;top:0;background:var(--surface);font-weight:600}
 th:first-child,td:first-child{text-align:left}
 footer{color:var(--ink2);font-size:.86rem;margin-top:18px}
+.paper{display:none}
+/* On paper: always light, two columns, and nothing that can be pressed or is only true right now */
+@page{margin:12mm}
+@media print{
+  *{print-color-adjust:exact;-webkit-print-color-adjust:exact}
+  body{background:none;padding:0;max-width:none;font-size:12px;line-height:1.4}
+  body>header,button,select,.seg,#say,#checkup,#mine,#tip,#list,#room>.row,.card .now{display:none!important}
+  .paper{display:revert}
+  #title{display:flex;align-items:baseline;gap:14px;border-bottom:2px solid var(--line);padding-bottom:6px;margin-bottom:10px}
+  #title h2{font-size:1.45rem;font-weight:650}
+  #title p{color:var(--ink2);margin-left:auto;text-align:right}
+  #facts{grid-template-columns:1fr 1fr;gap:4px 18px;margin-bottom:12px}
+  #facts li{border:0;padding:0;break-inside:avoid}
+  #charts{grid-template-columns:1fr 1fr;gap:10px}
+  #charts.old{opacity:1}
+  .card{border-radius:8px;padding:8px 10px 7px;break-inside:avoid}
+  .card h3{color:var(--ink);margin-bottom:4px}
+  .card .sum,#hours .scale,#facts b,footer{font-size:11.5px}
+  svg{height:auto}
+  #hours{margin-top:10px}
+  #hours .row{margin:0 0 4px}
+  #hours .scale{margin-top:4px}
+  footer{margin-top:10px;break-before:avoid}
+}
 </style>
 </head>
 <body>
@@ -144,6 +169,7 @@ footer{color:var(--ink2);font-size:.86rem;margin-top:18px}
   <div class="row" style="margin:0"><button id="connect2" class="main">Connect</button><button id="open">Open a saved table</button><button id="demo">Look around with invented readings</button></div>
 </section>
 <main id="room" hidden>
+  <div id="title" class="paper"><h2></h2><p></p></div>
   <div class="row">
     <div class="seg" id="ranges" role="group" aria-label="How far back"></div>
     <span class="gap"></span>
@@ -151,6 +177,7 @@ footer{color:var(--ink2);font-size:.86rem;margin-top:18px}
     <button id="compare" aria-pressed="false">Compare</button>
     <button id="table" aria-pressed="false">Show as table</button>
     <button id="save">Save as CSV</button>
+    <button id="print">Print</button>
     <button id="open2">Open CSV</button>
   </div>
   <ul id="facts" aria-label="What stands out"></ul>
@@ -574,7 +601,8 @@ function pick() {
 }
 
 // ---------------------------------------------------------------- graphs
-const W0 = 560, H0 = 190, L = 46, R = 12, T = 10, B = 24
+const W0 = 560, L = 46, R = 12, T = 10, B = 24
+let H0 = 190, paper = false  // paper: it is drawn for printing right now. The width fits Letter, and A4 makes it a little smaller
 function axisTimes(from, to, w) {
   const span = to - from, steps = [MIN, 5 * MIN, 10 * MIN, 15 * MIN, 30 * MIN, HOUR, 2 * HOUR, 3 * HOUR, 6 * HOUR, 12 * HOUR, DAY, 2 * DAY, 7 * DAY, 30.4 * DAY, 61 * DAY], s = steps.find(x => span / x * 62 <= w) || 91 * DAY, out = []
   if (s > 20 * DAY) { const d = new Date(new Date(from).getFullYear(), new Date(from).getMonth() + 1, 1), n = Math.round(s / (30.4 * DAY)); for (; +d <= to; d.setMonth(d.getMonth() + n)) out.push([+d, d.toLocaleDateString('en-US', d.getMonth() < n ? { month: 'short', year: 'numeric' } : { month: 'short' })]); return out }
@@ -584,10 +612,11 @@ function axisTimes(from, to, w) {
   return out
 }
 function card(k) {
-  const c = el('section', null, 'card'), head = el('h3', k.name), n = el('div', null, 'now'), v = el('b'), u = el('span', unitOf(k, f)), w = el('em'), sum = el('p', null, 'sum'), g = sv('svg', { role: 'img', tabindex: 0 })
+  const c = el('section', null, 'card'), head = el('h3', k.name), n = el('div', null, 'now'), v = el('b'), on = el('span', null, 'paper'), u = el('span', unitOf(k, f)), w = el('em'), sum = el('p', null, 'sum'), g = sv('svg', { role: 'img', tabindex: 0 })
   n.append(v, u, w)
+  head.append(on)
   c.append(head, n, g, sum)
-  const o = { k, el: c, v, u, w, g, sum, pts: [] }
+  const o = { k, on, el: c, v, u, w, g, sum, pts: [] }
   g.addEventListener('pointermove', e => point(o, e.clientX, e.clientY))
   g.addEventListener('pointerleave', () => unpoint())
   g.addEventListener('keydown', e => {
@@ -604,7 +633,7 @@ const nearest = (l, t) => { let a = 0, b = l.length - 1; while (b - a > 1) { con
 const cards = new Map()
 const rangeName = ms => RANGES.find(r => r[1] === ms)?.[0].replace('1 hour', 'hour').replace('1 year', 'year') || 'time'
 function graph(o, from, to) {
-  const { k, g } = o, w = Math.max(240, g.clientWidth || W0), pts = o.pts = log.points(k.key, from, to), old = o.old = compare && to - from > 20 * MIN ? log.before(k.key, from, to) : [], gap = log.gap(from, to)
+  const { k, g } = o, w = paper ? 335 : Math.max(240, g.clientWidth || W0), pts = o.pts = log.points(k.key, from, to), old = o.old = compare && to - from > 20 * MIN ? log.before(k.key, from, to) : [], gap = log.gap(from, to)
   g.setAttribute('viewBox', `0 0 ${w} ${H0}`)
   const kids = []
   o.X = t => L + (w - L - R) * (t - from) / (to - from)
@@ -659,7 +688,8 @@ function hours24() {
   box.hidden = range < DAY || rows.length < 2
   if (box.hidden) return cells = []
   choices($('#which'), known.map(x => [x.name, x.key]), k.key, v => { which = v; store.set('which', which); draw() })
-  const g = $('#grid'), w = Math.max(280, g.clientWidth || 900), left = 58, hh = days > 7 ? 15 : 21, gap = 2, cw = (w - left) / 24, all = rows.flatMap(r => r.v).filter(v => v != null), top = 4
+  box.querySelector('h3').textContent = 'Hour by hour' + (paper ? ': ' + k.name : '')
+  const g = $('#grid'), w = paper ? 705 : Math.max(280, g.clientWidth || 900), left = 58, hh = days > 7 ? 15 : 21, gap = 2, cw = (w - left) / 24, all = rows.flatMap(r => r.v).filter(v => v != null), top = 4
   let lo = Math.min(...all), hi = Math.max(...all)
   const low = lo, high = hi
   if (hi - lo < k.span / 2) hi = lo + k.span / 2
@@ -713,17 +743,24 @@ function paint() {
   if (known.length !== cards.size || known.some(k => !cards.has(k.key))) { cards.clear(); known.forEach(k => cards.set(k.key, card(k))); $('#charts').replaceChildren(...[...cards.values()].map(c => c.el)) }
   for (const o of cards.values()) {
     const { k } = o, v = fresh && !end ? now?.[k.key] : undefined
+    o.on.textContent = ' in ' + unitOf(k, f)
     o.u.textContent = v == null ? '' : unitOf(k, f)
     o.v.textContent = v == null ? '' : num(shown(k, v, f), digitsOf(k, f))
     o.w.textContent = v == null ? (end ? '' : 'no reading right now') : k.key === 'tempC' ? now.tempGuessed ? 'guessed from the case' : now.comfort || '' : k.key === 'co2' ? now.air || '' : k.key === 'hPa' ? now.outlook || '' : k.key === 'battery' ? batteryWords(now.battery_ || batt) : k.key === 'humidity' && now.dewC != null ? `dew point ${say(KINDS[0], now.dewC, f)}` : ''
     o.sum.textContent = ''
     graph(o, from, to)
-    if (k.key === 'battery' && !end) o.sum.append(...batteryMore(now?.battery_ || batt))
+    if (k.key === 'battery' && !end && !paper) o.sum.append(...batteryMore(now?.battery_ || batt))
   }
   hours24()
   $('#facts').replaceChildren(...[...(usb && !end && range >= HOUR && lastNight ? [nightWords(lastNight, f)] : []), ...facts(log, from, to, fresh ? now : null, f)].map(x => { const l = el('li'); l.append(el('b', x.name), x.text); return l }))
   const old = log.oldest()
   $('#foot').textContent = invented ? 'These readings are invented. Connect a T-Embed to see real ones.' : (end ? 'From a saved table. ' : 'This browser keeps what it saw here for a year, and sends nothing anywhere. ') + (isFinite(old) ? `The oldest value is from ${new Date(old).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}.` : '')
+  if (paper) {
+    const day = t => new Date(t).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: range > 8 * DAY ? 'numeric' : undefined, hour: range > 8 * DAY ? undefined : 'numeric', minute: range > 8 * DAY ? undefined : '2-digit' })
+    $('#title h2').textContent = 'Room, ' + (end ? '' : 'the last ') + (end ? RANGES.find(r => r[1] === range)[0] : rangeName(range))
+    $('#title p').textContent = `${day(from)} to ${day(to)}. Printed ${new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}`
+    $('#foot').textContent = invented ? 'These readings are invented, to show what the page looks like.' : end ? 'From a saved table of a T-Embed with the Room app.' : 'Measured by a T-Embed with the Room app.'
+  }
   if (table) list(from, to)
   if (hover != null) showAt(hover)
 }
@@ -1207,6 +1244,10 @@ $('#grid').addEventListener('keydown', e => {
   if (c) aim(c)
 })
 addEventListener('resize', draw)
+// The graphs are as wide as they are drawn, so for paper they are drawn again, and afterwards for the screen
+addEventListener('beforeprint', () => { unpoint(); aim(); paper = true; H0 = 125; paint() })
+addEventListener('afterprint', () => { paper = false; H0 = 190; paint() })
+$('#print').onclick = () => print()
 addEventListener('pagehide', keep)
 document.addEventListener('dragover', e => e.preventDefault())
 document.addEventListener('drop', e => { e.preventDefault(); take([...e.dataTransfer.files]) })

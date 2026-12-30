@@ -1,6 +1,6 @@
 // Tests pc/room.html in a real browser, with the Room app of the firmware on the other end of a pretended cable.
 //   KEEP=/tmp/k tools/screens.sh && npm i playwright-core && node tools/room_page_test.mjs /tmp/k/screens CHROME [folder for pictures]
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { pathToFileURL, fileURLToPath } from 'node:url'
@@ -317,6 +317,34 @@ for (const colorScheme of ['light', 'dark']) { // a look around
   await p.focus('#grid'); await p.keyboard.press('ArrowDown'); await p.keyboard.press('ArrowDown')
   check(await p.locator('#grid rect.on').count() === 1, 'and with the arrow keys')
   await shot(p, 'hours_' + colorScheme)
+  await p.context().close()
+}
+for (const [name, colorScheme, format, span, width, more] of [['letter', 'dark', 'Letter', '24 hours', 1280], ['a4', 'light', 'A4', '7 days', 420], ['month', 'dark', 'A4', '30 days', 1500], ['compare', 'light', 'Letter', '24 hours', 900, '#compare']]) { // on paper
+  const p = await open({ colorScheme, viewport: { width, height: 900 } }, false)
+  await p.click('#demo')
+  await p.click(`#ranges >> text="${span}"`)
+  if (more) await p.click(more)
+  await p.click('#table')
+  await p.waitForTimeout(200)
+  const look = () => p.evaluate(() => [...document.querySelectorAll('#charts svg,#grid')].map(s => s.getAttribute('viewBox')).join()), before = await look()
+  const file = path.join(out, `paper_${name}.pdf`), pages = ((await p.pdf({ path: file, format })).toString('latin1').match(/\/Type\s*\/Page\b/g) || []).length
+  if (!spawnSync('pdftoppm', ['-r', '90', '-png', file, file.slice(0, -4)]).error) console.log('      pictures of it: ' + file.slice(0, -4) + '-*.png')
+  await p.waitForTimeout(100)
+  check(pages === 2 && await look() === before, `printed on ${format}: ${pages} pages, and the screen is as before`)
+  await p.emulateMedia({ media: 'print', colorScheme })
+  await p.setViewportSize({ width: 725, height: 960 })
+  const r = await p.evaluate(() => {
+    dispatchEvent(new Event('beforeprint'))
+    const seen = s => [...document.querySelectorAll(s)].filter(e => e.checkVisibility()).length, box = [...document.querySelectorAll('#charts .card')].map(e => e.getBoundingClientRect().left)
+    const r = { off: seen('button,#state,#say,.now,#list,#tip'), title: document.querySelector('#title').innerText.replaceAll('\n', ' '), columns: new Set(box).size, back: getComputedStyle(document.documentElement).getPropertyValue('--surface'), w: document.querySelector('#charts svg').getAttribute('viewBox'), h3: document.querySelector('#hours h3').textContent, facts: seen('#facts li'), wide: document.documentElement.scrollWidth, foot: seen('footer') }
+    dispatchEvent(new Event('afterprint'))
+    return r
+  })
+  check(!r.off && r.columns === 2 && r.back === '#fff' && r.w === '0 0 335 125' && r.h3 === 'Hour by hour: Temperature' && r.facts >= 3 && r.wide <= 725 && r.foot === 1 && /^Room, the last .* to .*[\dM]\. Printed [A-Z][a-z]+ \d+, 20\d\d$/.test(r.title), 'light, two columns, no buttons: ' + r.title)
+  await p.emulateMedia({ media: 'screen', colorScheme })
+  await p.evaluate(() => { window.print = () => { window.printed = true } })
+  await p.click('#print')
+  check(await p.evaluate(() => window.printed) && !(await p.isVisible('#title')), 'and there is a button for it')
   await p.context().close()
 }
 { // the reckoning
