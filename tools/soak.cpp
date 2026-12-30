@@ -600,15 +600,15 @@ static void checkBatteryDays() {
     if ((last - k - START / 86400) * 86400.0 < -86400) break;
     bounds(last - k, from, latest), bounds(last - k + 1, end, endLatest);
     const double tol = 120;
-    struct { int lo = 101, hi = -1, n = 0, cable = 0, full = 0, nearly = 0, free = 0; double warm = -99, used = 0; int least = 9999, most = 0; } may, must;
+    struct { int lo = 101, hi = -1, n = 0, cable = 0, full = 0, nearly = 0, free = 0, whole = 0; double warm = -99, used = 0; int least = 9999, most = 0; } may, must;
     auto sum = [&](auto& w, double a, double b, bool sure) {
       for (int m = std::max(0, (int)(a / 60)); m < b / 60 && m <= S->t / 60 && m < minutes; m++) {
         if (!felt[m] || (sure && felt[m] != 1)) continue;
         w.n++, w.lo = std::min<int>(w.lo, charge[m]), w.hi = std::max<int>(w.hi, charge[m]), w.warm = std::max<double>(w.warm, world[room::INSIDE][m]);
-        if (cable[m]) w.cable++, w.full += charge[m] == 100, w.nearly += charge[m] >= 95; else w.free++;
+        if (cable[m]) w.cable++, w.full += charge[m] == 100, w.nearly += charge[m] >= 95; else w.free++, w.whole += m && m + 1 < minutes && felt[m - 1] && felt[m + 1];  // whole: not one of those that it was awake for ten seconds of
         w.least = std::min(w.least, fullAt(m)), w.most = std::max(w.most, fullAt(m));
       }
-      w.used = w.free * 130 / 60.0;
+      w.used = (sure ? w.whole : w.free) * 130 / 60.0;
       for (int i = 0; i < S->naps; i++) if (S->nap[i].sure || !sure) w.used += S->nap[i].mah * std::max(0.0, std::min(b, S->nap[i].to) - std::max(a, S->nap[i].from)) / (S->nap[i].to - S->nap[i].from);
     };
     sum(may, from - tol, endLatest + tol, false);
@@ -767,7 +767,10 @@ static void answerAlarm() {
   for (int i = pick(20); i > 0; i--) watch();
   if (how < 7 || S->timers != timers) press.click = true, watch(press);
   else if (how < 9 || S->timerOn) { press.turn = 1; watch(press); S->snooze = floor(S->wall) + 540; }
-  else for (answer.clear(); answer.find("\"ringing\":\"no\"") == std::string::npos; ask(clockApp(), "status")) watch(), S->snooze = floor(S->wall) + 540;  // slept through: it tries again
+  else {  // slept through: it tries again
+    for (answer.clear(); answer.find("\"ringing\":\"no\"") == std::string::npos; ask(clockApp(), "status")) watch();
+    S->snooze = floor(S->wall) + 540;
+  }
   ringing = false;
   plan();
   say("the alarm rang%s", how < 7 || S->timers != timers ? "" : ", again in nine minutes");
