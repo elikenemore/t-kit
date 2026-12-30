@@ -947,7 +947,7 @@ int main() {
   setvbuf(stdout, nullptr, _IOLBF, 0);
   canvas.setColorDepth(16);
   canvas.createSprite(SCREEN_W, SCREEN_H);
-  apps = {roomApp(), batteryApp(), clockApp(), settingsApp(), lightApp(), soundApp(), gameApp(), &claude};
+  apps = {todayApp(), roomApp(), batteryApp(), clockApp(), settingsApp(), lightApp(), soundApp(), gameApp(), &claude};
   scripts::begin();
   home::enter();
   plainTests();

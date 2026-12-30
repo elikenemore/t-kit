@@ -10,6 +10,7 @@
 #include "battery_core.h"
 #include "core_internal.h"
 #include "room_core.h"
+#include "today_core.h"
 
 namespace {
 // One value every 4 minutes for 24 hours, kept in memory that survives sleep and restarts.
@@ -232,7 +233,8 @@ struct BatteryApp : App {
     }
   }
   void enter() override {
-    if (!demo) page = NOW;
+    if (!demo) page = first;
+    first = NOW;
     openedAt = millis();
     level = 0;
     older = 0;
@@ -243,6 +245,8 @@ struct BatteryApp : App {
     acts.add("Sleep", "side button wakes it");
     acts.add("Power off", "only USB wakes it", col::bad);
   }
+  Page first = NOW;
+  void startAt(const char* p) override { first = strcmp(p, "facts") ? NOW : FACTS; }
   void exit() override { endDemo(); acts.clear(); forgetBook(); leds::off(); }
   int fps() override { return page == NOW ? 24 : 10; }
 
@@ -539,6 +543,23 @@ struct BatteryApp : App {
     return n;
   }
   Page lastPage() { return look() && (habit.fullMin || habit.hot || habit.lastsH > 0 || habit.fillMin) ? FACTS : CHARGES; }
+  // For the app Today
+  void tell(digest::Cell& c, bool charges) {
+    if (demo) endDemo();
+    if (charges) {
+      if (!look()) return;
+      c.lastsH = habit.lastsH, c.fullMin = habit.fullMin, c.hot = habit.hot ? habit.hotMost : 0;
+      strlcpy(c.fullText, lasting(habit.fullMin / 60.0f).c_str(), sizeof c.fullText);
+      if (!isOpen(this)) forgetBook();
+      return;
+    }
+    c.ok = power.ok, c.usb = power.usb, c.charging = power.charging, c.full = power.full, c.percent = power.percent;
+    c.habit = false;
+    c.left = power.ok ? minutes(&c.habit) : -1;
+    c.perHour = usual();
+    strlcpy(c.leftText, c.left < 0 ? "" : span(max(1, c.left)).c_str(), sizeof c.leftText);
+    strlcpy(c.lasts, c.lastsH > 0 ? lasting(c.lastsH * power.percent / 100).c_str() : "", sizeof c.lasts);
+  }
   void factsDraw(TFT_eSprite& g) {
     Fact f[FACTS_MOST];
     const int n = facts(f);
@@ -780,7 +801,9 @@ struct BatteryApp : App {
   }
 };
 }  // namespace
-App* batteryApp() { static BatteryApp a; return &a; }
+static BatteryApp& theBattery() { static BatteryApp a; return a; }
+App* batteryApp() { return &theBattery(); }
+void batteryToday(digest::Cell& to, bool charges) { theBattery().tell(to, charges); }
 bool batteryFileGood(const char* path) {
   bool good = false;
   free(BatteryApp::load(path, &good));

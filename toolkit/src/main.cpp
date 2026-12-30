@@ -57,7 +57,7 @@ void setup() {
   cabled::takeBack();
   shelve(SIGNALS, {rfApp(), sensorsApp(), wifiApp(), bleApp(), irApp(), nfcApp()});
   shelve(CONNECT, {guestApp(), extenderApp(), claudeApp(), linkApp(), smartApp(), createApp(), knobApp()});
-  shelve(TOOLS, {roomApp(), soundApp(), clockApp(), batteryApp(), settingsApp()});
+  shelve(TOOLS, {todayApp(), roomApp(), soundApp(), clockApp(), batteryApp(), settingsApp()});
   shelve(PLAY, {radioApp(), lightApp(), gameApp(), prankApp()});
   scripts::begin();
   for (int i = 0; i < LED_COUNT; i++) {  // the bar on the screen and the ring fill together

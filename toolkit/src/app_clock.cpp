@@ -5,6 +5,7 @@
 #include <time.h>
 #include "apps.h"
 #include "sky_core.h"
+#include "today_core.h"
 
 namespace {
 const char* const PATH = "/clock.json";
@@ -689,6 +690,10 @@ struct ClockApp : App {
     leds::off();
   }
   int want = -1;
+  void startAt(const char* p) override {
+    static const struct { const char* name; Page page; } P[] = {{"face", FACE}, {"timer", TIMER}, {"stopwatch", WATCH}, {"focus", FOCUS}, {"alarms", ALARMS}, {"sun", HEAVENS}};
+    for (auto& x : P) if (!strcmp(p, x.name)) want = x.page;
+  }
   void show(Page p) { endDemo(); touched = millis(); if (isOpen(this)) page = p; else { want = p; openApp(id); } noteActivity(); }
   bool keepAwake() override { return page == FACE && power.usb; }
   bool still() const { return page == FACE && !ringing && millis() - touched > 6000; }  // nobody touched it: only the clock
@@ -1393,6 +1398,39 @@ struct ClockApp : App {
     if (sm.guessed) d["note"] = "the place is guessed from the time zone. Another one: weather <town>";
     else if (!sm.placed) d["note"] = "the time zone does not say where this is. For the sun: weather <town>";
   }
+  // For the app Today
+  void tell(digest::Clock& c) {
+    load();
+    if (demo) endDemo();
+    c = digest::Clock();
+    c.set = net::timeValid();
+    for (auto& a : alarms) c.alarms += a.on;
+    if (running) c.timer = (left() + 999) / 1000;
+    if (fOn) c.focus = (fRest() + 999) / 1000, c.resting = fPart % 2;
+    if (swOn) c.watch = watch() / 1000;
+    if (!c.set) return;
+    const time_t now = time(nullptr);
+    c.alarm = dueAt, c.snoozed = dueAt && dueAt == snoozeAt;
+    lookUp();
+    if (sm.placed && sm.sun.kind == almanac::USUAL) {
+      const almanac::Sun& s = sm.sun;
+      if (s.rise > now) c.sun = s.rise, c.rises = true;
+      else if (s.set > now) c.sun = s.set;
+      else {
+        float lat, lon;
+        skyPlace(lat, lon);
+        c.sun = almanac::sunDay(s.noon + 86400, lat, lon).rise, c.rises = true;
+      }
+      strlcpy(c.longer, longerText(sm.longer).c_str(), sizeof c.longer);
+    }
+    if (strcmp(sm.moon.name, "Full moon") && strcmp(sm.moon.name, "New moon")) return;
+    struct tm m = local(now);
+    const int today = m.tm_yday;
+    m.tm_hour = m.tm_min = m.tm_sec = 0, m.tm_isdst = -1;
+    const almanac::Moon first = almanac::moonAt(mktime(&m));  // as it was at midnight: what comes next then may be today
+    if (local(first.nextFull).tm_yday == today) c.fullMoon = first.nextFull;
+    if (local(first.nextNew).tm_yday == today) c.newMoon = first.nextNew;
+  }
   void townsDraw(TFT_eSprite& g) {
     ui::header(g, "Which one?", color);
     if (!towns.empty()) { townList.draw(g, color); ui::footer(g, "Choose", "Take it"); return; }
@@ -1649,4 +1687,6 @@ struct ClockApp : App {
   }
 };
 }  // namespace
-App* clockApp() { static ClockApp a; return &a; }
+static ClockApp& theClock() { static ClockApp a; return a; }
+App* clockApp() { return &theClock(); }
+void clockToday(digest::Clock& to) { theClock().tell(to); }
