@@ -2,9 +2,11 @@
 
 For somebody with the T-Embed in the hand. Everything here was made and tested on a computer, so the first try on a real one is worth a careful look.
 
-**1. Install it.** Open the [build](https://github.com/elikenemore/t-kit/actions) you want, download **firmware** at the bottom and unzip it. On the phone page of the T-Embed: **Firmware**, then **Update**, and pick `firmware.bin`. Your settings stay. If something is wrong afterwards, install the [last release](https://github.com/elikenemore/t-kit/releases/latest) the same way.
+**1. Install it.** Open the [build](https://github.com/elikenemore/t-kit/actions) you want, download **firmware** at the bottom and unzip it. On the phone page of the T-Embed: **Firmware**, then **Update**, and pick `firmware.bin`. Your settings stay. Leave it on for half a minute afterwards: a restart in the first 20 seconds brings the old version back. If something is wrong afterwards, install the [last release](https://github.com/elikenemore/t-kit/releases/latest) the same way.
 
 Once a version from after 2.5.1 is on it, the cable is enough: **New version** in [`pc/room.html`](../pc/room.html). **Apps and backup** there can save a backup first.
+
+Going back to an older version starts the history of Room afresh, so save a backup before that.
 
 **2. Let it check itself.** Open [`pc/room.html`](../pc/room.html) in Chrome or Edge, plug the T-Embed in, press **Connect** and then **Check the T-Embed**. It takes two minutes. **Copy the result** puts it on the clipboard. Lines that start with *Look* are worth telling.
 
