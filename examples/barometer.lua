@@ -11,12 +11,15 @@ local X, Y, R = 82, 88, 58
 local LO, HI = 960, 1060                       -- hPa at the two ends of the dial
 local WORDS = {{970, "storm"}, {990, "rain"}, {1010, "change"}, {1030, "fair"}, {1050, "dry"}}
 local us = store.get("us", true)
-local mark = store.get("mark")                 -- hPa
+local mark = store.get("mark")                 -- {here = hPa at your place, sea = as in the weather report, if it is known}
 local now, readAt = {}, nil
 local shown                                    -- the needle swings, it does not jump
 local facts, factsAt, fact = {}, nil, 1
 
 local function value() return now.seaHpa or now.hPa end
+-- The needle you left, in the same kind of pressure as the other one
+local function left() return type(mark) == "table" and (now.seaHpa and mark.sea or not now.seaHpa and mark.here) or nil end
+local function leave() mark = {here = now.hPa, sea = now.seaHpa}; store.set("mark", mark) end
 local function angle(p) return -135 + 270 * math.max(0, math.min(1, (p - LO) / (HI - LO))) end
 local function spot(p, r)
   local a = math.rad(angle(p))
@@ -40,7 +43,7 @@ function start() read() end
 
 function loop(input)
   if input.turn ~= 0 then us = not us; store.set("us", us); sound.tick() end
-  if input.click and value() then mark = value(); store.set("mark", mark); sound.ok(); screen.toast("The thin needle is set") end
+  if input.click and value() then leave(); sound.ok(); screen.toast("The thin needle is set") end
   if sys.millis() - readAt > 2000 then read() end
   if value() and (not factsAt or sys.millis() - factsAt > 300000) then learn() end
   if #facts > 1 then fact = (sys.millis() - factsAt) // 6000 % #facts + 1 end
@@ -85,16 +88,17 @@ function draw()
     return
   end
   dial()
-  if mark then needle(mark, R - 8, 10, 0x8a7a52, 1) end
+  local was = left()
+  if was then needle(was, R - 8, 10, 0x8a7a52, 1) end
   needle(shown or p, R - 6, 14, "text", 3)
   screen.circle(X, Y, 5, "accent")
 
   local x = 160
   local w = screen.text(say(p), x, 32, "text", 3)
   screen.text(us and "inHg" or "hPa", x + w + 7, 38, "dim")
-  local d = mark and p - mark or 0
+  local d = was and p - was or 0
   local moved = us and math.abs(d) / 33.8639 or math.abs(d)
-  if not mark then screen.text("Click to set the needle", x, 62, "dim")
+  if not was then screen.text("Click to set the needle", x, 62, "dim")
   elseif math.abs(d) < 0.3 then screen.text("Same as when you set it", x, 62, "dim")
   else screen.text((d > 0 and "Up " or "Down ") .. string.format(us and "%.2f" or "%.1f", moved) .. " since you set it", x, 62, d > 0 and "good" or "warn") end
   screen.text(now.outlook or "It needs three hours", x, 82, "accent")
@@ -105,7 +109,7 @@ end
 
 function command(verb)
   if verb == "read" then read(); return value() or "no sensor for air pressure is plugged in" end
-  if verb == "mark" then read(); if not value() then return false end mark = value(); store.set("mark", mark); return true end
+  if verb == "mark" then read(); if not value() then return false end leave(); return true end
 end
 
 function stop() led.off() end

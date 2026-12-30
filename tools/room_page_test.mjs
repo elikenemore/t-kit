@@ -166,6 +166,8 @@ for (const colorScheme of ['light', 'dark']) { // a look around
   await p.click('#compare'); await p.click('text=7 days'); await p.waitForTimeout(100)
   check(await p.locator('#facts li').count() >= 4 && !/NaN|undefined|Infinity/.test(await p.locator('body').innerText()), 'what stands out: ' + (await p.locator('#facts li').allInnerTexts()).join(' | ').replaceAll('\n', ': '))
   check(await p.evaluate(() => localStorage.getItem('tkit-room-past')) === null, 'invented readings are not kept')
+  await p.locator('#which >> text=Humidity').focus(); await p.waitForTimeout(2600); await p.keyboard.press('Enter'); await p.waitForTimeout(100)
+  check(await p.evaluate(() => document.activeElement.textContent) === 'Humidity' && await p.evaluate(() => which) === 'humidity', 'buttons keep the focus while new values come')
   await p.click('#which >> text=CO2')
   await p.click('text=7 days')
   await p.waitForTimeout(200)

@@ -130,7 +130,7 @@ class Chips {
   void sleep() {
     for (auto& c : chip) {
       if (c.kind == SCD4X) w.cmd(c.addr, {0x3F, 0x86});
-      else if (c.kind == SCD30 && c.told) w.cmd(c.addr, {0x01, 0x04});  // only if it was started here: it writes this to its own memory
+      else if (c.kind == SCD30 && told30) w.cmd(c.addr, {0x01, 0x04}), told30 = 0;  // only if it was started here: it writes this to its own memory
       else continue;
       c.step = 0, c.at = 0, c.told = 0;
     }
@@ -141,6 +141,7 @@ class Chips {
   Wires& w;
   int next = 0, turn = 0;
   uint32_t searchAt = 0;
+  uint16_t told30 = 0;       // the air pressure an SCD30 was started with, 0 = it was not. Kept here, as a loose plug makes it come and go
 
   // Not here: 0x24, 0x55 and 0x6B are inside the T-Embed
   void search(uint32_t now) {
@@ -310,6 +311,7 @@ class Chips {
         if (c.step == 1) return w.cmd(a, {0xAC, 0x33, 0x00}) && wait(c, now, 85);
         if (!w.read(a, b, 7)) return false;
         if (b[0] & 0x80) return again(c, now);
+        if (!(b[0] & 8)) return false;  // it did not take the command to start, the next try sends the other one
         if (crc8(b, 6) != b[6] && !(b[6] == 0xFF && w.read(a, b + 7, 7) && !memcmp(b, b + 7, 7))) return false;  // an AHT10 has no check byte: twice the same
         return done(c, now, ahtTemp(b), ahtHumid(b), NAN, NAN, NAN, 1);
       case SCD4X:
@@ -351,11 +353,11 @@ class Chips {
           return p && done(c, now, (int16_t)le16(b + 3) / 100.0f, NAN, p / 4096.0f);
         }
       case BMP180:
-        if (c.step == 0) return same(c, 0xAA) && w.cmd(a, {0xF4, 0x2E}) && wait(c, now, 6);
+        if (c.step == 0) return same(c, 0xAA) && w.cmd(a, {0xF4, 0x2E}) && wait(c, now, 10);
         if (c.step == 1) {
           if (!w.sure(a, 0xF6, b, 2)) return false;
           c.raw = be16(b);
-          return w.cmd(a, {0xF4, 0x34 | 3 << 6}) && wait(c, now, 28);
+          return w.cmd(a, {0xF4, 0x34 | 3 << 6}) && wait(c, now, 32);
         }
         {
           if (!w.sure(a, 0xF6, b, 3)) return false;
@@ -424,10 +426,10 @@ class Chips {
         const uint16_t p = ambient >= 700 && ambient <= 1200 ? lroundf(ambient) : 0;
         if (c.step == 0) {
           // It writes this to its own memory, so not more often than needed
-          if (!c.told || (p && abs(p - c.told) > 10)) {
+          if (!told30 || (p && abs(p - told30) > 10)) {
             const uint8_t q[2] = {(uint8_t)(p >> 8), (uint8_t)p};
             if (!w.cmd(a, {0x00, 0x10, q[0], q[1], crc8(q, 2)})) return false;
-            c.told = p ? p : 1;
+            told30 = p ? p : 1;
           }
           return wait(c, now, 100);
         }
@@ -438,7 +440,7 @@ class Chips {
             c.step = 1;
             c.at = now + 500;
             if (++c.tries < 40) return true;
-            c.told = 0;  // perhaps it lost its power: start it again
+            told30 = 0;  // perhaps it lost its power: start it again
             return false;
           }
           return w.cmd(a, {0x03, 0x00}) && wait(c, now, 6);
@@ -458,7 +460,7 @@ class Chips {
         if (!w.askSure(a, 0x00, &set) || set != (hi << 8 | lo) || !w.askSure(a, 0x04, &raw)) return false;
         if (!dark && raw <= 100) return w.cmd(a, {0x00, 1, 0x08}) && w.cmd(a, {0x00, 0x80, 0x08}) && wait(c, now, 500);
         w.cmd(a, {0x00, 1, 0x10});  // off
-        return done(c, now, NAN, NAN, NAN, NAN, dark ? raw * 0.0072f : fminf(vemlBright(raw), 100000));
+        return done(c, now, NAN, NAN, NAN, NAN, dark ? raw * 0.0084f : fminf(vemlBright(raw), 100000));
       }
       default: return false;
     }

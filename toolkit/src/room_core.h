@@ -178,7 +178,7 @@ inline float sht4Humid(uint16_t r) { return fminf(fmaxf(-6 + 125 * r / 65535.0f,
 inline float sht2Temp(uint16_t r) { return -46.85f + 175.72f * r / 65536; }  // HTU21, Si7021, SHT2x
 inline float sht2Humid(uint16_t r) { return fminf(fmaxf(-6 + 125.0f * r / 65536, 0), 100); }
 // Raw counts of a VEML7700 at the lowest gain and 100 ms. In bright light it reads too little, by a curve from its maker
-inline float vemlBright(uint16_t r) { const double l = r * 0.4608; return l < 1000 ? l : (((6.0135e-13 * l - 9.3924e-9) * l + 8.1488e-5) * l + 1.0023) * l; }
+inline float vemlBright(uint16_t r) { const double l = r * 0.5376; return l < 1000 ? l : (((6.0135e-13 * l - 9.3924e-9) * l + 8.1488e-5) * l + 1.0023) * l; }
 inline float ahtHumid(const uint8_t* b) { return ((uint32_t)b[1] << 12 | b[2] << 4 | b[3] >> 4) * 100 / 1048576.0f; }
 inline float ahtTemp(const uint8_t* b) { return ((uint32_t)(b[3] & 15) << 16 | b[4] << 8 | b[5]) * 200 / 1048576.0f - 50; }
 
@@ -528,22 +528,34 @@ inline Usual usual(const Week& t, Ch c) {
   u.spread = sqrtf(u.spread);
   return u;
 }
-// What the last six days had at one quarter of an hour of the day, today left out. quarter: 0 is midnight, 95 is 11:45 PM
-inline Range usualAt(const Week& t, Ch c, int quarter, int todayS) {
-  Range r;
-  double sum = 0;
-  for (int k = 1; k <= 6; k++) for (int q = quarter - 1; q <= quarter + 1; q++) {  // with its neighbors, for a calm curve
-    const int ago = todayS / Week::S - q + k * 86400 / Week::S;
-    const float x = ago > todayS / Week::S && ago < Week::N ? t.at(c, ago) : NAN;
-    if (isnan(x)) continue;
-    if (isnan(r.lo) || x < r.lo) r.lo = x;
-    if (isnan(r.hi) || x > r.hi) r.hi = x;
-    sum += x;
-    r.n++;
+// The day from midnight to midnight, in quarters of an hour: today, and what the six days before had at that time
+struct UsualDay {
+  float today[96];
+  Range before[96];
+  // when(ago, day, quarter) says to which day (0 = today) and quarter a step belongs. Only the calendar knows: some days have 23 or 25 hours.
+  // known: older ones could be from any time
+  template <class When>
+  void make(const Week& t, Ch c, int known, When when) {
+    float sum[96] = {};
+    for (int q = 0; q < 96; q++) today[q] = NAN, before[q] = Range();
+    for (int a = (known < Week::N ? known : Week::N) - 1; a >= 0; a--) {
+      const float x = t.at(c, a);
+      if (isnan(x)) continue;
+      int day, at;
+      when(a, day, at);
+      if (at < 0 || at > 95 || day < 0 || day > 6) continue;
+      if (!day) { today[at] = x; continue; }
+      for (int q = at ? at - 1 : 0; q <= at + 1 && q < 96; q++) {  // for its neighbors too: a calm curve
+        Range& r = before[q];
+        if (isnan(r.lo) || x < r.lo) r.lo = x;
+        if (isnan(r.hi) || x > r.hi) r.hi = x;
+        sum[q] += x;
+        r.n++;
+      }
+    }
+    for (int q = 0; q < 96; q++) if (before[q].n) before[q].mean = sum[q] / before[q].n;
   }
-  if (r.n) r.mean = sum / r.n;
-  return r;
-}
+};
 // Is that something to talk about? least: smaller differences never are
 inline bool strange(const Usual& u, float now, float least) { return u.days >= 3 && fabsf(now - u.mean) > fmaxf(least, 2 * u.spread); }
 

@@ -99,7 +99,7 @@ struct Veml : Part {  // forgets the question between two transfers, so only ask
   bool write(const uint8_t* b, int n) override { if (n == 3) r[b[0] & 15] = b[1] | b[2] << 8; return true; }
   bool read(uint8_t*, int) override { return false; }
   bool ask(uint8_t a, uint8_t* b, int n) override {
-    if (a == 4) r[4] = r[0] & 1 ? 0 : fmin(65535, lux / (r[0] == 0x1000 ? 0.4608 : r[0] == 0x0880 ? 0.0072 : 1e9));
+    if (a == 4) r[4] = r[0] & 1 ? 0 : fmin(65535, lux / (r[0] == 0x1000 ? 0.5376 : r[0] == 0x0880 ? 0.0084 : 1e9));
     for (int i = 0; i < n; i++) b[i] = r[a & 15] >> i * 8;
     return true;
   }
@@ -130,7 +130,7 @@ int main() {
     const int32_t f = c.fine(27898);
     check(abs(f - 2399) < 2 && near(c.temp(f), 15.0, 0.06) && near(c.hPa(23843 << over, f, over), 699.64, over ? 0.05 : 0.02), "BMP180: the data sheet's example, 15.0 C and 699.64 hPa"); }
   { const uint8_t b[] = {0x68, 0x3A}; check(crc8(b, 2, 0) == 0x7C && near(sht2Temp(0x683A), 24.7, 0.06), "HTU21: the data sheet's example, 683A has 7C and is 24.7 C"); }
-  check(near(vemlBright(1000), 460.8, 0.1) && vemlBright(65535) > 60000, "VEML7700: straight in a room, a curve in the sun");
+  check(near(vemlBright(1000), 537.6, 0.1) && vemlBright(65535) > 60000, "VEML7700: straight in a room, a curve in the sun");
   check(near(shtTemp(0x6666), 25, 0.01) && near(sht4Humid(0x8000), 56.5, 0.01) && near(sht3Humid(0x8000), 50, 0.01), "SHT3x, SHT4x");
   { const uint8_t b[] = {0x1C, 0x80, 0x00, 0x06, 0x00, 0x00}; check(near(ahtHumid(b), 50, 0.01) && near(ahtTemp(b), 25, 0.01), "AHT20"); }
   for (int c = 0; c < CHANNELS; c++) {
@@ -272,6 +272,15 @@ int main() {
     int later = 0; for (auto& q : s->heard) later += q.size() == 5 && q[1] == 0x10;
     check(starts == 1 && later <= 2, "it is started once, not at every fault: that wears out its memory");
     c.sleep(); check(s->heard.back() == std::vector<uint8_t>({0x01, 0x04}), "and stopped before sleep");
+    struct Stubborn : Talker {  // an AHT10 that nods at the wrong command to start, and does not start
+      bool on = false;
+      bool write(const uint8_t* b, int n) override { if (n && b[0] == 0xE1) on = true; return Talker::write(b, n); }
+      bool read(uint8_t* b, int n) override { if (on) return Talker::read(b, n); memset(b, 0, n); return true; }
+    };
+    auto o2 = std::make_shared<Stubborn>(); o2->strict = false; for (auto& q : {std::vector<uint8_t>{}, {0xAC, 0x33, 0x00}, {0xE1, 0x08, 0x00}}) o2->says[q] = y;
+    w.parts[0x38] = o2; t = run(c, t, 16000);
+    for (auto& k : c.chip) if (k.kind == AHT20) check(o2->on && near(k.v[TEMP], 25, 0.01), "an AHT10 that takes only its own command to start");
+    o2->there = false; t = run(c, t, 30000);
     w.parts[0x38] = o; t = run(c, t, 14000); c.best(t, v);
     int aht = 0; for (auto& k : c.chip) aht += k.kind == AHT20 && k.goodAt && near(k.v[TEMP], 25, 0.01);
     check(aht == 1, "an old AHT10 without a check byte");
@@ -328,11 +337,22 @@ int main() {
   { Weather w = pressure([](float h) { return 990 - h; }, 20); check(isnan(w.change) && w.minutes == 38, "40 minutes are too little"); }
   { Weather w = pressure([](float h) { return h > 0.5f && h < 1.2f ? NAN : 990 - h * 0.5f; }, 90); check(near(w.change, 1.5, 0.1) && !w.moved, "a gap does no harm"); }
 
-  { auto w = std::make_unique<Week>(); const int today = 14 * 3600 + 40 * 60; w->clear(today + 86400 * 30);  // 2:40 PM
-    for (int a = 0; a < Week::N; a++) { const int s = ((today / 900 - a) % 96 + 96) % 96; w->v[TEMP][Week::N - 1 - a] = pack(TEMP, (a > today / 900 ? 20 : 99) + s * 0.05f); }
-    const Range r = usualAt(*w, TEMP, 32, today), late = usualAt(*w, TEMP, 95, today), first = usualAt(*w, TEMP, 0, today);
-    check(r.n == 18 && near(r.mean, 21.6, 0.02) && near(r.lo, 21.55, 0.02) && near(r.hi, 21.65, 0.02), "8 AM on a usual day, without today");
-    check(late.n >= 15 && late.hi < 30 && first.n == 18 && first.hi < 30, "just before and at midnight too"); }
+  { auto w = std::make_unique<Week>(); w->clear(86400 * 30);
+    setenv("TZ", "CST6CDT,M3.2.0,M11.1.0", 1); tzset();
+    for (const time_t now : {1805056200, 1805167800, 1825773300}) {  // days around both clock changes of 2027
+      // A value that only depends on the hour of the day
+      auto when = [&](int ago, int& day, int& q) { const time_t s = now - ago * 900; struct tm a, b; localtime_r(&now, &a); localtime_r(&s, &b); day = dayNumber(a.tm_year + 1900, a.tm_mon + 1, a.tm_mday) - dayNumber(b.tm_year + 1900, b.tm_mon + 1, b.tm_mday); q = b.tm_hour * 4 + b.tm_min / 15; };
+      for (int a = 0; a < Week::N; a++) { int d, q; when(a, d, q); w->v[TEMP][Week::N - 1 - a] = pack(TEMP, (d ? 0 : 40) + q * 0.1f); }
+      UsualDay u;
+      u.make(*w, TEMP, Week::N, when);
+      int d, q, wrong = 0;
+      when(0, d, q);
+      for (int i = 0; i < 96; i++) wrong += !u.before[i].n || !near(u.before[i].mean, i * 0.1f, 0.06) || u.before[i].hi - u.before[i].lo > 0.22 || (i <= q && !isnan(u.today[i]) && !near(u.today[i], 40 + i * 0.1f, 0.02)) || (i > q && !isnan(u.today[i]));
+      check(!wrong, "a usual day, also when the clocks change");
+      u.make(*w, TEMP, 5, when);
+      int n = 0;
+      for (int i = 0; i < 96; i++) n += u.before[i].n;
+      check(!n, "nothing from times that nobody knows"); } }
   puts("-- what it means");
   check(near(dewPoint(20, 50), 9.26, 0.05) && near(dewPoint(25, 100), 25, 0.05), "dew point");
   check(near(waterGrams(20, 50), 8.65, 0.08), "water in the air");

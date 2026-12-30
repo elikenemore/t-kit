@@ -14,12 +14,19 @@ namespace {
 using namespace room;
 
 struct I2c : Wires {
+  struct Patience {  // an SCD30 stops the wires for up to 30 ms while it thinks
+    const bool on;
+    explicit Patience(uint8_t a) : on(a == 0x61) { if (on) Wire.setTimeOut(60); }
+    ~Patience() { if (on) Wire.setTimeOut(20); }
+  };
   bool write(uint8_t a, const uint8_t* b, int n) override {
+    const Patience p(a);
     Wire.beginTransmission(a);
     if (n) Wire.write(b, n);
     return Wire.endTransmission() == 0;
   }
   bool read(uint8_t a, uint8_t* b, int n) override {
+    const Patience p(a);
     if (Wire.requestFrom((int)a, n) != n) return false;
     for (int i = 0; i < n; i++) b[i] = Wire.read();
     return true;
@@ -879,16 +886,27 @@ struct RoomApp : App {
     const time_t now = time(nullptr);
     struct tm m;
     localtime_r(&now, &m);
-    const int today = m.tm_hour * 3600 + m.tm_min * 60 + m.tm_sec, at = today / 900, x = 42, w = 270, y = 46, h = 80;
-    static Range band[96];
-    static float line[96];
+    const int at = m.tm_hour * 4 + m.tm_min / 15, x = 42, w = 270, y = 46, h = 80;
+    static UsualDay u;
+    static uint32_t madeAt = 0;
+    static int madeOf = -1;
+    if (madeOf != what || madeAt != millis() / 5000) {  // 700 looks into the calendar are too many for every picture
+      madeOf = what, madeAt = millis() / 5000;
+      const int32_t today = dayNumber(m.tm_year + 1900, m.tm_mon + 1, m.tm_mday);
+      u.make(t, what, demo || offSince >= 0 ? Week::N : (rtcS() - bootS) / Week::S, [&](int ago, int& day, int& q) {
+        const time_t s = now - (time_t)ago * Week::S;
+        struct tm d;
+        localtime_r(&s, &d);
+        day = today - dayNumber(d.tm_year + 1900, d.tm_mon + 1, d.tm_mday), q = d.tm_hour * 4 + d.tm_min / 15;
+      });
+    }
+    const Range* band = u.before;
+    float* line = u.today;
+    if (has(what)) line[at] = val[what];
     float lo = NAN, hi = NAN;
     int known = 0;
     auto wider = [&](float v) { if (isnan(v)) return; if (isnan(lo) || v < lo) lo = v; if (isnan(hi) || v > hi) hi = v; };
     for (int q = 0; q < 96; q++) {
-      band[q] = usualAt(t, what, q, today);
-      line[q] = q <= at ? t.at(what, at - q) : NAN;
-      if (q == at && isnan(line[q])) line[q] = val[what];
       known += band[q].n > 0;
       wider(band[q].lo), wider(band[q].hi), wider(line[q]);
     }

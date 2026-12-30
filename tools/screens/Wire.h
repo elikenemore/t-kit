@@ -6,6 +6,7 @@ struct TwoWire {  // write and read are filled in by tools/screens.cpp, which pr
   std::function<bool(int, const std::vector<uint8_t>&)> onWrite;
   std::function<std::vector<uint8_t>(int, int)> onRead;
   int to = 0;
+  void setTimeOut(int) {}
   std::vector<uint8_t> out, in;
   size_t at = 0;
   void beginTransmission(int a) { to = a; out.clear(); }

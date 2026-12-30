@@ -475,9 +475,14 @@ function keep() {
 }
 
 function buttons() { for (const b of [$('#connect'), $('#connect2')]) b.textContent = usb ? 'Disconnect' : 'Connect'; $('#connect').hidden = !usb && !$('#start').hidden; $('#check').hidden = !usb }
+// A row of buttons, one pressed. They stay the same ones while the page draws again, or a press or the focus would get lost
+function choices(box, list, on, chosen) {
+  if ([...box.children].map(b => b.textContent).join('|') !== list.map(l => l[0]).join('|')) box.replaceChildren(...list.map(([name, v]) => { const b = el('button', name); b.onclick = () => chosen(v); return b }))
+  list.forEach((l, i) => box.children[i].setAttribute('aria-pressed', l[1] === on))
+}
 function pick() {
   const old = ending() - log.oldest()
-  $('#ranges').replaceChildren(...RANGES.filter(r => r[1] <= 7 * DAY || old > r[1] / 4).filter(r => !(end && r[1] < HOUR)).map(([name, ms]) => { const b = el('button', name); b.setAttribute('aria-pressed', ms === range); b.onclick = () => { range = ms; store.set('range', ms); pick(); draw() }; return b }))
+  choices($('#ranges'), RANGES.filter(r => r[1] <= 7 * DAY || old > r[1] / 4).filter(r => !(end && r[1] < HOUR)), range, ms => { range = ms; store.set('range', ms); pick(); draw() })
   for (const b of $('#units').children) b.setAttribute('aria-pressed', (b.dataset.u === 'f') === f)
 }
 
@@ -566,7 +571,7 @@ function hours24() {
   const days = range > 8 * DAY ? 30 : 7, { rows, usual } = k ? hourly(log, k.key, ending(), days) : { rows: [] }
   box.hidden = range < DAY || rows.length < 2
   if (box.hidden) return cells = []
-  $('#which').replaceChildren(...known.map(x => { const b = el('button', x.name); b.setAttribute('aria-pressed', x === k); b.onclick = () => { which = x.key; store.set('which', which); draw() }; return b }))
+  choices($('#which'), known.map(x => [x.name, x.key]), k.key, v => { which = v; store.set('which', which); draw() })
   const g = $('#grid'), w = Math.max(280, g.clientWidth || 900), left = 58, hh = days > 7 ? 15 : 21, gap = 2, cw = (w - left) / 24, all = rows.flatMap(r => r.v).filter(v => v != null), top = 4
   let lo = Math.min(...all), hi = Math.max(...all)
   const low = lo, high = hi
