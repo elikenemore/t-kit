@@ -144,7 +144,7 @@ void sky(TFT_eSprite& g, int code, bool day, int cx, int cy, int s, uint16_t bg 
     if (day) {
       g.fillSmoothCircle(x, y, r, SUN);
       for (int k = 0; k < 8; k++) {
-        float a = k * PI / 4 + millis() / 9000.0f;
+        float a = k * PI / 4 + millis() % 3600000 / 9000.0f;
         g.drawWideLine(x + sinf(a) * r * 1.4f, y - cosf(a) * r * 1.4f, x + sinf(a) * r * 1.85f, y - cosf(a) * r * 1.85f, max(1.0f, s / 20.0f), SUN);
       }
     } else {
@@ -165,7 +165,7 @@ void sky(TFT_eSprite& g, int code, bool day, int cx, int cy, int s, uint16_t bg 
     g.fillTriangle(x + s * 0.12f, t + s * 0.13f, x - s * 0.04f, t + s * 0.13f, x - s * 0.08f, t + s * 0.36f, SUN);
   } else if (wet || snow) {
     for (int k = 0; k < 3; k++) {  // drops fall, flakes fall slower
-      float f = (millis() / (snow ? 1600.0f : 800.0f) + k * 0.37f), x = cx + (k - 1) * s * 0.24f, d = cy + s * (0.24f + 0.2f * (f - floorf(f)));
+      float f = (millis() % 3600000 / (snow ? 1600.0f : 800.0f) + k * 0.37f), x = cx + (k - 1) * s * 0.24f, d = cy + s * (0.24f + 0.2f * (f - floorf(f)));
       if (snow) g.fillSmoothCircle(x, d, max(1.0f, s * 0.045f), TFT_WHITE, bg);
       else g.drawWideLine(x + s * 0.03f, d - s * 0.04f, x - s * 0.02f, d + s * 0.06f, max(1.5f, s / 18.0f), SKY);
     }
@@ -478,7 +478,7 @@ struct ClockApp : App {
         uint16_t f = TUNE[note++ % 8];
         if (f) sfx::tone(f, 210, constrain(0.3f + since / 25000.0f, 0.3f, 1.0f));
       }
-      int v = 90 + 80 * sinf(millis() / 400.0f);
+      int v = 90 + 80 * sinf(millis() % 3600000 / 400.0f);
       for (int i = 0; i < LED_COUNT; i++) leds::set(i, 85 + v, (85 + v) * 6 / 10, v / 3);
     }
     leds::show();
@@ -1057,7 +1057,7 @@ struct ClockApp : App {
     ui::text(g, fName(fPart), x, 34, c, 2);
     ui::text(g, rest ? "Get up, look outside." : "One task, no phone.", x, 56, col::text);
     for (int k = 0; k < 4; k++) {
-      uint16_t f = k * 2 < fPart ? c : k * 2 == fPart ? ui::blend(col::panel2, c, fOn ? 128 + 100 * sinf(millis() / 500.0f) : 120) : col::panel2;
+      uint16_t f = k * 2 < fPart ? c : k * 2 == fPart ? ui::blend(col::panel2, c, fOn ? 128 + 100 * sinf(millis() % 3600000 / 500.0f) : 120) : col::panel2;
       g.fillSmoothCircle(x + 8 + k * 26, 90, 8, f, col::bg);
     }
     ui::text(g, "Round " + String(fPart / 2 + 1) + " of 4", x, 106, col::dim);
@@ -1119,7 +1119,7 @@ struct ClockApp : App {
   void ringDraw(TFT_eSprite& g) {
     bool alarm = ringing == ALARM_RING;
     uint16_t c = alarm ? col::warn : col::bad;
-    float w = sinf(millis() / 60.0f) * (millis() / 700 % 2 ? 0 : 1), pulse = millis() % 1400 / 1400.0f;
+    float w = sinf(millis() % 3600000 / 60.0f) * (millis() / 700 % 2 ? 0 : 1), pulse = millis() % 1400 / 1400.0f;
     ui::header(g, alarm ? "Alarm" : "Timer", c);
     for (int k = 0; k < 2; k++) { float p = fmodf(pulse + k * 0.5f, 1); g.drawCircle(82, 88, 30 + p * 32, ui::blend(c, col::bg, p * 255)); g.drawCircle(82, 88, 31 + p * 32, ui::blend(c, col::bg, p * 255)); }
     bell(g, 82 + w * 4, 88, 50, c);

@@ -567,7 +567,7 @@ struct SoundApp : App {
       float s = powf(1.5f, sens - 5) / 9000;
       int py = 88;
       for (int i = 0; i < 300; i++) {
-        float v = demo ? 0.6f * sinf(i * 0.09f) + 0.25f * sinf(i * 0.27f + millis() / 400.0f) : (sample(max(0, from - i * 2)) + sample(max(0, from - i * 2 - 1))) / 2 * s;
+        float v = demo ? 0.6f * sinf(i * 0.09f) + 0.25f * sinf(i * 0.27f + millis() % 3600000 / 400.0f) : (sample(max(0, from - i * 2)) + sample(max(0, from - i * 2 - 1))) / 2 * s;
         int y = 88 - 56 * constrain(v, -1.0f, 1.0f);
         if (i) { g.drawLine(x0 + i - 1, py, x0 + i, y, color); g.drawLine(x0 + i - 1, py + 1, x0 + i, y + 1, color); }
         py = y;
@@ -696,7 +696,7 @@ struct SoundApp : App {
     big(g, String(NOTES[m % 12]), 46, 34, v > 0.05f ? color : col::dim);
     ui::text(g, VOICES[instr], 14, 80, col::text);
     g.fillRoundRect(100, 30, SCREEN_W - 106, 66, 5, col::panel);
-    float t = demo ? 0 : millis() / 1000.0f;
+    float t = demo ? 0 : millis() % 3600000 / 1000.0f;
     int last = 63;
     float cyc = 1.5f * powf(2, (m - 48) / 18.0f);  // higher notes, tighter waves
     for (int i = 0; i < 206; i++) {
@@ -724,7 +724,7 @@ struct SoundApp : App {
     ui::text(g, noteName(lroundf(m)), SCREEN_W - 12, 34, color, 3, ui::R);
     ui::text(g, WAVES[wave], SCREEN_W - 12, 61, col::dim, 1, ui::R);
     g.fillRoundRect(6, 88, SCREEN_W - 12, 46, 5, col::panel);
-    float cyc = 2 * powf(2, (m - 27) / 22), t = on ? millis() / 1000.0f : 0;
+    float cyc = 2 * powf(2, (m - 27) / 22), t = on ? millis() % 3600000 / 1000.0f : 0;
     int last = 111;
     for (int i = 0; i < 300; i++) {
       float p = i / 300.0f * cyc + t;
@@ -802,7 +802,7 @@ struct SoundApp : App {
     demo = true;
     show((Page)P[n - 1]);
     if (n == 1) for (int i = 0; i < 150; i++) { db = 52 + 10 * sinf(i * 0.13f) + random(80) / 10.0f; k->trace.push(db); dbSum += db; dbN++; dbMax = max(dbMax, db); }
-    if (page == SPEC) { view = n - 2; for (int i = 90; i; i--) fakeBands(millis() / 1000.0f - i * 0.032f); }
+    if (page == SPEC) { view = n - 2; for (int i = 90; i; i--) fakeBands(millis() % 3600000 / 1000.0f - i * 0.032f); }
     if (n == 5) { tuning = 0; hz = 440.6f; judge(); }
     if (n == 6) { tuning = 1; hz = 109.1f; judge(); }
     if (n > 7 && page == REC) {

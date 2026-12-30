@@ -416,6 +416,40 @@ static void demos(App* a) {
   a->exit();
 }
 
+// Seven weeks after it was switched on, the counter of milliseconds begins at zero again. Nobody should notice
+static int wrap() {
+  canvas.setColorDepth(16);
+  canvas.createSprite(SCREEN_W, SCREEN_H);
+  ms = 0u - 120000;
+  wall = 1798680600 - ms / 1000;
+  apps = {roomApp(), clockApp(), batteryApp(), settingsApp(), lightApp(), soundApp(), gameApp()};
+  power.ok = true, power.percent = 72, power.tempC = 31, power.fullMah = 1236, power.leftMah = 890, power.designMah = 1300, power.ma = -100, power.mv = 4020;
+  plugIn();
+  plugged = true;
+  openApp("clock");
+  ask(clockApp(), "stopwatch start");
+  ask(clockApp(), "timer 240");
+  ask(roomApp(), "stream 5");
+  int rang = 0, told = 0;
+  for (int i = 0; i < 1000; i++) {
+    const uint32_t was = ms;
+    answer.clear();
+    pass(Input(), 300);
+    if (ms < was) wall += 4294967;  // the clock of the device goes on
+    if (says("\"ringing\":\"timer\"")) rang = i;
+    told += says("\"event\":\"room\"") && says("tempC");
+    if (i % 100 == 50) openApp(apps[i / 100 % apps.size()]->id);
+  }
+  check(rang > 797 && rang < 803, "a timer over the end of the counter rings on time");
+  check(told > 50, "the sensors go on");
+  ask(clockApp(), "stop");
+  ask(clockApp(), "status");
+  check(says("\"ms\":300000") || says("\"ms\":299"), "the stopwatch too");
+  ask(roomApp(), "now");
+  check(says("\"tempC\":22") || says("\"tempC\":21.9"), "and so does Room");
+  return bad;
+}
+
 // "./screens talk": the Room app with two sensors and a day of history, as if it was on the cable. Commands on the input, one a line;
 // "wait <ms>" lets time pass. tools/room_page_test.mjs puts pc/room.html in front of it.
 static int talk() {
@@ -448,6 +482,7 @@ static int talk() {
 
 int main(int argc, char** argv) {
   if (argc > 1 && !strcmp(argv[1], "talk")) return talk();
+  if (argc > 1 && !strcmp(argv[1], "wrap")) return wrap();
   if (argc > 2 && !strcmp(argv[1], "woke")) return woke(strtoul(argv[2], nullptr, 10), argc > 3);
   if (argc > 3 && !strcmp(argv[1], "clock")) return clockWoke(atol(argv[2]), atol(argv[3]));
   if (argc > 1) return later(argc > 2);
@@ -579,6 +614,7 @@ int main(int argc, char** argv) {
   openApp("room");
 
   clockTests();
+  check(!system((std::string(argv[0]) + " wrap").c_str()), "seven weeks without a restart");
 
   disk["/apps/snake.lua"] = std::string(3000, 'x'), disk["/x.json.tmp"] = "{", disk["/apps/a.lua.new"] = "y";
   ask(settingsApp(), "storage");

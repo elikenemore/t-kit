@@ -239,7 +239,7 @@ struct SettingsApp : App {
       uint16_t c = ui::blend(rgb(120, 90, 20), rgb(255, 214, 80), v * 255);
       int r = 14 + 8 * v;
       g.fillSmoothCircle(92, 72, r, c, col::bg);
-      for (int k = 0; k < 12; k++) { float a = k * PI / 6 + millis() / 5000.0f, l = r + 9 + 12 * v; g.drawWideLine(92 + sinf(a) * (r + 6), 72 - cosf(a) * (r + 6), 92 + sinf(a) * l, 72 - cosf(a) * l, 3, c); }
+      for (int k = 0; k < 12; k++) { float a = k * PI / 6 + millis() % 3600000 / 5000.0f, l = r + 9 + 12 * v; g.drawWideLine(92 + sinf(a) * (r + 6), 72 - cosf(a) * (r + 6), 92 + sinf(a) * l, 72 - cosf(a) * l, 3, c); }
       big(g, String((int)lroundf(v * 100)), "%", "Less saves battery");
       steps(g, 16, S().brightness, rgb(255, 214, 80));
     } else if (sel == LEDS) {

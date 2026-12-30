@@ -196,7 +196,7 @@ struct BatteryApp : App {
     uint16_t dark = ui::blend(col::panel, c, 120);
     g.fillSmoothRoundRect(x + 6, y + 6, fw, h - 12, min(6, fw / 2), dark, col::panel);
     if (fw > 16 && fw < full - 5) for (int j = 0; j < h - 12; j++)  // the surface moves a little, like water
-      g.drawFastHLine(x + fw - 4, y + 6 + j, 10 + lroundf(2.5f * sinf(j / 8.0f + millis() / 450.0f)), dark);
+      g.drawFastHLine(x + fw - 4, y + 6 + j, 10 + lroundf(2.5f * sinf(j / 8.0f + millis() % 3600000 / 450.0f)), dark);
     if (p().charging && fw < full - 8) for (int k = 0; k < 3; k++) {  // arrows run towards full
       int a = x + 12 + fw + (int)(millis() / 25 + k * 14) % 42;
       if (a < x + w - 14) { g.drawWideLine(a, y + 23, a + 6, y + 30, 2, dark); g.drawWideLine(a + 6, y + 30, a, y + 37, 2, dark); }

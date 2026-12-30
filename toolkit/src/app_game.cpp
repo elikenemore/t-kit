@@ -83,7 +83,7 @@ struct Breakout : Game {
     Input in;
     Ball* b = &ball[0];
     for (auto& o : ball) if (o.on && (!b->on || o.y > b->y)) b = &o;
-    float d = b->x + sinf(millis() / 700.0f) * 12 - want;
+    float d = b->x + sinf(millis() % 3600000 / 700.0f) * 12 - want;
     if (fabsf(d) > 12) in.turn = d > 0 ? 1 : -1;
     in.click = stuck;
     return in;
@@ -870,7 +870,7 @@ struct GameApp : App {
   }
   void drawMenu(TFT_eSprite& g) {
     ui::header(g, title, color);
-    float t = millis() / 1000.0f;
+    float t = millis() % 3600000 / 1000.0f;
     for (int i = 0; i < GAME_N; i++) {
       Game& m = *GAMES[i];
       int x = 5 + i % 3 * 105, y = 27 + i / 3 * 63;
