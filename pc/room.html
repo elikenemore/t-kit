@@ -50,8 +50,8 @@ h1{font-size:1.35rem;font-weight:650;margin-right:auto}
 #found li{display:flex;gap:9px;padding:3px 0;break-inside:avoid}
 #found i{font-style:normal;font-weight:700;width:3.2em;flex:none;color:var(--ink2)}
 #found .look i{color:var(--ink)}
-#mine{margin-bottom:16px;padding-bottom:16px}
-#mine h3{outline-offset:4px}
+#mine,#fresh{margin-bottom:16px;padding-bottom:16px}
+#mine h3,#fresh h3{outline-offset:4px}
 #mine h4{font-size:.92rem;font-weight:600;margin-top:16px}
 #mineWait:has(+ul:empty){display:none}
 #mine ul{list-style:none;padding:0}
@@ -69,11 +69,13 @@ h1{font-size:1.35rem;font-weight:650;margin-right:auto}
 #mine li.asks .do{flex:1 1 100%}
 #mine button.away{border-color:var(--bad)}
 #mine input[type=text]{font:inherit;color:inherit;background:var(--plane);border:1px solid var(--axis);border-radius:8px;padding:5px 9px;width:13em;min-width:0}
-#mine .row{margin:14px 0 6px}
-#mine .note{color:var(--ink2);font-size:.86rem}
-#mineSay{min-height:1.45em}
-#mineSay.bad{border-left:4px solid var(--bad);padding-left:10px}
-#mineBar{display:block;width:100%;height:6px;margin-top:6px;accent-color:var(--line)}
+#mine .row,#fresh .row{margin:14px 0 6px}
+#mine .note,#fresh .note{color:var(--ink2);font-size:.86rem}
+#mine .note+.note{margin-top:6px}
+#mineSay,#freshSay{min-height:1.45em}
+#freshSay.good{border-left:4px solid var(--good);padding-left:10px}
+#mineSay.bad,#freshSay.bad{border-left:4px solid var(--bad);padding-left:10px}
+#mineBar,#freshBar{display:block;width:100%;height:6px;margin-top:6px;accent-color:var(--line)}
 button[aria-disabled=true]{opacity:.5;cursor:default}
 #facts{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:10px;margin-bottom:16px}
 #facts li{background:var(--surface);border:1px solid var(--edge);border-radius:10px;padding:10px 14px}
@@ -110,7 +112,7 @@ footer{color:var(--ink2);font-size:.86rem;margin-top:18px}
 @media print{
   *{print-color-adjust:exact;-webkit-print-color-adjust:exact}
   body{background:none;padding:0;max-width:none;font-size:12px;line-height:1.4}
-  body>header,button,select,.seg,#say,#checkup,#mine,#tip,#list,#room>.row,.card .now{display:none!important}
+  body>header,button,select,.seg,#say,#checkup,#mine,#fresh,#tip,#list,#room>.row,.card .now{display:none!important}
   .paper{display:revert}
   #title{display:flex;align-items:baseline;gap:14px;border-bottom:2px solid var(--line);padding-bottom:6px;margin-bottom:10px}
   #title h2{font-size:1.45rem;font-weight:650}
@@ -134,7 +136,8 @@ footer{color:var(--ink2);font-size:.86rem;margin-top:18px}
 <header>
   <h1>Room</h1>
   <div id="state" role="status"><i></i><span>Not connected</span></div>
-  <button id="mineOpen" hidden>Apps you made</button>
+  <button id="mineOpen" hidden>Apps and backup</button>
+  <button id="freshOpen" hidden>New version</button>
   <button id="check" hidden>Check the T-Embed</button>
   <button id="connect" class="main">Connect</button>
 </header>
@@ -146,7 +149,7 @@ footer{color:var(--ink2);font-size:.86rem;margin-top:18px}
   <div class="row" style="margin:12px 0 4px"><button id="copy" class="main" disabled>Copy the result</button><button id="done">Close</button></div>
 </section>
 <section id="mine" class="card" aria-labelledby="mineName" hidden>
-  <h3 id="mineName" tabindex="-1">Apps you made</h3>
+  <h3 id="mineName" tabindex="-1">Apps you made, and a backup</h3>
   <p id="mineSay" role="status"></p>
   <progress id="mineBar" max="1" value="0" aria-label="How much is done" hidden></progress>
   <ul id="mineList" aria-label="Apps on the T-Embed"></ul>
@@ -155,12 +158,21 @@ footer{color:var(--ink2);font-size:.86rem;margin-top:18px}
   <ul id="mineAdds" aria-labelledby="mineWait"></ul>
   <div id="mineCopy" hidden>
     <h4></h4>
-    <ul aria-label="Apps in the copy"></ul>
+    <ul aria-label="What is in the backup"></ul>
     <p class="note"></p>
-    <div class="row"><button id="copyBack" class="main">Bring back</button><button id="copyNo">Cancel</button></div>
+    <div class="row"><button id="copyBack" class="main">Bring back</button><button id="copyTick">Tick all</button><button id="copyNo">Cancel</button></div>
   </div>
-  <div class="row"><button id="mineAdd" class="main">Add an app</button><button id="mineAll">Save a copy of all</button><button id="mineBack">Bring back</button><button id="mineDone">Close</button></div>
-  <p class="note">An app is a file that ends in .lua. You can also drop it anywhere on this page. A copy of all is one file with every app and the values it saved, and Bring back reads it.</p>
+  <div class="row"><button id="mineAdd" class="main">Add an app</button><button id="mineAll">Save a backup</button><button id="mineBack">Bring back</button><button id="mineDone">Close</button></div>
+  <p class="note">An app is a file that ends in .lua. You can also drop it anywhere on this page.</p>
+  <p class="note">A backup is one file with your apps and what they saved, the history and settings of Room, the alarms and the town of the clock, the lamp, the records of the games, and the brightness, sounds and time zone. Bring back reads it, and you choose what to take. Left out is everything that can hold a password, a code or a key: Wi-Fi, the phone link, guests, Bluetooth, radio, infrared, NFC and smart home. If you typed a password into one of your own apps, it is in the file.</p>
+</section>
+<section id="fresh" class="card" aria-labelledby="freshName" hidden>
+  <h3 id="freshName" tabindex="-1">Install a new version</h3>
+  <p id="freshNow"></p>
+  <p id="freshSay" role="status"></p>
+  <progress id="freshBar" max="1" value="0" aria-label="How much is sent" hidden></progress>
+  <div class="row"><button id="freshGo" class="main" hidden>Install it</button><button id="freshPick" class="main">Choose the file</button><button id="freshStop" hidden>Stop</button><button id="freshDone">Close</button></div>
+  <p class="note">The file is called firmware.bin. The zip with it inside works too. Your settings, history and apps stay. The old version stays as a reserve: if the new one does not start well, the T-Embed goes back to it by itself.</p>
 </section>
 <section id="start">
   <h2>What your T-Embed measures, as graphs</h2>
@@ -195,6 +207,7 @@ footer{color:var(--ink2);font-size:.86rem;margin-top:18px}
 <input type="file" id="file" accept=".csv,text/csv" hidden>
 <input type="file" id="luaFile" accept=".lua" multiple hidden>
 <input type="file" id="copyFile" accept=".json" hidden>
+<input type="file" id="freshFile" accept=".bin,.zip" hidden>
 <script>
 'use strict'
 // ================================================================ what is known: pure functions, used by the test too
@@ -312,7 +325,7 @@ function nightWords(n, f) {
 }
 const hourName = h => `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`
 // Apps: what the T-Embed takes as the name of one, the same rules as in toolkit/src/scripts.cpp. The names of its own apps only it knows
-const TAKEN = new Set('ping help info shot shotd home restart sleep apps open key say beep light time type wifi link set i2c files file script ask answer'.split(' '))
+const TAKEN = new Set('ping help info shot shotd home restart sleep apps open key say beep light time type wifi link set i2c files file script update ask answer'.split(' '))
 const goodId = s => typeof s === 'string' && /^[a-z][a-z0-9_-]{0,19}$/.test(s)
 function idFrom(file) {  // "Tea Timer (1).lua" becomes tea-timer
   const s = file.replace(/\.lua$/i, '').replace(/ *\(\d+\)$/, '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[-_]+|[-_]+$/g, '')
@@ -325,14 +338,31 @@ function titleOf(source) {  // from the lines at the top
   return ''
 }
 const bytesOf = s => new TextEncoder().encode(s), textOf = b => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(b)
-const BIG = 512 * 1024, BIG_COPY = 16 * 1024 * 1024, COPY = 'T-Embed apps'  // more than fits, so only a wrong file is too big
+const BIG = 512 * 1024, BIG_COPY = 16 * 1024 * 1024, COPY = 'T-Embed backup', OLD_COPY = 'T-Embed apps'  // more than fits, so only a wrong file is too big. The old one had only the apps
 const isValues = s => { try { const v = JSON.parse(s); return !!v && typeof v === 'object' && !Array.isArray(v) } catch { return false } }
-const makeCopy = (apps, date) => JSON.stringify({ what: COPY, version: 1, date: date.toISOString(), apps }, null, 1)
+const makeCopy = (apps, date, settings = {}, files = {}) => JSON.stringify({ what: COPY, version: 1, date: date.toISOString(), settings, files, apps }, null, 1)
+// The files of the T-Embed that belong in a backup: only these, each one looked at in its source, and none can hold a password, a code or a key. cable.cpp has the same list
+const KEPT = [
+  { title: 'History of Room', files: ['room.bin', 'year.bin'], note: 'The seven days and the year that the T-Embed remembers.' },
+  { title: 'Settings of Room', files: ['room.json'], note: 'Units, corrections, height and warnings.' },
+  { title: 'Clock', files: ['clock.json'], note: 'Alarms, the face, and the town for the weather.' },
+  { title: 'Lights', files: ['light.json'], note: 'Color, mood and brightness of the lamp.' },
+  { title: 'Records of the games', files: ['game.json'], note: '' },
+]
+const SETS = { bright: [1, 16], leds: [0, 255], volume: [0, 10], sleep: [0, 240], flip: [0, 1], clicks: [0, 1], dim: [0, 1] }  // the settings, and what they can be
+function settingsOf(o) {  // only what is known and makes sense
+  const out = {}
+  for (const k in SETS) { const v = typeof o?.[k] === 'boolean' ? +o[k] : o?.[k]; if (Number.isInteger(v) && v >= SETS[k][0] && v <= SETS[k][1]) out[k] = v }
+  if (typeof o?.zone === 'string' && /^[ -~]{1,63}$/.test(o.zone)) out.zone = o.zone
+  return out
+}
+const from64 = s => { try { return Uint8Array.from(atob(s), c => c.charCodeAt(0)) } catch { return null } }
+function goodFile(name, b) { if (!b?.length || b.length > 65536) return false; if (name.endsWith('.bin')) return b.length > 1000; try { return b.length < 16384 && isValues(textOf(b)) } catch { return false } }
 // Such a file again. It may come from anywhere, so nothing in it counts before it was looked at
 function readCopy(text) {
-  let d; try { d = JSON.parse(text) } catch { return { error: 'That file is damaged, or it\'s not a copy of your apps.' } }
-  if (!d || d.what !== COPY || !Number.isInteger(d.version) || !Array.isArray(d.apps)) return { error: 'That file is not a copy of your apps.' }
-  if (d.version !== 1) return { error: 'That copy comes from a newer version of this page. Get the new page first.' }
+  let d; try { d = JSON.parse(text) } catch { return { error: 'That file is damaged, or it\'s not a backup.' } }
+  if (!d || d.what !== COPY && d.what !== OLD_COPY || !Number.isInteger(d.version) || !Array.isArray(d.apps)) return { error: 'That file is not a backup from here.' }
+  if (d.version !== 1) return { error: 'That backup comes from a newer version of this page. Get the new page first.' }
   if (d.apps.length > 200) return { error: 'There are too many apps in that file.' }
   const out = [], seen = new Set()
   let left = 0
@@ -342,8 +372,60 @@ function readCopy(text) {
     seen.add(a.id)
     out.push({ id: a.id, title: titleOf(a.source) || a.id, source: a.source, saved: a.saved })
   }
+  const files = {}
+  for (const name of KEPT.flatMap(k => k.files)) if (d.files?.[name] !== undefined) { const b = typeof d.files[name] === 'string' ? from64(d.files[name]) : null; if (goodFile(name, b)) files[name] = b; else left++ }
   const date = typeof d.date === 'string' && d.date.length < 40 ? new Date(d.date) : new Date(NaN)
-  return { apps: out, left, date: isNaN(date) ? null : date }
+  return { apps: out, left, files, settings: settingsOf(d.settings), date: isNaN(date) ? null : date }
+}
+// ---- a new version: what is this file?
+function md5(b) {
+  const K = Array.from({ length: 64 }, (_, i) => Math.floor(Math.abs(Math.sin(i + 1)) * 2 ** 32) | 0), S = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21]
+  const m = new Uint8Array((b.length + 8 >> 6) + 1 << 6), v = new DataView(m.buffer), w = new Int32Array(16), h = [0x67452301, 0xefcdab89 | 0, 0x98badcfe | 0, 0x10325476]
+  m.set(b)
+  m[b.length] = 128
+  v.setUint32(m.length - 8, b.length * 8 >>> 0, true)
+  v.setUint32(m.length - 4, Math.floor(b.length / 2 ** 29), true)
+  for (let at = 0; at < m.length; at += 64) {
+    for (let i = 0; i < 16; i++) w[i] = v.getInt32(at + i * 4, true)
+    let [a, b, c, d] = h
+    for (let i = 0; i < 64; i++) {
+      const p = i >> 4, g = p === 0 ? i : p === 1 ? 5 * i + 1 & 15 : p === 2 ? 3 * i + 5 & 15 : 7 * i & 15, r = S[p * 4 + (i & 3)]
+      const x = a + (p === 0 ? b & c | ~b & d : p === 1 ? d & b | ~d & c : p === 2 ? b ^ c ^ d : c ^ (b | ~d)) + K[i] + w[g] | 0
+      a = d; d = c; c = b; b = b + (x << r | x >>> 32 - r) | 0
+    }
+    h[0] = h[0] + a | 0; h[1] = h[1] + b | 0; h[2] = h[2] + c | 0; h[3] = h[3] + d | 0
+  }
+  const o = new DataView(new ArrayBuffer(16))
+  h.forEach((x, i) => o.setInt32(i * 4, x, true))
+  return [...new Uint8Array(o.buffer)].map(x => x.toString(16).padStart(2, '0')).join('')
+}
+// {version} when it is T-Kit for this device, else {error}. A file starts with a table of its parts, so one that is cut off shows
+function firmwareOf(b) {
+  const is = (at, ...l) => l.every((x, i) => b[at + i] === x), v = new DataView(b.buffer, b.byteOffset, b.length)
+  if (b.length < 1000 || b[0] !== 0xe9) return { error: 'That is not a firmware file. Take the one called firmware.bin.' }
+  const app = is(32, 0x32, 0x54, 0xcd, 0xab)
+  if (!app && is(0x8000, 0xaa, 0x50)) return { error: 'That file is for setting up a new device, with more inside than fits here. Take the one called firmware.bin.' }
+  if (!app || !is(12, 9, 0)) return { error: 'That firmware is for another device. Take the firmware.bin of T-Kit.' }
+  let at = 24
+  for (let i = 0; i < b[1] && at + 8 <= b.length; i++) at += 8 + v.getUint32(at + 4, true)
+  if (at + 1 + (b[23] ? 32 : 0) > b.length || b.length < 200000) return { error: 'That file is not complete. Download it again.' }
+  const text = new TextDecoder('latin1').decode(b), m = /T-Kit (\d[\w.-]{0,20}) for the T-Embed CC1101/.exec(text)
+  if (m) return { version: m[1] }
+  return text.includes('T-Kit') && text.includes('for the T-Embed CC1101') ? { version: '' } : { error: 'That is a firmware, but not T-Kit. It was not sent.' }  // in 2.5.1 the two stood apart
+}
+function newer(a, b) { const p = s => s.split('.').map(x => parseInt(x) || 0), x = p(a), y = p(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); return 0 }  // above 0: a is newer
+// firmware.bin out of a zip, or null
+async function unzip(b) {
+  const v = new DataView(b.buffer, b.byteOffset, b.length)
+  let end = b.length - 22
+  while (end >= 0 && v.getUint32(end, true) !== 0x06054b50) end--
+  if (end < 0) return null
+  for (let n = v.getUint16(end + 10, true), at = v.getUint32(end + 16, true); n-- && at + 46 <= b.length && v.getUint32(at, true) === 0x02014b50; at += 46 + v.getUint16(at + 28, true) + v.getUint16(at + 30, true) + v.getUint16(at + 32, true)) {
+    if (!/(^|\/)firmware\.bin$/.test(new TextDecoder().decode(b.subarray(at + 46, at + 46 + v.getUint16(at + 28, true))))) continue
+    const how = v.getUint16(at + 10, true), size = v.getUint32(at + 20, true), from = v.getUint32(at + 42, true), start = from + 30 + v.getUint16(from + 26, true) + v.getUint16(from + 28, true), part = b.subarray(start, start + size)
+    return how === 0 ? part : how === 8 ? new Uint8Array(await new Response(new Blob([part]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()) : null
+  }
+  return null
 }
 const two = n => String(n).padStart(2, '0')
 const stamp = t => { const d = new Date(t); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}` }
@@ -391,8 +473,63 @@ function airings(l) {
   }
   return out
 }
-// What stands out, in sentences. now: the last reading, with the words of the device. Only what the values really show.
-function facts(log, from, to, now, f) {
+// Was a window open for long? The rules of opened() and wasOpen() in toolkit/src/room_core.h, for a table or when the T-Embed doesn't say it itself.
+// The last time in the 24 hours before to. Steps are two minutes ago, NaN is not measured
+function windowOf(log, to) {
+  const N = 720, slot = Math.round(to / (2 * MIN)), V = {}
+  for (const k of ['tempC', 'humidity', 'hPa', 'co2', 'lux']) V[k] = Array.from({ length: N }, (_, a) => log.fine[k].get(slot - a)?.[0] ?? NaN)
+  for (const k in V) V[k] = V[k].map((v, a, l) => isNaN(v) ? (l[a - 1] + l[a + 1]) / 2 : v)  // a table of a day has only every second one
+  const at = (k, a) => V[k][a] ?? NaN, T = a => at('tempC', a)
+  const opened = now => {
+    const end = T(now)
+    if (isNaN(end)) return null
+    for (let len = 7; len <= 15 && now + len < N; len++) {
+      const from = now + len, third = Math.floor(len / 3), start = T(from), by = end - start, much = Math.abs(by), cold = by < 0, part = (a, b) => (T(b) - T(a)) / by
+      if (!(much >= 1.2 && much <= 8) || (cold ? start > 24.5 || end > 22 : end < 25)) continue
+      if (!(part(from, from - 1) >= 0.08 && part(from - third, now + third) >= 0.16 && part(now + third, now) >= 0.16 && part(now + 1, now) >= 0.04) || part(now + third, now) > 0.45 || part(from + 3, from) > 0.2) continue
+      let known = 0, n = 0, lo = Infinity, hi = -Infinity, stairs = false
+      for (let a = now; a <= from; a++) known += !isNaN(T(a))
+      for (let a = from + 1; a < Math.min(N, from + 46); a++) if (!isNaN(T(a))) { n++; lo = Math.min(lo, T(a)); hi = Math.max(hi, T(a)) }
+      if (known * 5 < len * 4 || n < 10 || (cold ? end > lo - 0.8 : end < hi + 0.8)) continue
+      for (let a = now; a <= from + 7; a++) stairs ||= Math.abs(at('hPa', a) - at('hPa', a - 1)) > 0.25 && a > now || Math.abs(at('hPa', a) - at('hPa', a - 2)) > 0.31 && a > now + 1
+      const l0 = at('lux', from), l1 = at('lux', now), c0 = at('co2', from), c1 = at('co2', now), w0 = water(start, at('humidity', from)), w1 = water(end, at('humidity', now))
+      if (stairs || Math.max(l0, l1) > 2000 && Math.max(l0, l1) > 3 * Math.min(l0, l1)) continue
+      if (c0 >= 600 && !isNaN(c1) ? c0 - c1 < Math.max(80, (c0 - 420) / 5) : isNaN(w0) || isNaN(w1) || w1 > w0 * (cold ? 0.92 : 0.88)) continue
+      return { len, by }
+    }
+    return null
+  }
+  let r = null
+  for (let a = N - 8; a >= 0; a--) {
+    const o = opened(a)
+    if (!o) continue
+    const start = T(a + o.len), sign = o.by < 0 ? -1 : 1
+    let far = a, b = a - 1, back = false
+    for (let gap = 0; b >= 0 && a - b < 90 && !back; b--) {
+      const x = T(b), most = T(far)
+      if (isNaN(x)) { if (++gap > 5) break; continue }
+      gap = 0
+      if ((x - most) * sign > 0) far = b
+      else back = (most - x) * sign > Math.max(0.4, (most - start) * sign / 4)
+    }
+    if (back || far <= 5) r = { from: (slot - a - o.len) * 2 * MIN, to: back ? (slot - far) * 2 * MIN : 0, by: T(far) - start }
+    a = Math.min(a, b + 1)
+  }
+  return r
+}
+function windowWords(w, to, f) {
+  if (!w) return ''
+  const a = when(w.from, to), day = a.replace(/\d+:\d\d [AP]M$/, ''), b = when(w.to, to)
+  return (w.to ? `A window was open from ${a} to ${b.startsWith(day) ? b.slice(day.length) : b}.` : `A window is open since ${a}.`) + ` It got ${num(Math.abs(w.by) * (f ? 1.8 : 1), f ? 0 : 1)} °${f ? 'F' : 'C'} ${w.by < 0 ? 'colder' : 'warmer'} in ${hours((w.to || to) - w.from)}.`
+}
+// The same out of the answer to "room facts day", '' when it says there was none, undefined when it doesn't know
+function windowTold(r, f) {
+  if (!Array.isArray(r?.facts)) return undefined
+  const x = r.facts.find(x => /^A window (was|is) open/.test(x?.what))
+  return !x ? '' : `${x.what}. ${x.more}.`.replace(/([\d.]+) ([FC]) (colder|warmer)/, (_, n, u, w) => `${num(u === 'F' ? f ? +n : n / 1.8 : f ? n * 1.8 : +n, f ? 0 : 1)} °${f ? 'F' : 'C'} ${w}`)
+}
+// What stands out, in sentences. told: what the T-Embed says about a window, see windowTold. now: the last reading, with the words of the device. Only what the values really show.
+function facts(log, from, to, now, f, told) {
   const out = [], P = {}, gap = log.gap(from, to), add = (name, text) => out.push({ name, text }), K = k => KINDS.find(x => x.key === k)
   for (const k of KINDS) P[k.key] = log.points(k.key, from, to)
   const long = l => l.length > 10 && l[l.length - 1].t - l[0].t > 2 * HOUR
@@ -436,6 +573,7 @@ function facts(log, from, to, now, f) {
     else if (bad > 5 * MIN) s += ' Open a window for ten minutes when it gets there.'
     add('Fresh air', s)
   }
+  if (to - from >= HOUR && to - from <= DAY + HOUR) { const s = told ?? windowWords(windowOf(log, to), to, f); if (s) add('Window', s) }
   if (long(x) && to - from <= 2 * DAY) {
     let best = null, a = null
     for (let i = 0; i < x.length; i++) {
@@ -471,7 +609,7 @@ class Usb {
       try { for (;;) { const { value, done } = await r.read(); if (done) break; const l = (s += dec.decode(value, { stream: true })).split('\n'); s = l.pop().slice(-200000); for (const x of l) this.line(x.replace(/\r$/, '')) } } catch {}
       r.releaseLock()
     }
-    if (!this.shut) { this.shut = true; this.answer({ error: 'The cable was pulled out' }); this.gone() }
+    if (!this.shut) { this.shut = true; this.answer({ error: 'The cable was pulled out' }); try { this.w.releaseLock(); await this.port.close() } catch {} this.gone() }  // closed, so that it can be opened again
   }
   line(l) {
     if (l[0] === '!') { let d; try { d = JSON.parse(l.slice(1)) } catch { return } if (d.event === 'boot') { this.owed = 0; this.answer({ error: 'The T-Embed started again' }) } this.hear(d) }
@@ -494,6 +632,8 @@ class Usb {
     })
     return this.last = this.last.then(run)
   }
+  // Several answers never came: what is still on the way is let go by, and then it counts anew
+  calm() { return this.last = this.last.then(async () => { this.deaf = true; await new Promise(r => setTimeout(r, 400)); this.owed = 0; this.deaf = false }) }
   async close() {
     this.shut = true
     try { await this.w.write(enc.encode('room stream off\n')) } catch {}
@@ -507,7 +647,7 @@ const $ = s => document.querySelector(s), el = (tag, text, cls) => { const e = d
 const NS = 'http://www.w3.org/2000/svg', sv = (tag, at, text) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); if (text != null) e.textContent = text; return e }
 const RANGES = [['5 min', 5 * MIN], ['1 hour', HOUR], ['6 hours', 6 * HOUR], ['24 hours', DAY], ['7 days', 7 * DAY], ['30 days', 30 * DAY], ['1 year', 365 * DAY]]
 const store = { get(k) { try { return JSON.parse(localStorage.getItem('tkit-room-' + k)) } catch { return null } }, set(k, v) { try { localStorage.setItem('tkit-room-' + k, JSON.stringify(v)); return true } catch { return false } } }
-let log = new Log(), usb = null, now = null, nowAt = 0, range = store.get('range') ?? DAY, f = store.get('f') ?? /US|LR|MM/.test(navigator.language), end = 0, invented = false, table = false, compare = false, hover = null, timers = [], unkept = false, batt = null, lastNight = null
+let log = new Log(), usb = null, now = null, nowAt = 0, range = store.get('range') ?? DAY, f = store.get('f') ?? /US|LR|MM/.test(navigator.language), end = 0, invented = false, table = false, compare = false, hover = null, timers = [], unkept = false, batt = null, lastNight = null, openNews = null, joining = false
 if (!RANGES.some(r => r[1] === range)) range = DAY
 
 const setState = (text, cls = '') => { $('#state').className = cls; $('#state span').textContent = text }
@@ -521,7 +661,8 @@ async function connect() {
   try { port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x303a }] }) } catch { return }
   begin(port)
 }
-async function begin(port) {
+async function begin(port) { if (joining) return; joining = true; try { return await join(port) } finally { joining = false } }
+async function join(port) {  // 'old': it answers, but it is too old for this page
   tell('')
   const mine = new Usb(port, heard, () => { if (usb === mine) { usb = null; stopTimers(); setState('The cable was pulled out'); buttons() } })
   setState('Connecting', 'wait')
@@ -533,7 +674,8 @@ async function begin(port) {
   if (usb !== mine) return
   if (first.error) {
     await leave()
-    return tell(/unknown/i.test(first.error) ? 'This T-Embed has an older version without the Room app. Install the new firmware first.' : first.error + '. Unplug it, plug it in again and press Connect.', true)
+    tell(/unknown/i.test(first.error) ? 'This T-Embed has an older version without the Room app. Install the new firmware first.' : first.error + '. Unplug it, plug it in again and press Connect.', true)
+    return /unknown/i.test(first.error) ? 'old' : undefined
   }
   await battery()
   got(first)
@@ -564,7 +706,7 @@ async function history() {
   draw()
   keep()
 }
-async function battery() { const r = await usb?.ask('battery status'); batt = r && !r.error && typeof r.percent === 'number' ? { ...r, at: Date.now() } : null; const n = await usb?.ask('room night'); lastNight = n && typeof n.score === 'number' ? n : null }
+async function battery() { const r = await usb?.ask('battery status'); batt = r && !r.error && typeof r.percent === 'number' ? { ...r, at: Date.now() } : null; const n = await usb?.ask('room night'); lastNight = n && typeof n.score === 'number' ? n : null; openNews = await usb?.ask('room facts day') }
 function heard(d) {
   if (d.event !== 'room') return
   if (d.warning) return tell(`${KINDS.find(k => k.ask === d.warning)?.name || 'A value'} is past the limit you set on the T-Embed.`, true)
@@ -588,7 +730,7 @@ function keep() {
   if (store.set('past', log.keep()) && store.set('days', log.keepDays())) unkept = false
 }
 
-function buttons() { for (const b of [$('#connect'), $('#connect2')]) b.textContent = usb ? 'Disconnect' : 'Connect'; $('#connect').hidden = !usb && !$('#start').hidden; $('#check').hidden = $('#mineOpen').hidden = !usb; lockApps() }
+function buttons() { for (const b of [$('#connect'), $('#connect2')]) b.textContent = usb ? 'Disconnect' : 'Connect'; $('#connect').hidden = !usb && !$('#start').hidden; $('#check').hidden = $('#mineOpen').hidden = $('#freshOpen').hidden = !usb; lockApps(); lockFresh() }
 // A row of buttons, one pressed. They stay the same ones while the page draws again, or a press or the focus would get lost
 function choices(box, list, on, chosen) {
   if ([...box.children].map(b => b.textContent).join('|') !== list.map(l => l[0]).join('|')) box.replaceChildren(...list.map(([name, v]) => { const b = el('button', name); b.onclick = () => chosen(v); return b }))
@@ -752,7 +894,7 @@ function paint() {
     if (k.key === 'battery' && !end && !paper) o.sum.append(...batteryMore(now?.battery_ || batt))
   }
   hours24()
-  $('#facts').replaceChildren(...[...(usb && !end && range >= HOUR && lastNight ? [nightWords(lastNight, f)] : []), ...facts(log, from, to, fresh ? now : null, f)].map(x => { const l = el('li'); l.append(el('b', x.name), x.text); return l }))
+  $('#facts').replaceChildren(...[...(usb && !end && range >= HOUR && lastNight ? [nightWords(lastNight, f)] : []), ...facts(log, from, to, fresh ? now : null, f, usb && !end ? windowTold(openNews, f) : undefined)].map(x => { const l = el('li'); l.append(el('b', x.name), x.text); return l }))
   const old = log.oldest()
   $('#foot').textContent = invented ? 'These readings are invented. Connect a T-Embed to see real ones.' : (end ? 'From a saved table. ' : 'This browser keeps what it saw here for a year, and sends nothing anywhere. ') + (isFinite(old) ? `The oldest value is from ${new Date(old).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}.` : '')
   if (paper) {
@@ -798,7 +940,7 @@ let settle = 1300  // ms on each page: the pictures are counted over a second
 const CALM = { battery: 8, clock: 8, room: 11, lamp: 10 }, RESET = { 1: 'power', 3: 'a restart on purpose', 4: 'a crash', 5: 'the watchdog', 6: 'the watchdog', 7: 'the watchdog', 8: 'sleep', 9: 'too little voltage' }
 let checking = false, result = ''
 async function checkup() {
-  if (!usb || checking) return
+  if (!usb || checking || working) return
   checking = true
   const u = usb, lines = [], pause = ms => new Promise(r => setTimeout(r, ms)), ul = $('#found'), doing = t => { $('#doing').textContent = t }
   ul.replaceChildren()
@@ -858,7 +1000,7 @@ async function copyResult(e) {
 const PIECE = 2400  // bytes of a file in one line, as in toolkit/src/cmd.cpp
 class Oops extends Error {}
 const oops = text => { throw new Oops(text) }, count = n => n === 1 ? '1 app' : n + ' apps', bin = b => btoa(String.fromCharCode(...b)), GONE = 'The T-Embed isn\'t connected any more. Plug it in, press Connect and go on here.'
-const plain = e => /unknown command/.test(e) ? 'This T-Embed has an older version without apps. Install the new firmware first.' : /storage is full|could not write/.test(e) ? 'There\'s no room left on the T-Embed. Remove something first.' : e.replace(/\.?$/, '.')
+const plain = e => /unknown command/.test(e) ? 'This T-Embed has an older version without apps. Install the new firmware first.' : /storage is full|could not write/.test(e) ? 'There\'s no room left on the T-Embed. Remove something first.' : (e[0].toUpperCase() + e.slice(1)).replace(/\.?$/, '.')
 let made = [], rows = new Map(), adds = [], copy = null, working = false
 
 function sayApps(text, bad) { const p = $('#mineSay'); p.textContent = text || (made.length ? `${count(made.length)} on the T-Embed.` : ''); p.className = bad ? 'bad' : '' }
@@ -866,21 +1008,21 @@ function bar(part) { $('#mineBar').hidden = part == null; $('#mineBar').value = 
 // Buttons that can't do anything right now stay where they are and keep the focus
 function lockApps() {
   if ($('#mine').hidden) return
-  for (const b of document.querySelectorAll('#mine button:not(#mineDone)')) b.setAttribute('aria-disabled', !usb || working || b.id === 'mineAll' && !made.length || b.id === 'copyBack' && !copy?.apps.some(a => a.tick.checked))
+  for (const b of document.querySelectorAll('#mine button:not(#mineDone)')) b.setAttribute('aria-disabled', !usb || working || b.id === 'copyBack' && !copy?.all.some(a => a.tick.checked))
   for (const b of document.querySelectorAll('#mineCopy input')) b.disabled = working
-  if (!usb && !working) sayApps(GONE, true)
-  else if (usb && $('#mineSay').textContent === GONE) sayApps('')
+  if (!usb && !working && $('#mineSay').className !== 'bad') sayApps(GONE, true)
+  else if (usb && /isn't connected any more/.test($('#mineSay').textContent)) sayApps('')
 }
 const press = (b, f) => { b.type = 'button'; b.onclick = () => { if (b.getAttribute('aria-disabled') !== 'true') f() }; return b }
 const button = (text, name, f, cls) => { const b = press(el('button', text, cls), f); if (name) b.setAttribute('aria-label', name); return b }
 // One thing at a time. work gets the connection and may throw a sentence
-async function job(work) {
+async function job(work) {  // the connection can be another one at the end, as some of it needs a restart
   if (working) return
   if (!usb || checking) { sayApps(usb ? 'The check is still running. Try again when it\'s done.' : GONE, true); return stuck() }
   const u = usb
   working = true
   lockApps()
-  try { await work(u) } catch (e) { if (!(e instanceof Oops)) console.error(e); sayApps(u.shut ? GONE : e.message, true); stuck() }
+  try { await work(u) } catch (e) { if (!(e instanceof Oops)) console.error(e); sayApps(u.shut && !usb ? GONE : e.message, true); stuck() }
   working = false
   bar()
   lockApps()
@@ -950,7 +1092,7 @@ async function readApps(u) {
   const ul = $('#mineList'), at = document.activeElement, list = made.map(a => { let r = rows.get(a.id); if (!r) rows.set(a.id, r = appRow(a.id)); r.show(a); return r.el })
   if (list.length !== ul.children.length || list.some((l, i) => l !== ul.children[i])) { ul.replaceChildren(...list); if (ul.contains(at)) at.focus({ preventScroll: true }) }
   $('#mineNone').hidden = !!made.length
-  if (copy) for (const a of copy.apps) a.show()
+  if (copy) for (const a of copy.all) a.show()
 }
 const loadApps = () => job(async u => { await readApps(u); sayApps('') })
 function openApps() {
@@ -1074,8 +1216,23 @@ function showAdd(e) {
   if (inside) (e.el.querySelector('input,button') || $('#mineAdd')).focus()
 }
 
+// A file that the T-Embed may be writing right now: it counts when it came the same twice
+async function getSure(u, path) {
+  let a = await get(u, path)
+  for (let i = 0; a && i < 4; i++) { const b = await get(u, path); if (b && b.length === a.length && b.every((x, i) => x === a[i])) return a; a = b }
+  return null
+}
 const saveAll = () => job(async u => {
-  const all = [], left = []
+  const all = [], left = [], files = {}
+  sayApps('Reading the settings')
+  const i = await u.ask('info'), z = await u.ask('settings show'), l = await u.ask('files')
+  if (i.error || l.error) oops(plain(i.error || l.error))
+  for (const k of KEPT) for (const name of k.files) {
+    if (!l.files || !('/' + name in l.files)) continue
+    sayApps('Reading: ' + k.title)
+    const b = await getSure(u, '/' + name)
+    if (goodFile(name, b)) files[name] = bin(b); else left.push(`${k.title} can't be read, so it's not in it.`)
+  }
   await readApps(u)
   for (const [i, a] of made.entries()) {
     sayApps(`Reading ${a.title}`)
@@ -1087,47 +1244,65 @@ const saveAll = () => job(async u => {
     if (json) { try { saved = textOf(json) } catch {} if (saved === undefined || !isValues(saved)) { saved = undefined; left.push(`The values that ${a.title} saved can't be read, so they're not in it.`) } }
     all.push({ id: a.id, title: a.title, source, saved })
   }
-  if (!all.length) oops('There was nothing to save. ' + left.join(' '))
-  const name = `T-Embed apps ${stamp(Date.now()).slice(0, 10)}.json`
-  download(name, makeCopy(all, new Date()), 'application/json')
-  sayApps(`Saved ${count(all.length)} as ${name}, with your other downloads. ${left.join(' ')}`.trim(), left.length)
+  const name = `T-Embed backup ${stamp(Date.now()).slice(0, 10)}.json`
+  download(name, makeCopy(all, new Date(), settingsOf({ ...i.settings, zone: z.zone }), files), 'application/json')
+  sayApps(`Saved the settings${files['room.bin'] ? ', the history' : ''} and ${count(all.length)} as ${name}, with your other downloads. ${left.join(' ')}`.trim(), left.length)
 })
-function dropCopy() { copy = null; $('#mineAdd').classList.add('main'); $('#mineCopy').hidden = true; $('#mineCopy ul').replaceChildren() }
+function dropCopy() { copy = null; $('#mineAdd').classList.add('main'); $('#mineCopy').hidden = true; $('#mineBack').hidden = false; $('#mineCopy ul').replaceChildren() }
 async function openCopy(file) {
   if (working) return
   dropCopy()
-  const c = file.size > BIG_COPY ? { error: 'That file is too big to be a copy of your apps.' } : readCopy(await file.text().catch(() => ''))
-  if (!c.error && !c.apps.length) c.error = 'There\'s no app in that file that could be brought back.'
+  const c = file.size > BIG_COPY ? { error: 'That file is too big to be a backup.' } : readCopy(await file.text().catch(() => ''))
+  // everything in it is a row: the settings, the files of the T-Embed, then the apps
+  if (!c.error) c.all = [
+    ...(Object.keys(c.settings).length ? [{ title: 'Settings', set: c.settings, note: 'Brightness, lights, volume, sleep and time zone.' }] : []),
+    ...KEPT.map(k => ({ title: k.title, note: k.note, files: k.files.filter(n => c.files[n]) })).filter(k => k.files.length),
+    ...c.apps]
+  if (!c.error && !c.all.length) c.error = 'There\'s nothing in that file that could be brought back.'
   if (c.error) return sayApps(c.error, true)
   copy = c
+  const counted = () => { const n = c.all.filter(x => x.tick?.checked).length; $('#copyBack').textContent = n ? `Bring back ${n}` : 'Bring back'; $('#copyTick').textContent = n === c.all.length ? 'Tick none' : 'Tick all' }
   sayApps('')
-  $('#mineCopy h4').textContent = c.date ? 'The copy from ' + c.date.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : 'The copy'
-  $('#mineCopy .note').textContent = c.left ? `${count(c.left)} in this file ${c.left === 1 ? 'is' : 'are'} damaged and left out.` : ''
-  $('#mineCopy ul').replaceChildren(...c.apps.map(a => {
+  $('#mineCopy h4').textContent = c.date ? 'The backup from ' + c.date.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : 'The backup'
+  $('#mineCopy .note').textContent = c.left ? `${c.left === 1 ? '1 thing in this file is' : c.left + ' things in this file are'} damaged and left out.` : ''
+  $('#mineCopy ul').replaceChildren(...c.all.map(a => {
     const li = el('li'), l = el('label'), text = el('div'), note = el('span'), t = a.tick = el('input')
     t.type = 'checkbox'
-    t.checked = !made.some(x => x.id === a.id)  // what would replace something needs a tick by hand
+    t.checked = !!a.id && !made.some(x => x.id === a.id)  // what would replace something needs a tick by hand
     t.onchange = () => { a.why = ''; a.show(); lockApps() }
     text.append(el('b', a.title), note)
     l.append(t, text)
     li.append(l)
     a.show = () => {
+      if (!a.id) { note.textContent = a.why || (a.note + ` Replaces what's on the T-Embed now${a.files ? ', and it restarts for that' : ''}.`).trim(); return counted() }
       const there = made.some(x => x.id === a.id), v = a.saved !== undefined
       note.textContent = a.why || `${a.id}. ` + (there ? `Replaces the one that's on the T-Embed now${v ? ', and the values it saved' : '. The values it saved stay'}.` : v ? 'With the values it saved.' : 'It had no saved values.')
-      const n = c.apps.filter(x => x.tick.checked).length
-      $('#copyBack').textContent = n ? `Bring back ${count(n)}` : 'Bring back'
+      counted()
     }
     return li
   }))
-  for (const a of c.apps) a.show()
+  for (const a of c.all) a.show()
   $('#mineCopy').hidden = false
+  $('#mineBack').hidden = true  // there is another one with that name now
   $('#mineAdd').classList.remove('main')  // one blue button is enough
   lockApps()
-  c.apps[0].tick.focus()
+  c.all[0].tick.focus()
+}
+async function putSettings(u, s) {
+  for (const k in s) {
+    // "set" knows no more than 60 minutes until sleep, the app does. A zone has a name there, or is a rule that the app doesn't know
+    let r = await u.ask(k === 'sleep' || k === 'zone' ? `settings set ${k} ${s[k]}` : `set ${k} ${s[k]}`)
+    if (r.error && k === 'zone' && /\d/.test(s[k])) r = await u.ask('set tz ' + s[k])
+    if (r.error) oops(plain(r.error))
+  }
 }
 const bringBack = () => job(async u => {
-  const c = copy, list = c.apps.filter(a => a.tick.checked)
+  const c = copy, ticked = c.all.filter(a => a.tick.checked), list = ticked.filter(a => a.id), set = ticked.find(a => a.set), files = ticked.filter(a => a.files)
   const i = await u.ask('info')
+  i.at = Date.now()
+  if (i.error) oops(plain(i.error))
+  const did = a => { a.why = 'It\'s back.'; a.tick.checked = false; a.show() }
+  if (set) { sayApps('Bringing back the settings'); await putSettings(u, set.set); did(set) }
   if (list.some(a => a.id === i.app)) await u.ask('home')  // an open app would save its own values over these
   let n = 0, bad = 0
   for (const a of list) {
@@ -1141,11 +1316,172 @@ const bringBack = () => job(async u => {
     bar(n / list.length)
   }
   await readApps(u)
+  let gone = false
+  if (files.length) {  // beside the real ones, as the apps have those in memory. The next start takes them, and it starts right away
+    const names = files.flatMap(a => a.files)
+    for (const name of names) { sayApps('Bringing back: ' + files.find(a => a.files.includes(name)).title); await put(u, `/${name}.new`, c.files[name]) }
+    const r = await u.ask('file restore ' + names.join(' '), 15000)
+    if (/unknown|file read\|write/.test(r.error)) { for (const name of names) await u.ask(`file remove /${name}.new`); oops('This T-Embed has an older version that can\'t take these back. Install the new one first.') }
+    if (r.error && !u.shut && !/started again|not answer/.test(r.error)) oops(plain(r.error.replace(/^\w+\.(bin|json)/, n => KEPT.find(k => k.files.includes(n))?.title || n)))
+    sayApps('The T-Embed restarts')
+    if (await backAgain(i)) { files.forEach(did); if (usb) await readApps(usb) } else gone = true
+  }
+  n += (set ? 1 : 0) + files.length
+  if (gone) return sayApps('The T-Embed has what you brought back, and restarted for it. But it isn\'t connected any more: press Connect, or unplug it and plug it in again first.', true)
   if (!bad) { const inside = $('#mineCopy').contains(document.activeElement); dropCopy(); if (inside || document.activeElement === document.body) $('#mineBack').focus() }
-  sayApps((n ? `Brought back ${count(n)}.` : '') + (bad ? ` ${count(bad)} didn't work, see below.` : ''), bad)
+  sayApps((n ? list.length === ticked.length ? `Brought back ${count(n)}.` : `Brought back ${n} ${n === 1 ? 'thing' : 'things'}.` : '') + (bad ? ` ${count(bad)} didn't work, see below.` : ''), bad)
 })
+
+// ---------------------------------------------------------------- a new version over the cable, see toolkit/src/cable.cpp
+const PART = 2880  // bytes of it in one line
+let beat = 1000, fresh = null, sending = false, halt = false  // beat: ms between two looks whether it is back. fresh: the file that was chosen
+const pause = ms => new Promise(r => setTimeout(r, ms))
+function sayFresh(text, how = '') { const p = $('#freshSay'); p.textContent = text; p.className = how }
+function lockFresh() {
+  $('#check').disabled = checking || sending
+  if ($('#fresh').hidden) return
+  $('#freshPick').hidden = $('#freshDone').hidden = sending
+  $('#freshGo').hidden = sending || !fresh
+  $('#freshPick').className = fresh ? '' : 'main'
+  $('#freshPick').textContent = fresh ? 'Choose another file' : 'Choose the file'
+  for (const b of [$('#freshPick'), $('#freshGo')]) b.setAttribute('aria-disabled', !usb || working || checking)
+  if (!usb && !sending) $('#freshNow').textContent = 'The T-Embed isn\'t connected. Plug it in and press Connect.'
+  else if (usb && /isn't connected/.test($('#freshNow').textContent)) runsNow()
+}
+async function runsNow() { const u = usb, i = await u?.ask('info'); if (u && usb === u) $('#freshNow').textContent = i.version ? `Version ${i.version} runs on it now.` : ''; return i }
+function openFresh() {
+  $('#fresh').hidden = false
+  lockFresh()
+  $('#freshName').focus({ preventScroll: true })
+  $('#fresh').scrollIntoView({ block: 'nearest' })
+  if (!sending) runsNow()
+}
+async function pickFresh(file) {
+  if (sending) return
+  fresh = null
+  sayFresh('Looking at the file')
+  let b = null
+  try { b = file.size > 24 * 1024 * 1024 ? null : new Uint8Array(await file.arrayBuffer()); if (b && b[0] === 0x50 && b[1] === 0x4b) b = await unzip(b) } catch { b = null }
+  const w = b ? firmwareOf(b) : { error: /\.zip$/i.test(file.name) ? 'There is no firmware.bin in that zip, or it is damaged. Download it again.' : 'That file can\'t be read. Take the one called firmware.bin.' }
+  const i = usb ? await usb.ask('info') : {}
+  if (w.error) sayFresh(w.error, 'bad')
+  else {
+    fresh = { b, sum: md5(b), version: w.version }
+    const order = w.version && i.version ? newer(w.version, i.version) : 1
+    sayFresh(`${words(file.name, 60)} is T-Kit${w.version ? ' ' + w.version : ', an older one'}. ` + (!w.version || order < 0 ? 'That is an older version than the one on it, and it may not be able to do this again from here. ' : order === 0 ? 'It has the same number as the one on it now. ' : '') + 'It takes about a minute. Don\'t pull the cable out meanwhile.')
+  }
+  $('#freshGo').textContent = w.version ? `Install ${w.version}` : 'Install it'
+  lockFresh()
+  if (fresh) $('#freshGo').focus()
+}
+const lost = e => /not answer|damaged|too long|base64/.test(e)  // on the way, so it is worth another try
+async function sendFresh(u, step) {
+  const { b, sum } = fresh
+  let r, at = 0, tries = 0
+  if (u.owed) await u.calm()
+  for (let i = 0; i < 3; i++) { r = await u.ask(`update begin ${b.length} ${sum}`, 10000); if (!lost(r.error)) break }
+  if (/unknown command/.test(r.error)) oops('The version on the T-Embed can\'t be updated from here yet. Install this one the way you did it before. After that it works here.')
+  if (r.size !== 0) oops(plain(r.error || 'The T-Embed does not answer'))
+  while (at < b.length) {
+    if (halt) { await u.ask('update stop'); oops('Stopped. The old version stays on it.') }
+    const part = b.subarray(at, at + PART), r = await u.ask(`update ${at} ${bin(part)}`, 10000), m = /next piece starts at (\d+)/.exec(r.error)
+    if (r.size === at + part.length) { at = r.size; tries = 0; step(at / b.length); continue }
+    if (m && +m[1] <= b.length) at = +m[1]  // it had that piece already, only the answer was lost
+    else if (r.error && !lost(r.error)) oops(/no update/.test(r.error) ? 'The T-Embed stopped waiting. The old version stays on it. Try again.' : plain(r.error))
+    if (++tries > 5) { await u.ask('update stop'); oops('Too much gets lost on the way. The old version stays on it. Try another cable or socket.') }
+    if (tries > 1) await u.calm()
+  }
+  halt = false
+}
+// After a restart: what it says about itself, or null when it does not come back. Some computers lose the connection meanwhile, some keep it.
+const born = i => i.at - i.uptime * 1000
+const backAgain = was => look(i => i.slot !== was.slot || born(i) > born(was) + 2000)  // was: what it said before, and .at when that was
+async function look(good) {
+  const port = usb?.port, end = Date.now() + 90 * beat
+  let quiet = 0
+  while (Date.now() < end) {
+    await pause(beat)
+    if (!usb) {
+      if (joining) continue
+      const l = await navigator.serial.getPorts().catch(() => []), p = l.find(x => x === port) || (l.length === 1 ? l[0] : null)
+      if (p) { const r = await begin(p); if (r === 'old') return { old: true }; if (!usb) tell('') }
+      if (!usb) continue
+    }
+    const u = usb, i = await u.ask('info', 4 * beat)
+    if (i.error) { if (++quiet > 3 && usb === u) { quiet = 0; await leave() } continue }
+    quiet = 0
+    i.at = Date.now()
+    if (good(i)) return i
+  }
+  return null
+}
+async function installFresh() {
+  if (working || !fresh) return
+  if (!usb || checking) return sayFresh(usb ? 'The check is still running. Try again when it\'s done.' : GONE, 'bad')
+  const u = usb, began = Date.now(), here = $('#fresh').contains(document.activeElement)
+  working = sending = true
+  halt = false
+  lockApps()
+  lockFresh()
+  $('#freshStop').hidden = false
+  if (here) $('#freshStop').focus()
+  $('#freshBar').hidden = false
+  $('#freshBar').value = 0
+  let sent = false
+  try {
+    sayFresh('Getting ready')
+    const was = await u.ask('info')
+    if (was.error) oops(plain(was.error))
+    was.at = Date.now()
+    await sendFresh(u, part => {
+      $('#freshBar').value = part
+      const left = Math.ceil((Date.now() - began) * (1 - part) / part / 5000) * 5, text = `Sending it. Don't pull the cable out. ${part > 0.05 && part < 1 ? left > 90 ? `About ${Math.round(left / 60)} minutes left.` : `About ${left} seconds left.` : ''}`.trim()
+      if ($('#freshSay').textContent !== text) sayFresh(text)
+    })
+    $('#freshStop').hidden = true
+    if (here) $('#freshName').focus({ preventScroll: true })
+    sayFresh('The T-Embed looks whether all of it is right')
+    const r = await u.ask('update end', 30000)
+    if (r.error && !u.shut && !/started again|not answer/.test(r.error)) oops(/whole/.test(r.error) ? 'It arrived damaged, so the old version stays on it. Try again, with another cable if you have one.' : plain(r.error))
+    sent = true
+    $('#freshBar').removeAttribute('value')  // nobody knows how long
+    sayFresh('The T-Embed restarts')
+    $('#freshNow').textContent = ''
+    let i = await backAgain(was)
+    while (i && !i.old && i.slot !== was.slot && i.uptime < 23) {
+      sayFresh(`Version ${i.version} started. It has to run for ${Math.max(1, Math.ceil(23 - i.uptime))} more seconds until it may stay. Leave the cable in.`)
+      await pause(2 * beat)
+      i = await look(() => true)
+    }
+    if (!i) oops('The new version is on it, but the T-Embed didn\'t come back here. Look at its screen. If it runs, press Connect. If the screen stays dark for a minute, unplug it and plug it in again.')
+    if (i.old) sayFresh('It restarted with an older version that this page can\'t talk to.', 'bad')
+    else if (i.slot === was.slot) sayFresh(`The new version did not start well, so the T-Embed went back to ${i.version} by itself. Nothing is lost.`, 'bad')
+    else sayFresh(`Done. Version ${i.version} runs now.`, 'good')
+    fresh = null
+  } catch (e) {
+    if (!(e instanceof Oops)) console.error(e)
+    sayFresh(!sent && u.shut ? 'The cable came out before it was done, so the old version stays on it. Plug it in, press Connect and install it again.' : e.message, 'bad')
+  }
+  working = sending = false
+  $('#freshBar').hidden = $('#freshStop').hidden = true
+  if (usb) runsNow()
+  lockApps()
+  lockFresh()
+  if (usb && !$('#mine').hidden) loadApps()
+  if (here || document.activeElement === document.body) (fresh ? $('#freshGo') : $('#freshPick')).focus()
+}
+addEventListener('beforeunload', e => { if (sending) e.preventDefault() })
+press($('#freshOpen'), openFresh)
+press($('#freshPick'), () => $('#freshFile').click())
+press($('#freshGo'), installFresh)
+press($('#freshStop'), () => { halt = true; sayFresh('Stopping') })
+press($('#freshDone'), () => { $('#fresh').hidden = true; fresh = null; sayFresh(''); (usb ? $('#freshOpen') : $('#connect')).focus() })
+$('#freshFile').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f) await pickFresh(f) }
+
 // Whatever was dropped on the page
 async function take(files) {
+  const firmware = files.find(f => /\.(bin|zip)$/i.test(f.name))
+  if (firmware) { if (!usb) return tell('Connect the T-Embed first, then drop that here again.'); openFresh(); return pickFresh(firmware) }
   const lua = files.filter(f => /\.lua$/i.test(f.name)), json = files.find(f => /\.json$/i.test(f.name))
   if (!lua.length && !json) return files[0] && openFile(files[0])
   if (!usb) return tell('Connect the T-Embed first, then drop that here again.')
@@ -1158,6 +1494,7 @@ press($('#mineAdd'), () => $('#luaFile').click())
 press($('#mineBack'), () => $('#copyFile').click())
 press($('#mineAll'), saveAll)
 press($('#copyBack'), bringBack)
+press($('#copyTick'), () => { const on = !copy.all.every(a => a.tick.checked); for (const a of copy.all) { a.tick.checked = on; a.show() } lockApps() })
 press($('#copyNo'), () => { dropCopy(); sayApps(''); $('#mineBack').focus() })
 $('#luaFile').onchange = async e => { const l = [...e.target.files]; e.target.value = ''; await addFiles(l) }
 $('#copyFile').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f) await openCopy(f) }
@@ -1179,7 +1516,7 @@ async function openFile(file) {
   const l = new Log(), n = readCsv(await file.text(), l)
   if (!n) return tell('That file is not a table saved here or by tools/room_log.py.', true)
   await leave()
-  $('#mine').hidden = true
+  $('#mine').hidden = $('#fresh').hidden = true
   let last = 0
   for (const k of KINDS) for (const s of l.fine[k.key].keys()) if (s > last) last = s
   end = last * 2 * MIN + MIN
@@ -1195,7 +1532,7 @@ async function openFile(file) {
   draw()
 }
 function invent() {
-  $('#mine').hidden = true
+  $('#mine').hidden = $('#fresh').hidden = true
   log = new Log()
   invented = true
   end = 0

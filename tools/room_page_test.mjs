@@ -5,6 +5,8 @@ import { createInterface } from 'node:readline'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import path from 'node:path'
+import { createHash, randomBytes } from 'node:crypto'
+import { crc32, deflateRawSync } from 'node:zlib'
 import { createRequire } from 'node:module'
 const { chromium } = createRequire(path.join(process.cwd(), 'x.js'))('playwright-core')
 const [, , device, chrome, out = 'shots/page'] = process.argv
@@ -23,6 +25,7 @@ async function open(options = {}, serial = true) {
     const d = spawn(device, ['talk'], { cwd: path.dirname(device) })
     p.d = d
     p.seen = []
+    p.fast = () => d.stdin.write('wait 30000\n')  // half a minute goes by at once
     p.mute = false
     p.hit = () => null
     createInterface({ input: d.stdout }).on('line', l => { if (l !== '.' && !p.mute) p.evaluate(s => window.fromDevice?.(s), l + '\r\n').catch(() => {}) })
@@ -38,7 +41,7 @@ async function open(options = {}, serial = true) {
           window.unplug = () => { const k = c; c = null; this.readable = null; k.error(new Error('lost')) } }
         async close() { this.readable = this.writable = null; window.portClosed = true }
       }
-      Object.defineProperty(navigator, 'serial', { configurable: true, value: { requestPort: async () => new Port(), getPorts: async () => [] } })
+      Object.defineProperty(navigator, 'serial', { configurable: true, value: { requestPort: async () => window.port = new Port(), getPorts: async () => window.known ? [window.port] : [] } })
     })
   } else await p.addInitScript(() => Object.defineProperty(navigator, 'serial', { configurable: true, value: undefined }))
   await p.goto(page_)
@@ -75,6 +78,17 @@ const shot = (p, n, full = true) => p.screenshot({ path: path.join(out, n + '.pn
   await p.click('[data-u=c]')
   await p.waitForTimeout(100)
   check(/°C/.test(await text(p, '#charts .card .now')), 'Celsius when asked')
+  const wind = () => p.locator('#facts li', { hasText: 'A window' }).allInnerTexts().then(l => l.join('|').replaceAll('\n', ' '))
+  const inC = await wind()
+  await p.click('[data-u=f]')
+  await p.waitForTimeout(100)
+  const inF = await wind(), own = await p.evaluate(() => { const w = windowOf(log, Date.now()); return { ...w, words: windowWords(w, Date.now(), true), table: facts(log, Date.now() - DAY, Date.now(), null, false).find(x => x.name === 'Window')?.text, none: windowTold({ facts: [{ what: 'Mostly fresh air' }] }, true), old: windowTold({ error: 'unknown' }, true) } })
+  check(/^Window A window was open from \d.* to \d+:\d\d [AP]M\. It got 5 °F colder in 40 minutes\.$/.test(inF) && /It got 2\.\d °C colder in 40 minutes/.test(inC), 'a window was open, from the T-Embed: ' + inF + ' / ' + inC)
+  check(/^A window was open from .* to .*\. It got 5 °F colder in (38|40|42) minutes\.$/.test(own.words) && /°C colder/.test(own.table) && own.none === '' && own.old === undefined, 'the page finds the same one in the graph: ' + own.words + ' / ' + own.table)
+  await p.click('text=1 hour'); await p.waitForTimeout(100)
+  check(/A window was open/.test(await wind()), 'also said with shorter graphs')
+  await p.click('#ranges >> text=24 hours')
+  await p.click('[data-u=c]')
   await p.click('#table')
   await p.waitForTimeout(100)
   check(await p.locator('#list tr').count() > 100, 'a table')
@@ -140,7 +154,7 @@ const shot = (p, n, full = true) => p.screenshot({ path: path.join(out, n + '.pn
   await p.waitForFunction(() => document.querySelector('#state span').textContent === 'Live', null, { timeout: 20000 })
   await p.click('#mineOpen')
   await idle()
-  check(/no apps of yours/.test(await text(p, '#mineNone')) && await p.getAttribute('#mineAll', 'aria-disabled') === 'true', 'apps: none yet')
+  check(/no apps of yours/.test(await text(p, '#mineNone')) && await p.getAttribute('#mineAll', 'aria-disabled') === 'false', 'apps: none yet')
   // examples, and one with letters of all kinds that is longer than some pieces
   const own = '-- title: Grüße\n-- about: Zählt, wie oft du sie öffnest\n-- color: #22aa88\n-- commands: count\nlocal n = store.get("n", 0) + 1\nstore.set("n", n) store.set("wörter", {"é", "日本", "🙂"})\nfunction draw() screen.clear() screen.text("Ä " .. n, 10, 40) end\nfunction command(v) if v == "count" then return n end end\n' + Array.from({ length: 160 }, (_, i) => `-- ${i} ${'žluťoučký 日本語 🙂 '.repeat(1 + i % 3)}\r\n`).join('')
   const ex = path.join(path.dirname(fileURLToPath(import.meta.url)), '../examples')
@@ -192,7 +206,7 @@ const shot = (p, n, full = true) => p.screenshot({ path: path.join(out, n + '.pn
   check(await told('^Added Dropped'), 'apps: dropped on the page')
   // all in one file
   const all = await saved('#mineAll'), j = JSON.parse(all.bytes)
-  check(/^T-Embed apps \d{4}-\d\d-\d\d\.json$/.test(all.name) && j.version === 1 && !isNaN(new Date(j.date)) && j.apps.length === 5 && j.apps.find(a => a.id === 'gruss').source === own && j.apps.find(a => a.id === 'gruss').saved === values && !('saved' in j.apps.find(a => a.id === 'tee')), 'apps: a copy of all: ' + await text(p, '#mineSay'))
+  check(/^T-Embed backup \d{4}-\d\d-\d\d\.json$/.test(all.name) && j.version === 1 && !isNaN(new Date(j.date)) && j.apps.length === 5 && j.apps.find(a => a.id === 'gruss').source === own && j.apps.find(a => a.id === 'gruss').saved === values && !('saved' in j.apps.find(a => a.id === 'tee')), 'apps: a copy of all: ' + await text(p, '#mineSay'))
   // remove asks once
   await row('gruss').getByRole('button', { name: 'Remove' }).click()
   check(/values it saved go too/.test(await row('gruss').innerText()) && await p.evaluate(() => document.activeElement.textContent) === 'Keep it', 'apps: asks before it removes')
@@ -205,7 +219,7 @@ const shot = (p, n, full = true) => p.screenshot({ path: path.join(out, n + '.pn
   await p.setInputFiles('#copyFile', { name: 'c.json', mimeType: 'application/json', buffer: all.bytes })
   await p.waitForSelector('#mineCopy:not([hidden])')
   const ticks = await p.locator('#mineCopy li').evaluateAll(l => l.map(x => x.innerText.replace(/\n/g, ' ') + ' ' + x.querySelector('input').checked))
-  check(ticks.length === 5 && ticks.filter(t => t.endsWith('true')).length === 2 && ticks.filter(t => /Replaces the one/.test(t)).every(t => t.endsWith('false')) && await text(p, '#copyBack') === 'Bring back 2 apps', 'apps: shows what is in the copy: ' + ticks.join(' | '))
+  check(ticks.length === 7 && ticks.filter(t => t.endsWith('true')).length === 2 && ticks.filter(t => /Replaces/.test(t)).every(t => t.endsWith('false')) && /^Settings /.test(ticks[0]) && /^History of Room /.test(ticks[1]) && await text(p, '#copyBack') === 'Bring back 2', 'apps: shows what is in the copy: ' + ticks.join(' | '))
   await shot(p, 'apps_back_dark')
   await p.emulateMedia({ colorScheme: 'light' })
   await shot(p, 'apps_back')
@@ -228,9 +242,9 @@ const shot = (p, n, full = true) => p.screenshot({ path: path.join(out, n + '.pn
   // files that are something else
   const say = async (name, s) => { await p.setInputFiles('#copyFile', { name, mimeType: 'application/json', buffer: Buffer.from(s) }); await p.waitForTimeout(200); return text(p, '#mineSay') }
   const half = all.bytes.toString().slice(0, 900), good = { id: 'fine', source: 'x = 1' }, mix = l => JSON.stringify({ what: 'T-Embed apps', version: 1, date: 'yesterday', apps: l })
-  check(/damaged/.test(await say('a.json', half)) && /not a copy/.test(await say('a.json', 'null')) && /not a copy/.test(await say('a.json', '{"apps":[]}')) && /newer/.test(await say('a.json', mix([]).replace('1', '2'))) && /no app/.test(await say('a.json', mix([{ id: '../room', source: 'x' }]))) && !await p.isVisible('#mineCopy'), 'apps: damaged and foreign files are refused')
+  check(/damaged/.test(await say('a.json', half)) && /not a backup/.test(await say('a.json', 'null')) && /not a backup/.test(await say('a.json', '{"apps":[]}')) && /newer/.test(await say('a.json', mix([]).replace('1', '2'))) && /nothing in that file/.test(await say('a.json', mix([{ id: '../room', source: 'x' }]))) && !await p.isVisible('#mineCopy'), 'apps: damaged and foreign files are refused')
   await say('a.json', mix([good, good, null, 5, { id: '../../tuya', source: 'x' }, { id: 'set', source: 'x' }, { id: 'a', source: 5 }, { id: 'b', source: '' }, { id: 'c', source: 'x', saved: '[1]' }, { id: 'd', source: 'x', saved: {} }, { id: 'e', source: 'x', saved: '{"a":' }, { id: 'html', source: '-- title: <img src=x onerror=alert(1)>\nx = (' }]))
-  check(await p.locator('#mineCopy li').count() === 2 && /10 apps in this file are damaged/.test(await text(p, '#mineCopy .note')) && await p.locator('#mineCopy img').count() === 0, 'apps: only the good ones of a doubtful file: ' + (await text(p, '#mineCopy')).replaceAll('\n', ' '))
+  check(await p.locator('#mineCopy li').count() === 2 && /10 things in this file are damaged/.test(await text(p, '#mineCopy .note')) && await p.locator('#mineCopy img').count() === 0, 'apps: only the good ones of a doubtful file: ' + (await text(p, '#mineCopy')).replaceAll('\n', ' '))
   await p.click('#copyBack')
   check(await told('Brought back 1 app\\. 1 app didn') && /line 2/.test(await text(p, '#mineCopy li >> nth=1')), 'apps: one with a mistake does not stop the others')
   await p.click('#copyNo')
@@ -258,10 +272,223 @@ const shot = (p, n, full = true) => p.screenshot({ path: path.join(out, n + '.pn
   check(await told('older version'), 'apps: an older firmware is explained')
   p.hit = () => null
   const touched = [...new Set(p.seen.filter(l => /^(file|script)/.test(l)).map(l => l.split(' ')).map(l => l[0] === 'file' ? l[2] : l[3]).filter(Boolean))]
-  check(touched.every(f => /^\/(new\.lua|apps\/[a-z][a-z0-9_-]*\.(lua|json))$/.test(f)), 'apps: touches only its own files: ' + touched.join(' '))
+  check(touched.every(f => /^\/(new\.lua|room\.bin|year\.bin|apps\/[a-z][a-z0-9_-]*\.(lua|json))$/.test(f)) && !p.seen.some(l => /^file (write|remove) \/(room|year)/.test(l)), 'apps: touches only its own files: ' + touched.join(' '))
   const s = await p.evaluate(() => ({ n: log.live.length, ids: ['Tea Timer.lua', '2048.lua', 'set.lua', '日本.lua', 'A very long name for an app.lua', 'x_y-1.LUA'].map(idFrom) }))
   check(s.n - before >= (Date.now() - began) / 1000 / 2 * 0.6, `apps: new values kept coming: ${s.n - before} in ${Math.round((Date.now() - began) / 1000)} s`)
   check(s.ids.join() === 'tea-timer,my-2048,my-set,my-app,a-very-long-name-for,x_y-1', 'apps: names from files: ' + s.ids)
+  await p.context().close()
+}
+// Something with the form of a firmware for this device
+function image(version, size = 300000, more = {}) {
+  const b = randomBytes(size - size % 16)
+  b.fill(0, 0, 288)
+  b.set([0xe9, 1, 2, 0x4f]); b[12] = 9; b[23] = 1
+  b.writeUInt32LE(b.length - 32 - 32 - 16, 28)
+  b.set([0x32, 0x54, 0xcd, 0xab], 32)
+  b.write(more.old ? 'T-Kit\0' + 'for the T-Embed CC1101\0' : more.other ? 'Some other firmware\0' : `T-Kit ${version} for the T-Embed CC1101\0`, 5000, 'latin1')
+  return b
+}
+function zip(name, data, how = 8) {
+  const part = how ? deflateRawSync(data) : data, n = Buffer.from(name), l = Buffer.alloc(30), c = Buffer.alloc(46), e = Buffer.alloc(22)
+  l.writeUInt32LE(0x04034b50); l.writeUInt16LE(how, 8); l.writeUInt16LE(n.length, 26)
+  c.writeUInt32LE(0x02014b50); c.writeUInt16LE(how, 10); c.writeUInt32LE(crc32(data), 16); c.writeUInt32LE(part.length, 20); c.writeUInt32LE(data.length, 24); c.writeUInt16LE(n.length, 28)
+  e.writeUInt32LE(0x06054b50); e.writeUInt16LE(1, 10); e.writeUInt32LE(46 + n.length, 12); e.writeUInt32LE(30 + n.length + part.length, 16)
+  return Buffer.concat([l, n, part, c, n, e])
+}
+{ // a new version
+  const p = await open(), live = () => p.waitForFunction(() => document.querySelector('#state span').textContent === 'Live', null, { timeout: 20000 })
+  const told = (re, ms = 30000) => p.waitForFunction(s => new RegExp(s).test(document.querySelector('#freshSay').textContent), re, { timeout: ms }).then(() => true, async () => { console.log('      it says: ' + await text(p, '#freshSay')); return false })
+  const pick = (name, b) => p.setInputFiles('#freshFile', { name, mimeType: 'application/octet-stream', buffer: b }), idle = () => p.waitForFunction(() => !sending && !working)
+  const sums = await p.evaluate(l => l.map(s => md5(Uint8Array.from(atob(s), c => c.charCodeAt(0)))), [0, 1, 55, 56, 57, 63, 64, 65, 1000, 77777].map(n => Buffer.alloc(n, 'aé\xff', 'latin1').toString('base64')))
+  check(sums.every((s, i) => s === createHash('md5').update(Buffer.alloc([0, 1, 55, 56, 57, 63, 64, 65, 1000, 77777][i], 'aé\xff', 'latin1')).digest('hex')), 'update: the MD5 is right for files of any length')
+  await p.click('#connect2')
+  await live()
+  await p.click('#freshOpen')
+  await p.waitForFunction(() => /runs on it now/.test(document.querySelector('#freshNow').textContent))
+  const first = (await p.evaluate(() => usb.ask('info'))).version
+  check(await text(p, '#freshNow') === `Version ${first} runs on it now.` && !await p.isVisible('#freshGo') && await p.evaluate(() => document.activeElement.id) === 'freshName', 'update: says which version it has')
+  await shot(p, 'update')
+  const good = image('2.6.0'), chip = image('2.6.0'), full = image('2.6.0'), cut = good.subarray(0, 250000)
+  chip[12] = 5; full[32] = 0; full.set([0xaa, 0x50], 0x8000)
+  for (const [name, b, re] of [['a.txt', Buffer.from('hello'), 'not a firmware'], ['empty.bin', Buffer.alloc(0), 'not a firmware'], ['photo.bin', randomBytes(300000).fill(7, 0, 1), 'not a firmware'], ['c3.bin', chip, 'another device'], ['tkit-full.bin', full, 'setting up a new device'], ['cut.bin', cut, 'not complete'], ['other.bin', image('', 300000, { other: true }), 'not T-Kit'], ['x.zip', zip('readme.txt', good), 'no firmware.bin in that zip'], ['cut.zip', zip('firmware.bin', good).subarray(0, 200000), 'no firmware.bin in that zip']]) {
+    await pick(name, b)
+    check(await told(re, 5000) && !await p.isVisible('#freshGo'), `update: refuses ${name}: ${await text(p, '#freshSay')}`)
+  }
+  await shot(p, 'update_wrong')
+  check(!p.seen.some(l => l.startsWith('update')), 'update: none of these was sent')
+  await pick('old.bin', image('', 300000, { old: true }))
+  check(await told('older version than the one on it', 5000) && await text(p, '#freshGo') === 'Install it', 'update: an old one: ' + await text(p, '#freshSay'))
+  await pick('old.bin', image('2.0.9'))
+  check(await told('older version than the one on it', 5000) && await text(p, '#freshGo') === 'Install 2.0.9', 'update: an older one')
+  await pick('old.bin', image(first))
+  check(await told('the same number', 5000), 'update: the same one')
+  for (const how of [0, 8]) { await pick('firmware.zip', zip('dist/firmware.bin', good, how)); check(await told('^firmware.zip is T-Kit 2.6.0\\. It takes', 5000) && await p.evaluate(() => fresh.sum) === createHash('md5').update(good).digest('hex'), 'update: out of a zip, ' + (how ? 'packed' : 'as it is')) }
+  await pick('firmware.bin', good)
+  check(await told('^firmware.bin is T-Kit 2.6.0\\. It takes about a minute\\. Don\'t pull', 5000) && await p.evaluate(() => document.activeElement.id) === 'freshGo', 'update: a good file: ' + await text(p, '#freshSay'))
+  await shot(p, 'update_ready')
+  await p.setViewportSize({ width: 390, height: 800 })
+  check(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'update: fits a phone')
+  await p.emulateMedia({ colorScheme: 'dark' })
+  await shot(p, 'update_phone_dark')
+  await p.emulateMedia({ colorScheme: 'light' })
+  await p.setViewportSize({ width: 1280, height: 900 })
+  // stopped in the middle
+  let n = 0
+  p.hit = l => { if (/^update \d/.test(l) && ++n === 30) p.evaluate(() => { document.querySelector('#freshStop').click() }); return null }
+  await p.click('#freshGo')
+  check(await told('^Stopped\\. The old version stays') && p.seen.includes('update stop') && (await p.evaluate(() => usb.ask('update end'))).error === 'no update is running', 'update: stopped by hand')
+  await idle()
+  // pieces and answers that get lost
+  await p.evaluate(() => { const a = usb.ask; usb.ask = function (l, ms) { return a.call(this, l, /^update \d/.test(l) ? 400 : ms) } })
+  const miss = new Set([5, 20, 21, 60]), gone = new Set([10, 40])
+  n = 0
+  p.hit = l => { if (!/^update \d/.test(l)) return null; n++; if (miss.has(n)) return ''; if (gone.has(n)) { p.mute = true; p.d.stdin.write(l + '\n'); setTimeout(() => { p.mute = false }, 200); return '' } if (n === 30) return '>{"error":"that is not base64"}\r\n'; if (n === 50) { p.evaluate(() => setTimeout(() => window.shotNow = 1, 0)) } return null }
+  await p.click('#freshGo')
+  await p.waitForFunction(() => document.querySelector('#freshBar').value > 0.4)
+  check(await p.isVisible('#freshStop') && !await p.isVisible('#freshPick') && await p.isDisabled('#check') && await p.getAttribute('#mineOpen', 'aria-disabled') !== 'true' && /Don't pull the cable out/.test(await text(p, '#freshSay')), 'update: shows how far it is: ' + await text(p, '#freshSay'))
+  await shot(p, 'update_sending')
+  check(await told('^Version 2.6.0 started\\. It has to run for \\d+ more seconds', 60000), 'update: sent, although some was lost: ' + await text(p, '#freshSay') + ` (${p.seen.filter(l => /^update \d/.test(l)).length} pieces)`)
+  await shot(p, 'update_started')
+  p.hit = () => null
+  p.fast()
+  check(await told('^Done\\. Version 2.6.0 runs now') && await text(p, '#freshNow') === 'Version 2.6.0 runs on it now.', 'update: done')
+  await idle()
+  check((await p.evaluate(() => usb.ask('info'))).slot === 'app1' && await p.isVisible('#charts .card') && await p.evaluate(() => usb.ask('room history temp 24')).then(r => r.values.filter(v => v != null).length > 600), 'update: the history is still there')
+  await shot(p, 'update_done')
+  // the connection goes away with the restart, and comes back a little later
+  p.hit = l => l === 'update end' ? (p.d.stdin.write(l + '\n'), setTimeout(() => p.evaluate(() => unplug()), 30), setTimeout(() => p.evaluate(() => { known = true }), 2500), '') : null
+  await pick('firmware.bin', image('2.7.0'))
+  await told('^firmware.bin is T-Kit 2.7.0')
+  await p.click('#freshGo')
+  check(await told('^Version 2.7.0 started', 40000), 'update: it was away for a moment: ' + await text(p, '#freshSay'))
+  p.fast()
+  check(await told('^Done\\. Version 2.7.0 runs now') && await p.evaluate(() => document.querySelector('#say').hidden), 'update: connected again by itself')
+  await idle()
+  p.hit = () => null
+  // one that does not start: the old one comes back
+  await pick('firmware.bin', image('9.9.9'))
+  await told('^firmware.bin is T-Kit 9.9.9')
+  await p.click('#freshGo')
+  check(await told('did not start well, so the T-Embed went back to', 40000), 'update: a bad one: ' + await text(p, '#freshSay'))
+  await idle()
+  // damaged on the way
+  await pick('firmware.bin', image('3.0.0'))
+  await told('3.0.0')
+  await p.evaluate(() => { fresh.b = fresh.b.slice(); fresh.b[200000] ^= 1 })
+  await p.click('#freshGo')
+  check(await told('It arrived damaged, so the old version stays'), 'update: damaged on the way')
+  await idle()
+  // refused, silent, pulled out
+  await pick('firmware.bin', image('3.0.0'))
+  p.hit = l => l.startsWith('update begin') ? '>{"error":"the battery is too low, charge it to 20% first"}\r\n' : null
+  await p.click('#freshGo')
+  check(await told('^The battery is too low'), 'update: ' + await text(p, '#freshSay'))
+  p.hit = l => l.startsWith('update begin') ? '>{"error":"unknown command, try help"}\r\n' : null
+  await p.click('#freshGo')
+  check(await told('can\'t be updated from here yet'), 'update: an old version that does not know this')
+  await p.evaluate(() => { const a = usb.ask; usb.ask = function (l, ms) { return a.call(this, l, /^update/.test(l) ? 200 : ms) } })
+  p.hit = l => /^update [1-9]/.test(l) ? '' : null
+  await p.click('#freshGo')
+  check(await told('Too much gets lost'), 'update: gives up when nothing arrives any more')
+  await idle()
+  n = 0
+  p.hit = l => { if (/^update \d/.test(l) && ++n === 40) { p.evaluate(() => { known = false; unplug() }); return '' } return null }
+  await p.click('#freshGo')
+  check(await told('The cable came out before it was done, so the old version stays'), 'update: pulled out: ' + await text(p, '#freshSay'))
+  await idle()
+  check(await p.isVisible('#freshGo') && await p.getAttribute('#freshGo', 'aria-disabled') === 'true' && /isn't connected/.test(await text(p, '#freshNow')), 'update: and waits for the cable')
+  await shot(p, 'update_pulled')
+  p.hit = () => null
+  await p.click('#connect')
+  await live()
+  await p.click('#freshGo')
+  check(await told('^Version 3.0.0 started', 40000), 'update: then goes on')
+  p.fast()
+  check(await told('^Done\\. Version 3.0.0 runs now'), 'update: done after all')
+  await idle()
+  await p.evaluate(() => { beat = 20 })
+  p.hit = l => l === 'update end' ? (p.evaluate(() => { known = false; unplug() }), '') : null
+  await pick('firmware.bin', image('3.1.0'))
+  await told('3.1.0')
+  await p.click('#freshGo')
+  check(await told('didn\'t come back here. Look at its screen'), 'update: it never comes back, and the page says what to do')
+  await idle()
+  check(await p.isVisible('#freshPick') && await p.isVisible('#freshDone'), 'update: the page is not stuck')
+  await p.click('#freshDone')
+  check(!await p.isVisible('#fresh') && await p.evaluate(() => document.activeElement.id) === 'connect', 'update: closes')
+  await p.context().close()
+}
+{ // a backup of everything
+  const p = await open(), live = () => p.waitForFunction(() => document.querySelector('#state span').textContent === 'Live', null, { timeout: 20000 }), idle = () => p.waitForFunction(() => !working, null, { timeout: 60000 })
+  const told = (re, ms = 30000) => p.waitForFunction(s => new RegExp(s).test(document.querySelector('#mineSay').textContent), re, { timeout: ms }).then(() => true, async () => { console.log('      it says: ' + await text(p, '#mineSay')); return false })
+  const ask = l => p.evaluate(l => usb.ask(l), l), put64 = (path, s) => ask(`file write ${path} 0 ${Buffer.from(s).toString('base64')}`)
+  await p.click('#connect2')
+  await live()
+  const SECRET = 'hunter2-secret', clock = '{"face":2,"h24":true,"focus":40,"alarms":[{"h":6,"m":45,"days":31,"on":true}],"town":"Köln","lat":50.9,"lon":6.9,"f":false}'
+  await put64('/clock.json', clock)
+  await put64('/light.json', '{"fx":3,"hue":200}')
+  await put64('/game.json', '{"snake":')  // broken
+  for (const n of ['wifi.json', 'smart.json', 'tuya.json', 'radio.json', 'stations.json', 'ir.json', 'ir_light.json', 'nfc.json', 'nfcme.json', 'guests.json', 'quiz.json', 'create.json', 'create_guests.json', 'far.json', 'sensors.json', 'knob.json', 'prank.json', 'lan.txt', 'room.json.tmp', 'anything.json']) await put64('/' + n, JSON.stringify({ key: SECRET }))
+  await put64('/new.lua', '-- title: Tally\nstore.set("n", store.get("n", 0) + 1)\nfunction draw() end')
+  await ask('script save tally /new.lua'); await ask('open tally'); await p.waitForTimeout(700); await ask('home')
+  for (const s of ['set bright 7', 'set leds 33', 'set volume 2', 'settings set sleep 120', 'set dim 1', 'settings set zone Eastern', 'room units c']) await ask(s)
+  await p.click('#mineOpen')
+  await idle()
+  const from = p.seen.length, [d] = await Promise.all([p.waitForEvent('download'), p.click('#mineAll')])
+  await idle()
+  const all = readFileSync(await d.path()), j = JSON.parse(all), room = Buffer.from(j.files['room.bin'], 'base64')
+  check(/^Saved the settings, the history and 1 app as T-Embed backup .*Records of the games can't be read/.test(await text(p, '#mineSay')), 'backup: ' + await text(p, '#mineSay'))
+  check(Object.keys(j.files).join() === 'room.bin,year.bin,room.json,clock.json,light.json' && room.length > 15000 && Buffer.from(j.files['clock.json'], 'base64').toString() === clock && j.apps.length === 1 && JSON.parse(j.apps[0].saved).n === 1, 'backup: has ' + Object.keys(j.files))
+  check(JSON.stringify(j.settings) === '{"bright":7,"leds":33,"volume":2,"sleep":120,"flip":0,"clicks":1,"dim":1,"zone":"Eastern"}', 'backup: the settings ' + JSON.stringify(j.settings))
+  check(!all.includes(SECRET) && !all.includes(Buffer.from(SECRET).toString('base64').slice(2, 14)) && p.seen.slice(from).filter(l => l.startsWith('file read')).every(l => /^file read \/(room\.bin|year\.bin|room\.json|clock\.json|light\.json|game\.json|apps\/tally\.(lua|json)) /.test(l)), 'backup: nothing else was even read')
+  await shot(p, 'backup')
+  // everything changes, then comes back
+  await put64('/clock.json', '{"face":0}')
+  await put64('/light.json', '{"fx":1}')
+  for (const s of ['set bright 16', 'set leds 200', 'set volume 9', 'settings set sleep 5', 'set dim 0', 'settings set zone Pacific', 'room units f', 'script remove tally']) await ask(s)
+  await ask('room clear yes')
+  await p.evaluate(() => loadApps())
+  const empty = (await ask('room history temp 24')).values.filter(v => v != null).length
+  await p.setInputFiles('#copyFile', { name: 'b.json', mimeType: 'application/json', buffer: all })
+  await p.waitForSelector('#mineCopy:not([hidden])')
+  const rows = await p.locator('#mineCopy li').allInnerTexts()
+  check(rows.length === 6 && ['Settings', 'History of Room', 'Settings of Room', 'Clock', 'Lights', 'Tally'].every((t, i) => rows[i].startsWith(t)) && await text(p, '#copyBack') === 'Bring back 1', 'backup: shows what is in it: ' + rows.join(' | ').replaceAll('\n', ' '))
+  await p.click('#copyTick')
+  check(await text(p, '#copyBack') === 'Bring back 6' && await text(p, '#copyTick') === 'Tick none', 'backup: ticks all')
+  await shot(p, 'backup_back')
+  await p.emulateMedia({ colorScheme: 'dark' }); await p.setViewportSize({ width: 390, height: 800 })
+  check(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'backup: fits a phone')
+  await shot(p, 'backup_back_phone_dark')
+  await p.emulateMedia({ colorScheme: 'light' }); await p.setViewportSize({ width: 1280, height: 900 })
+  const at = p.seen.length
+  await p.click('#copyBack')
+  check(await told('^Brought back 6 things\\.$', 60000), 'backup: ' + await text(p, '#mineSay'))
+  await idle()
+  const s = await ask('settings show'), c = await ask('clock status'), al = await ask('clock alarms'), h = (await ask('room history temp 24')).values.filter(v => v != null).length
+  check(s.brightness === 7 && s.volume === 2 && s.sleep === 120 && s.dim === true && s.zone === 'Eastern', 'backup: the settings are back ' + JSON.stringify(s))
+  check(empty < 5 && h > 600, `backup: the history is back, ${h} values instead of ${empty}`)
+  check(JSON.stringify(al).includes('6:45') || JSON.stringify(al).includes('"m":45'), 'backup: the alarm is back ' + JSON.stringify(al))
+  check(await p.evaluate(async () => JSON.parse(new TextDecoder().decode(await get(usb, '/apps/tally.json'))).n) === 1 && !(await p.evaluate(async () => Object.keys((await usb.ask('files')).files))).some(f => /\.(new|back)$/.test(f)), 'backup: the app too, and nothing is left lying around')
+  check(p.seen.filter(l => /^file (write|remove|restore)/.test(l) && p.seen.indexOf(l) >= at).every(l => /^file (write|remove|restore) (\/new\.lua|\/apps\/tally\.json|\/(room|year)\.bin\.new|\/(room|clock|light)\.json\.new|room\.bin year\.bin room\.json clock\.json light\.json)/.test(l)), 'backup: never writes over a file that is in use')
+  // a history that was changed by hand, and names that do not belong there
+  const bend = f => { const x = structuredClone(j); f(x); return p.setInputFiles('#copyFile', { name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(x)) }) }
+  await bend(x => { const b = Buffer.from(room); b[5000] ^= 1; x.files = { 'room.bin': b.toString('base64'), 'wifi.json': 'e30=', '../x': 'e30=', 'clock.json': 5, 'light.json': 'W10=' }; x.settings = { bright: 99, volume: '5', zone: 'a\nset bright 1', wifi: 'x' }; x.apps = [] })
+  await p.waitForSelector('#mineCopy:not([hidden])')
+  check(await p.locator('#mineCopy li').count() === 1 && /2 things in this file are damaged/.test(await text(p, '#mineCopy .note')), 'backup: only what is known and makes sense: ' + (await text(p, '#mineCopy')).replaceAll('\n', ' '))
+  await p.click('#copyTick')
+  await p.click('#copyBack')
+  check(await told('^History of Room is damaged or from another version, so nothing was changed'), 'backup: a damaged history is refused')
+  await idle()
+  check((await ask('room history temp 24')).values.filter(v => v != null).length > 600, 'backup: and the one on it stays')
+  // the cable comes out with the restart, and stays out
+  await p.evaluate(() => { beat = 20 })
+  p.hit = l => l.startsWith('file restore') ? (p.evaluate(() => unplug()), '') : null
+  await bend(x => { x.apps = []; x.settings = {}; x.files = { 'clock.json': x.files['clock.json'] } })
+  await p.waitForSelector('#mineCopy:not([hidden])')
+  await p.click('#copyTick')
+  await p.click('#copyBack')
+  check(await told('isn\'t connected any more: press Connect'), 'backup: it does not come back, and the page says so')
+  await idle()
   await p.context().close()
 }
 { // older firmware
@@ -281,6 +508,7 @@ const shot = (p, n, full = true) => p.screenshot({ path: path.join(out, n + '.pn
   await p.waitForTimeout(200)
   check(await p.locator('#charts .card').count() === 5 && /Table: room.csv/.test(await text(p, '#state')), 'opens a saved table')
   check(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing sticks out on a phone')
+  check(/A window was open from/.test(await p.innerText('#facts')), 'a window shows in a table too')
   await shot(p, 'phone_table')
   const long = ['time,tempC,humidity,hPa,co2,lux,caseC']
   for (let i = 0; i < 45000; i++) { const d = new Date(Date.UTC(2026, 9, 1) + i * 120000); long.push(d.toISOString().slice(0, 19).replace('T', ' ') + ',21.5,45,990,600,100,30') }
