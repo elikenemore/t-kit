@@ -42,8 +42,17 @@ struct SettingsApp : App {
   void enter() override {
     if (!demo) page = LIST;
     if (wantSync) { wantSync = false; sync(); }
+    if (!demo && first >= 0) {
+      sel = first == STORAGE_ROW ? (int)ABOUT : first;
+      if (first != SYNC) open(ABOUT);
+      if (first == STORAGE_ROW) readFiles(), page = STORAGE;
+    }
+    first = -1;
     scroll = max(0, rowY(sel) - 60);
   }
+  static constexpr int STORAGE_ROW = ROWS;  // not a row of its own: it is behind About
+  int first = -1;
+  void startAt(const char* p) override { first = !strcmp(p, "clock") ? SYNC : !strcmp(p, "about") ? ABOUT : !strcmp(p, "storage") ? STORAGE_ROW : -1; }
   void exit() override {
     endDemo();
     if (page == EDIT) undo();

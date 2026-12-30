@@ -1,4 +1,4 @@
-// Draws the screens of the Room, Battery, Clock, Lights and Settings apps, the home screen and the start-up on a PC, with the firmware's own drawing code
+// Draws the screens of the Today, Room, Battery, Clock, Lights and Settings apps, the home screen and the start-up on a PC, with the firmware's own drawing code
 // (toolkit/src and TFT_eSPI), and presses the knob a few thousand times to see that nothing breaks. The readings are invented.
 // tools/screens.sh builds and starts it. out/NAME.ppm are the pictures.
 #include <Update.h>
@@ -14,6 +14,7 @@
 #include "../toolkit/src/extender.h"
 #include "../toolkit/src/guest.h"
 #include "../toolkit/src/room_core.h"
+#include "today_days.h"
 
 // ================================================================ the rest of the device, pretended
 static uint32_t ms = 60000;
@@ -1282,7 +1283,7 @@ static bool talkSet(const std::string& k, int v) {
 static int talk(bool again) {
   canvas.setColorDepth(16);
   canvas.createSprite(SCREEN_W, SCREEN_H);
-  apps = {roomApp(), batteryApp(), clockApp(), settingsApp(), lightApp()};
+  apps = {todayApp(), roomApp(), batteryApp(), clockApp(), settingsApp(), lightApp()};
   power.ok = true, power.percent = 72, power.tempC = 31, power.usb = power.charging = true, power.fullMah = 1236, power.leftMah = 890, power.designMah = 1300, power.ma = 420, power.mv = 4020;
   wall = time(nullptr) ? 1798680600 : 0;
   talking = true;
@@ -1324,7 +1325,7 @@ static int talk(bool again) {
       if (verb == "file") { const size_t c = rest.find(' '); talkFile(what, rest.substr(0, c), c == std::string::npos ? "" : rest.substr(c + 1)); fflush(stdout); continue; }
       if (verb == "script") { talkScript(what, rest); if (wentHome) leaveApp(); fflush(stdout); continue; }
       App* app = findApp(String(verb));
-      if (!app || a == std::string::npos) cmd::error("unknown command, try help");
+      if (!app || (a == std::string::npos && verb != "today")) cmd::error("unknown command, try help");
       else if (!app->command(String(what), String(rest))) cmd::error("unknown " + String(app->id) + " command");
     }
     if (wentHome) leaveApp();
@@ -1454,6 +1455,147 @@ static void loudTests(const char* me) {
   fakeMic.db = NAN;
 }
 
+// Today: does every line fit, does a click lead to its page, and how much work is it?
+static void todayTests() {
+  srand(11);
+  int widest = 0;
+  std::string which;
+  for (int i = 0; i < 20000; i++) {
+    static digest::List l;
+    digest::All a = days::anyDay();
+    a.when = [](char* to, size_t n, int64_t t) { snprintf(to, n, "%d:%02d PM", int(t / 3600 % 3 + 10), int(t / 60 % 60)); };
+    digest::choose(a, l);
+    for (int k = 0; k < l.n; k++) for (const char* s : {l.line[k].text, l.line[k].more}) if (const int w = ui::textW(canvas, s); w > widest) widest = w, which = s;
+  }
+  printf("     the widest: %d of 260 pixels, %s\n", widest, which.c_str());
+  check(widest <= 260, "every line of Today fits");
+
+  App *today = todayApp(), *room = roomApp();
+  auto same = [&](const char* id, const char* page, const std::string& how) {  // the page that a line leads to, and the same page opened by its command
+    App* a = findApp(id);
+    const size_t n = SCREEN_W * SCREEN_H * 2;
+    if (current) current->exit();
+    current = nullptr;
+    a->startAt(page), openApp(id), pass(Input(), 5000);
+    const std::string one((const char*)canvas.getPointer(), n);
+    current->exit(), current = nullptr;
+    openApp(id), pass(Input(), 0);
+    const std::string first((const char*)canvas.getPointer(), n);
+    if (how.size()) ask(a, how);
+    pass(Input(), 0);
+    const std::string two((const char*)canvas.getPointer(), n);
+    auto apart = [&](const std::string& a, const std::string& b) { int k = 0; for (size_t i = 0; i < n; i += 2) k += a[i] != b[i] || a[i + 1] != b[i + 1]; return k; };  // a digit or a needle may have moved on
+    check(apart(one, two) < 400 && (how.empty() || apart(one, first) > 1000), (std::string("Today opens ") + id + ", " + page).c_str());
+  };
+  const time_t was = wall;
+  plugged = true;
+  for (int i = 0; i < 400; i++) pass(Input(), 200);
+  struct tm m;
+  time_t t = time(nullptr);
+  localtime_r(&t, &m);
+  auto oClock = [&](int h, int min) { t = time(nullptr); localtime_r(&t, &m); wall += ((h - m.tm_hour) * 60 + min - m.tm_min) * 60; };
+  oClock(7, 12);
+  ask(clockApp(), "alarm 06:45 daily");
+  pass(Input(), 1000);
+  for (auto& p : std::vector<std::vector<const char*>>{{"now", ""}, {"facts", "page 6"}, {"usual", "page 4"}, {"night", "page 7"}, {"comfort", "page 8"}, {"outlook", "page 9"}, {"sensors", "page 11"}}) same("room", p[0], p[1]);
+  same("battery", "facts", "page 7");
+  same("clock", "alarms", "alarms"), same("clock", "sun", "sun");
+
+  // a cold and damp morning
+  LittleFS.used = LittleFS.total * 95 / 100;
+  airC = 15.4f, airH = 74;
+  openApp("today");
+  for (int i = 0; i < 100; i++) pass(Input(), 200);
+  save("real_today");
+  ask(today, "list");
+  puts(answer.c_str());
+  for (const char* id : {"night", "air", "alarm", "sun", "storage"}) check(says((std::string("{\"id\":\"") + id + "\"").c_str()), (std::string("Today has: ") + id).c_str());
+  Input turn, click, back;
+  turn.turn = click.click = back.back = true;
+  std::vector<std::pair<std::string, std::string>> lines;
+  for (size_t p = 0; (p = answer.find("\"app\":\"", p)) != std::string::npos; p += 7) {
+    const size_t q = answer.find("\"page\":\"", p) + 8;
+    lines.push_back({answer.substr(p + 7, answer.find('"', p + 7) - p - 7), answer.substr(q, answer.find('"', q) - q)});
+  }
+  bool all = lines.size() > 3;
+  for (size_t i = 0; i < lines.size(); i++) {
+    openApp("today");
+    pass(Input(), 50);
+    for (size_t k = 0; k < i; k++) pass(turn, 50);
+    pass(click, 50);
+    all &= current && lines[i].first == current->id;
+    if (lines[i].second == "storage") { pass(Input(), 50); save("real_today_" + lines[i].second); }
+  }
+  check(all, "a click opens the app of each line");
+  LittleFS.used = 412 * 1024;
+
+  // the chosen line stays chosen when a better one comes in
+  openApp("today");
+  pass(Input(), 50), pass(turn, 50), pass(turn, 50);
+  ask(clockApp(), "timer 600");
+  for (int i = 0; i < 120; i++) pass(Input(), 100);
+  save("real_today_timer");
+  pass(back, 50);
+  check(wentHome, "the side button leaves");
+  wentHome = false;
+  ask(clockApp(), "timer stop"), ask(clockApp(), "alarm remove 1");
+  check(!today->command("nonsense", ""), "an unknown command is not answered");
+  ask(today, ""), check(says("{\"time\":") && says("\"lines\":["), "today alone is a command too");
+  for (auto& v : {std::string("night"), std::string("listen")}) { room->startAt(v.c_str()); openApp("room"); pass(Input(), 50); }
+  save("real_today_listen");
+  pass(back, 50);
+
+  {  // the sun and the moon of a day: it is full on January 22, 2027 at 6:17 AM in Kansas City
+    const time_t here = wall;
+    digest::Clock c;
+    bool right = true;
+    for (int day = 1; day <= 31; day++) for (int hour : {0, 5, 7, 12, 23}) {
+      tm d = {};
+      d.tm_year = 127, d.tm_mday = day, d.tm_hour = hour, d.tm_min = 30, d.tm_isdst = -1;
+      wall = mktime(&d) - ms / 1000;
+      clockToday(c);
+      right &= !!c.fullMoon == (day == 22) && !!c.newMoon == (day == 7) && c.sun > time(nullptr) && c.sun - time(nullptr) < 15 * 3600 && c.rises == (hour < 7 || hour == 23 || (hour == 7 && c.sun - time(nullptr) < 3600)) && *c.longer;
+    }
+    check(right, "the next sunrise or sunset, and the two days with a full and a new moon");
+    wall = here;
+    clockToday(c);
+  }
+
+  // how much work, in microseconds on this computer
+  auto took = [&](const std::function<void()>& f) {
+    double best = 1e9;
+    for (int i = 0; i < 9; i++) { timespec a, b; clock_gettime(CLOCK_MONOTONIC, &a); f(); clock_gettime(CLOCK_MONOTONIC, &b); best = std::min(best, (b.tv_sec - a.tv_sec) * 1e6 + (b.tv_nsec - a.tv_nsec) / 1e3); }
+    return best;
+  };
+  static digest::All a;
+  static digest::List l;
+  const char* const NAME[] = {"clock", "battery", "air now", "night", "24 hours", "charges", "choosing", "one picture of Today", "one picture of Room"};
+  const std::function<void()> WORK[] = {[] { clockToday(a.clock); }, [] { batteryToday(a.cell, false); }, [] { ms += 10001; roomToday(a.air, 0); }, [] { roomToday(a.air, 1); }, [] { ms += 61000; roomToday(a.air, 2); }, [] { ms += 61000; batteryToday(a.cell, true); }, [] { digest::choose(days::anyDay(), l); },
+    [&] { canvas.fillSprite(col::bg); today->draw(canvas); }, [&] { canvas.fillSprite(col::bg); room->draw(canvas); }};
+  printf("     microseconds here:");
+  for (int i = 0; i < 9; i++) printf(" %s %.0f,", NAME[i], took(WORK[i]));
+  puts("");
+  wall = was;
+  airC = 22, airH = 45;
+  plugged = false;
+  openApp("room");
+  for (int i = 0; i < 400; i++) pass(Input(), 200);
+}
+// The very first start of a new version
+static void newVersion() {
+  disk["/today.json"] = "{\"version\":\"2.4.0\",\"made\":\"Nov  1 2026 10:00:00\"}";
+  ask(todayApp(), "list");
+  check(says("{\"id\":\"update\",\"text\":\"T-Kit " FW_VERSION " is installed\",\"more\":\"Before that it was 2.4.0\",\"app\":\"settings\",\"page\":\"about\""), "a new version says so");
+  openApp("today");
+  for (int i = 0; i < 30; i++) pass(Input(), 100);
+  save("real_today_new");
+  check(disk["/today.json"].find("2.4.0") != std::string::npos, "until somebody saw it");
+  leaveApp();
+  check(disk["/today.json"].find("\"" FW_VERSION "\"") != std::string::npos, "then it is noted");
+  ask(todayApp(), "list");
+  check(!says("\"update\""), "and no news any more");
+}
+
 int main(int argc, char** argv) {
   if (argc > 1 && !strcmp(argv[1], "talk")) return talk(argc > 2);
   if (argc > 1 && !strcmp(argv[1], "wrap")) return wrap();
@@ -1465,7 +1607,7 @@ int main(int argc, char** argv) {
   if (argc > 1) return later(argc > 2);
   canvas.setColorDepth(16);
   canvas.createSprite(SCREEN_W, SCREEN_H);
-  apps = {roomApp(), soundApp(), clockApp(), batteryApp(), settingsApp(), lightApp(), gameApp()};
+  apps = {todayApp(), roomApp(), soundApp(), clockApp(), batteryApp(), settingsApp(), lightApp(), gameApp()};
   for (App* a : apps) a->shelf = TOOLS;
   settings.tz = "CST6CDT,M3.2.0,M11.1.0";
   setenv("TZ", settings.tz.c_str(), 1);
@@ -1480,7 +1622,8 @@ int main(int argc, char** argv) {
   canvas.fillSprite(col::bg);
   ui::splash(canvas, 0.6f);
   save("start");
-  for (App* a : {roomApp(), batteryApp(), clockApp(), settingsApp(), lightApp()}) demos(a);
+  newVersion();
+  for (App* a : {todayApp(), roomApp(), batteryApp(), clockApp(), settingsApp(), lightApp()}) demos(a);
 
   // ---------------------------------------------------------------- the real app, without any sensor: an hour of the warmth in the case
   App* room = roomApp();
@@ -1649,6 +1792,7 @@ int main(int argc, char** argv) {
   batteryApp()->command("apps", "");
   puts(answer.c_str());
   check(answer.find("\"id\":\"room\"") < answer.find("\"id\":\"battery\"") && answer.find("\"ma\":90") != std::string::npos, "it knows which app took how much");
+  todayTests();
   openApp("room");
 
   listTests();
@@ -1717,7 +1861,7 @@ int main(int argc, char** argv) {
     if (rand() % 50 == 0) for (auto& f : std::map<int, void (*)()>(interrupts)) f.second();
     wentHome = false;
     pass(in, rand() % 60);
-    if (wentHome) openApp(std::vector<const char*>{"room", "battery", "clock", "clock", "settings", "lamp", "sound", "sound", "game", "game", "game"}[rand() % 11]);
+    if (wentHome) openApp(std::vector<const char*>{"room", "battery", "clock", "clock", "settings", "lamp", "sound", "sound", "game", "game", "game", "today", "today"}[rand() % 13]);
   }
   printf("ok    %d random presses\n", presses);
   printf(bad ? "%d FAILED\n" : "all good\n", bad);

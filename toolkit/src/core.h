@@ -58,6 +58,7 @@ class App {
 
   virtual void enter() {}                 // start hardware here
   virtual void exit() {}                  // and stop it here, always
+  virtual void startAt(const char* page) {}  // call it before openApp(): the next enter() begins with this page. For Today, today_core.h has the names
   virtual void loop(const Input& in) = 0; // every pass, keep it under ~20 ms
   virtual void draw(TFT_eSprite& g) = 0;  // full repaint; the canvas is already cleared to col::bg
   virtual int fps() { return 30; }

@@ -16,6 +16,7 @@ Once a version from after 2.5.1 is on it, the cable is enough: **New version** i
 | Open **Room** | The warmth inside the case as a big number, and how to plug in a sensor |
 | **Room**, hold the knob, **Listen how loud it is**, turn it on | After a few seconds a number in dB beside the warmth. Clap for a while: it goes up. In a quiet room it goes down again |
 | Then open **Sound**, Sound level | It works as always |
+| Open **Today** | A few lines that are true right now. Press one: the page opens where it comes from |
 | Open **Battery**, turn once | A curve that starts now, and yesterday's when you come back tomorrow |
 | Turn to **Last charges**, after charging and pulling the cable out | The charge is in the list, two minutes later |
 | **Settings**, spin the knob | It scrolls smoothly, and nothing sticks out under the title |

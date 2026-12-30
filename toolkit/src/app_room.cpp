@@ -11,6 +11,7 @@
 #include "apps.h"
 #include "core_internal.h"
 #include "room_chips.h"
+#include "today_core.h"
 
 namespace {
 using namespace room;
@@ -620,7 +621,7 @@ struct RoomApp : App {
   // ---------------------------------------------------------------- the knob
   void enter() override {
     if (demo) return;
-    page = NOW;
+    page = first, first = NOW;
     skyAt = 0;
     shown = NAN;
     if (!has(what)) nextChannel();
@@ -631,6 +632,11 @@ struct RoomApp : App {
     if (page >= OPTIONS) page = NOW;
     save();
     leds::off();
+  }
+  Page first = NOW;
+  void startAt(const char* p) override {
+    static const struct { const char* name; Page page; } P[] = {{"now", NOW}, {"usual", USUAL}, {"facts", NEWS}, {"night", NIGHT}, {"comfort", COMFORT}, {"outlook", OUTLOOK}, {"sensors", PLUGS}, {"listen", LISTEN}};
+    for (auto& x : P) if (!strcmp(p, x.name)) first = x.page;
   }
   int fps() override { return page == OPTIONS || page == EDIT || searching() ? 25 : 15; }
 
@@ -1179,7 +1185,7 @@ struct RoomApp : App {
     }
   }
   // ---------------------------------------------------------------- what stands out, in words
-  struct News { Ch about; Mood mood; String head, more; };
+  struct News { Ch about; Mood mood; String head, more; const char* id; };  // id: for Today, which only looks at some of them
   std::vector<News> news;
   uint32_t newsAt = 0;
   bool newsWeek = false;
@@ -1199,33 +1205,33 @@ struct RoomApp : App {
   void readNews(const T& t) {
     news.clear();
     const int S = T::S, enough = 7200 / S;
-    auto say = [&](Ch c, Mood m, const String& head, const String& more) { news.push_back({c, m, head, more}); };
+    auto say = [&](Ch c, Mood m, const String& head, const String& more, const char* id = "") { news.push_back({c, m, head, more, id}); };
     int known;
     if (measured()) {
       const Usual u = usual(L()->week, TEMP);
-      if (strange(u, val[TEMP], 1.2f)) say(TEMP, NOTE, String(fabsf(val[TEMP] - u.mean) * (metric ? 1 : 1.8f), 1) + " " + unit(TEMP) + (val[TEMP] > u.mean ? " warmer than usual" : " colder than usual"), "At this time it mostly is " + warmth(u.mean) + " " + unit(TEMP));
+      if (strange(u, val[TEMP], 1.2f)) say(TEMP, NOTE, String(fabsf(val[TEMP] - u.mean) * (metric ? 1 : 1.8f), 1) + " " + unit(TEMP) + (val[TEMP] > u.mean ? " warmer than usual" : " colder than usual"), "At this time it mostly is " + warmth(u.mean) + " " + unit(TEMP), "odd");
     }
     if (const WasOpen w = newsWeek || !measured() ? WasOpen() : wasOpen(L()->day); w.from) {
       String a = clockTime(w.from, Day::S);
       const String b = clockTime(w.to, Day::S), head = !w.to ? "A window is open since " + a : !net::timeValid() ? "A window was open " + a : "";
       const int m = (w.from - w.to) * Day::S / 60;
       if (a.length() > 3 && a.substring(a.length() - 3) == b.substring(b.length() - 3) && a.endsWith("M")) a = a.substring(0, a.length() - 3);
-      say(TEMP, m >= 30 ? NOTE : FINE, head.length() ? head : "A window was open from " + a + " to " + b, "It got " + colder(w.by) + " in " + length(w.from - w.to, Day::S));
+      say(TEMP, m >= 30 ? NOTE : FINE, head.length() ? head : "A window was open from " + a + " to " + b, "It got " + colder(w.by) + " in " + length(w.from - w.to, Day::S), w.to ? "" : "open");
     }
     if (has(CO2)) {
       const int bad = lasting(t, CO2, T::N, [](float v) { return v > 1200; }, &known);
       const Airing a = airings(L()->day);
       if (known >= enough) {
         const String aired = a.n ? (newsWeek || a.n == 1 ? String("Aired") : a.n == 2 ? String("Aired twice, last") : "Aired " + String(a.n) + " times, last") + (net::timeValid() ? " at " : " ") + clockTime(a.from, Day::S) + (a.perHour > 1.5f ? ", quickly" : ", slowly") : lasting(L()->day, CO2, Day::N, [](float) { return true; }) > 600 ? String("No window was open in the last 24 hours") : String("No fresh air came in so far");
-        if (bad * 8 > known) say(CO2, bad * 3 > known ? BAD : NOTE, "Stuffy for " + length(bad, S) + " of " + String((known * S + 1800) / 3600), aired);
+        if (bad * 8 > known) say(CO2, bad * 3 > known ? BAD : NOTE, "Stuffy for " + length(bad, S) + " of " + String((known * S + 1800) / 3600), aired, "co2");
         else say(CO2, FINE, "Mostly fresh air", aired);
       }
     }
     if (has(HUMID)) {
       const int wet = lasting(t, HUMID, T::N, [](float v) { return v > 60; }, &known), dry = lasting(t, HUMID, T::N, [](float v) { return v < 30; });
       if (known >= enough) {
-        if (wet * 5 > known) say(HUMID, wet * 2 > known ? BAD : NOTE, "Damp for " + length(wet, S) + " of " + String((known * S + 1800) / 3600), "Over 60%. Air more, or heat a little");
-        else if (dry * 5 > known) say(HUMID, NOTE, "Dry for " + length(dry, S) + " of " + String((known * S + 1800) / 3600), "Under 30%. Hard on skin and throat");
+        if (wet * 5 > known) say(HUMID, wet * 2 > known ? BAD : NOTE, "Damp for " + length(wet, S) + " of " + String((known * S + 1800) / 3600), "Over 60%. Air more, or heat a little", "humidity");
+        else if (dry * 5 > known) say(HUMID, NOTE, "Dry for " + length(dry, S) + " of " + String((known * S + 1800) / 3600), "Under 30%. Hard on skin and throat", "humidity");
         else say(HUMID, FINE, "The humidity was fine", "Between 30 and 60% nearly all the time");
       }
       if (measured()) {
@@ -1308,6 +1314,43 @@ struct RoomApp : App {
       y += step;
     }
     ui::text(g, n.advice, x, 118, col::dim);
+  }
+  // For the app Today: the same as the pages say, in pieces, as the last two take a while
+  void tell(digest::Air& a, int part) {
+    if (demo) endDemo();
+    if (!ready()) return;
+    if (part == 0) {
+      a.sensor = chips.count() > 0, a.looking = searching(), a.ears = ears;
+      a.feel = comfort(measured() ? val[TEMP] : NAN, val[HUMID]);
+      a.fresh = freshness(val[CO2]);
+      a.sky = has(PRESS) ? outlook(weatherNow().change, sea()) : Say{"", "", FINE};
+      a.ppm = has(CO2) ? lroundf(val[CO2]) : 0;
+      strlcpy(a.temp, has(TEMP) ? (warmth(val[TEMP]) + " " + unit(TEMP)).c_str() : "", sizeof a.temp);
+      strlcpy(a.humid, has(HUMID) ? (num(HUMID, val[HUMID]) + "%").c_str() : "", sizeof a.humid);
+    } else if (part == 1) {
+      digest::Night& to = a.night;
+      to = digest::Night();
+      if (!net::timeValid()) return;
+      const Night n = night(L()->day, secondsToday());
+      const Range &t = n.r[TEMP], &h = n.r[HUMID], &l = n.r[LOUD];
+      to.known = n.known, to.soFar = n.soFar, to.air = n.air, to.score = n.score, to.advice = n.advice;
+      to.word = n.head, to.noiseWord = n.word[LOUD] ? n.word[LOUD] : "", to.noise = n.mood[LOUD];
+      to.mood = n.score >= 85 ? FINE : n.score >= 60 ? NOTE : BAD;  // as the page paints it
+      if (n.word[LOUD]) to.dB = lroundf(l.mean), strlcpy(to.loud, ("Loudest " + clockTime(l.hiAge, Day::S) + ", about " + num(LOUD, l.hi) + " dB").c_str(), sizeof to.loud);
+      auto both = [](const String& a, const String& b) { return a == b ? a : a + " to " + b; };
+      if (n.word[TEMP] && n.word[HUMID]) strlcpy(to.range, (both(warmth(t.lo), warmth(t.hi)) + " " + unit(TEMP) + ", " + both(num(HUMID, h.lo), num(HUMID, h.hi)) + "%").c_str(), sizeof to.range);
+    } else {
+      a.open = a.odd = a.co2 = a.humidity = digest::Note();
+      const bool was = newsWeek;
+      if (was) newsWeek = false, newsAt = 0;
+      for (auto& x : newsNow()) {
+        digest::Note* to = !strcmp(x.id, "open") ? &a.open : !strcmp(x.id, "odd") ? &a.odd : !strcmp(x.id, "co2") ? &a.co2 : !strcmp(x.id, "humidity") ? &a.humidity : nullptr;
+        if (!to) continue;
+        to->mood = x.mood;
+        strlcpy(to->text, x.head.c_str(), sizeof to->text), strlcpy(to->more, x.more.c_str(), sizeof to->more);
+      }
+      if (was) newsWeek = true, newsAt = 0;
+    }
   }
   void outlookDraw(TFT_eSprite& g) {
     const Weather& w = weatherNow();
@@ -1810,4 +1853,5 @@ uint32_t roomPeekEvery() { return theRoom().peekEvery(); }
 void roomPeek() { theRoom().peek(); }
 void roomPeekFailed() { theRoom().peekFailed(); }
 bool roomFileGood(const char* path, bool year) { return RoomApp::goodFile(path, year); }
+void roomToday(digest::Air& to, int part) { theRoom().tell(to, part); }
 float roomLux() { return theRoom().lux(); }

@@ -316,6 +316,9 @@ static void plainTests() {
   expect("room now", "\"loudDb\":");
   expect("room listen off", ">{\"ok\":true,\"on\":false");
   check(!fakeMic.on && !fakeMic.wrong, "off is off");
+  const std::string lines = expect("today", "\"lines\":[{\"id\":\"");
+  check(ask("today list").substr(0, 200) == lines.substr(0, 200) && has(lines, "\"level\":\""), "Today, with and without list");
+  expect("today nonsense", ERR + "unknown today command. It knows: list");
   expect("room nonsense", ERR + "unknown room command");
   expect("room", ERR + "unknown room command");
   usbOut.clear();
@@ -968,7 +971,7 @@ int main() {
   setvbuf(stdout, nullptr, _IOLBF, 0);
   canvas.setColorDepth(16);
   canvas.createSprite(SCREEN_W, SCREEN_H);
-  apps = {roomApp(), batteryApp(), clockApp(), settingsApp(), lightApp(), soundApp(), gameApp(), &claude};
+  apps = {todayApp(), roomApp(), batteryApp(), clockApp(), settingsApp(), lightApp(), soundApp(), gameApp(), &claude};
   scripts::begin();
   home::enter();
   plainTests();

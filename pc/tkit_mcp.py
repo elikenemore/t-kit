@@ -107,6 +107,7 @@ FREE = {
     "prank": "status names stop",
     "knob": "status",
     "sound": "level show spectrum tuner stop tone metronome note play claps",
+    "today": "list",
     "clock": "status face hours timer stopwatch focus alarms alarm snooze stop weather sun",
     "battery": "status history apps days charges page",
     "settings": "show zones clock about",

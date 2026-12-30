@@ -1,5 +1,6 @@
 #pragma once
 #include "core.h"
+namespace digest { struct Clock; struct Cell; struct Air; }  // today_core.h
 // One function per app. Each returns a single static instance.
 App* rfApp();        // app_rf.cpp
 App* nfcApp();       // app_nfc.cpp
@@ -12,6 +13,10 @@ App* lightApp();     // app_light.cpp
 App* clockApp();     // app_clock.cpp
 App* batteryApp();   // app_battery.cpp
 bool batteryFileGood(const char* path);  // is this really its record of days and charges, from this version?
+App* todayApp();     // app_today.cpp: what matters now, out of what the others here know
+void clockToday(digest::Clock& to);           // app_clock.cpp
+void batteryToday(digest::Cell& to, bool charges);  // app_battery.cpp. charges: what follows from the last ones, which reads a file
+void roomToday(digest::Air& to, int part);    // app_room.cpp. 0: the air now, 1: last night, 2: what stood out. The last two think for a while
 App* roomApp();      // app_room.cpp: temperature, humidity, pressure from plugged-in sensors
 String roomGlance(bool brief = false); // the same: "71 F  48%" for the home screen, "" without a sensor. brief: only the temperature
 uint32_t roomPeekEvery();              // app_room.cpp, while it sleeps: seconds between two looks at the sensors, 0 = never
