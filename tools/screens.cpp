@@ -469,6 +469,7 @@ static void clockTests() {
   net::netStatus = 200;
   net::netBody = good;
   check(true, "4000 broken weather answers");
+  for (int j = 0; j < 100; j++) pass(Input(), 100);  // one of them can still be on its way, and would count as an answer that nobody asked for
   bool fresh = true, once = true;
   for (int t : {11, 12}) {  // seen as a number with a sign, 25 days are in the past at one of these times
     net::netBody = std::string(good).replace(good.find("5.2"), 3, std::to_string(t));
@@ -482,6 +483,14 @@ static void clockTests() {
   }
   check(fresh, "it still asks for the weather after 25 days");
   check(once, "and one answer is enough");
+  ms = 0u - 3600000;
+  for (int j = 0; j < 100; j++) pass(Input(), 100);
+  ms = 0u - 100, net::asks = 0;
+  pass(Input(), 50);
+  for (int j = 0; j < 500 && net::waiting; j++) { ms = 0u - 100; pass(Input(), 100); }
+  check(!ms && !net::waiting, "an answer in the very moment when the milliseconds begin again");
+  for (int j = 0; j < 100; j++) pass(Input(), 100);
+  check(net::asks == 1, "is enough too");
   net::netBody = good;
   space = 100;
   ask(c, "face 2");

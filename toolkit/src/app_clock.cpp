@@ -647,7 +647,7 @@ struct ClockApp : App {
       mktime(&m);
       w.d[i] = {(uint8_t)(m.tm_wday % 7), (uint8_t)(q["weather_code"][i] | 0), (uint8_t)constrain(q["precipitation_probability_max"][i] | 0, 0, 100), deg(q["temperature_2m_max"][i]), deg(q["temperature_2m_min"][i])};
     }
-    w.at = max<uint32_t>(1, millis());  // not | 1: one from the next millisecond would be the oldest there is, and it would ask again
+    w.at = millis() ? millis() : UINT32_MAX;  // 0 is none. Never one from the next millisecond: that would be the oldest there is, and it would ask again
     wx = w;
   }
   int temp(float c) const { return lroundf(place.f ? c * 1.8f + 32 : c); }
