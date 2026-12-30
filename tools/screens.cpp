@@ -608,6 +608,15 @@ static void batteryReckoning() {
   check(day(0).lo == 60 && day(0).hi == 60 && day(0).used == 100, "set right again: the day is this one");
   for (int d = 1; d < 4; d++) { go(86400, 50, false, false, 60); file(); }
   check(day(3).lo == 50 && day(3).hi == 50 && day(3).day == D0 + 3, "and when that day really comes, it begins afresh");
+  // the clock that goes on in sleep runs 4% too fast, as it was measured when the chip was cold
+  v.begin(), book->clear();
+  s = 5000, epoch = T0 + 1800;
+  for (int i = 0; i < 4 * 1440; i++) {
+    epoch += 60, s += i % 5 ? 62 : 64;
+    v.look({s, epoch, 100, 0, 1200, 1200, 25, true, true}, dayIn);
+    if (v.waiting()) file();
+  }
+  check(day(1).cable > 1400 && day(2).cable > 1400 && day(3).cable > 1400, "two clocks that do not run alike: no day gets lost");
   // the clock is set later
   v.begin(), book->clear();
   epoch = T0 + 9 * 3600;

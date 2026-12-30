@@ -194,7 +194,7 @@ struct Live {
     }
     const int32_t today = dayAt(n.epoch);
     const int64_t from = n.epoch - (n.s - o.since);
-    const int64_t sure = 1200 + (n.s - o.since) / 100;  // the two clocks do not run alike
+    const int64_t sure = 1200 + (n.s - o.since) / 20;  // the two clocks do not run alike: the one that goes on in sleep changes with the warmth of the chip
     const bool right = o.day && (dayAt(from) == o.day || dayAt(from + sure) == o.day || dayAt(from - sure) == o.day);
     if (right && o.day == today) return;
     if (right) close();
