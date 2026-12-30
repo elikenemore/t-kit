@@ -8,6 +8,7 @@
 #include <driver/i2s.h>
 #include <driver/rtc_io.h>
 #include <esp_sleep.h>
+#include <esp_task_wdt.h>
 #include <time.h>
 #define XPOWERS_CHIP_BQ25896
 #include <XPowersLib.h>
@@ -89,7 +90,7 @@ static void IRAM_ATTR onKnob() {
 
 struct Button {
   uint8_t pin;
-  bool down = false, held = false;
+  bool down = false, held = false;  // held: nothing more comes from this press
   uint32_t since = 0;
   // 0 nothing, 1 short press, 2 hold
   int poll() {
@@ -106,6 +107,7 @@ struct Button {
   }
 };
 static Button knobKey{PIN_KNOB_KEY}, sideKey{PIN_SIDE_KEY};
+void swallowPress() { for (Button* b : {&knobKey, &sideKey}) if (b->down) b->held = true; }
 
 void noteActivity() { lastActivity = millis(); }
 uint32_t idleMs() { return millis() - lastActivity; }
@@ -255,30 +257,10 @@ void takeover(bool on) {
 }
 }  // namespace sfx
 
-// ================================================================ storage and settings
-namespace store {
-bool load(const char* path, JsonDocument& doc) {
-  File f = LittleFS.open(path, "r");
-  if (!f) return false;
-  bool good = deserializeJson(doc, f) == DeserializationError::Ok;
-  f.close();
-  return good;
-}
-bool save(const char* path, const JsonDocument& doc) {
-  String tmp = String(path) + ".tmp";
-  File f = LittleFS.open(tmp, "w");
-  if (!f) return false;
-  size_t want = measureJson(doc), got = serializeJson(doc, f);
-  f.close();
-  if (got != want) { LittleFS.remove(tmp); return false; }
-  return LittleFS.rename(tmp, path);
-}
-}  // namespace store
-
+// ================================================================ settings
 static void applySettings() {
   leds::setLevel(settings.ledLevel);
   tft.setRotation(settings.flip ? 1 : 3);
-  setBacklight(settings.brightness);
   setenv("TZ", settings.tz.c_str(), 1);
   tzset();
 }
@@ -405,17 +387,19 @@ static void quiet() {
   bus::deselect();
 }
 
-static void tellApps() {
+void closeApps() {
   static bool told = false;  // switching off falls back to sleep
-  if (!told) for (App* a : apps) a->sleeping();
+  if (told) return;
   told = true;
+  if (currentApp()) currentApp()->exit();
+  for (App* a : apps) a->sleeping();
 }
 
 void sleepNow(uint32_t wakeAfterS) {
-  tellApps();
+  closeApps();
   radiosOff();
   quiet();
-  while (digitalRead(PIN_SIDE_KEY) == LOW) delay(10);  // or it wakes at once
+  while (digitalRead(PIN_SIDE_KEY) == LOW) { delay(10); esp_task_wdt_reset(); }  // or it wakes at once. Something may lean on it for hours
   digitalWrite(PIN_POWER_EN, LOW);
   esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);  // or the pull-up is lost and the pin floats
   rtc_gpio_pullup_en((gpio_num_t)PIN_SIDE_KEY);
@@ -427,7 +411,7 @@ void sleepNow(uint32_t wakeAfterS) {
 }
 
 void powerOff() {
-  tellApps();
+  closeApps();
   radiosOff();
   quiet();
   if (pmuOk) pmu.shutdown();
@@ -467,6 +451,7 @@ void coreBegin() {
   strip.begin();
   leds::off();
   applySettings();
+  setBacklight(settings.brightness);  // from here on the main loop does it
 
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, 100000);
   Wire.setTimeOut(20);

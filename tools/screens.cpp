@@ -1,6 +1,8 @@
-// Draws the screens of the Room and Battery apps, the home screen and the start-up on a PC, with the firmware's own drawing code
+// Draws the screens of the Room, Battery, Clock, Lights and Settings apps, the home screen and the start-up on a PC, with the firmware's own drawing code
 // (toolkit/src and TFT_eSPI), and presses the knob a few thousand times to see that nothing breaks. The readings are invented.
 // tools/screens.sh builds and starts it. out/NAME.ppm are the pictures.
+#include <WiFi.h>
+#include <driver/i2s.h>
 #include <time.h>
 #include <map>
 #include "../toolkit/src/apps.h"
@@ -19,12 +21,15 @@ SPIClass SPI;
 TwoWire Wire;
 Files LittleFS;
 static std::map<std::string, std::string> disk;
-size_t fs::File::size() const { return disk[path].size(); }
-size_t fs::File::read(uint8_t* b, size_t n) { auto& f = disk[path]; n = std::min(n, f.size() - at); memcpy(b, f.data() + at, n); at += n; return n; }
 static size_t space = 1 << 20;  // what is left for one file
-size_t fs::File::write(const uint8_t* b, size_t n) { n = std::min(n, space); disk[path].append((const char*)b, n); return n; }
+void fs::File::State::flush() { if (waiting.empty()) return; auto& f = disk[path]; f.append(waiting, 0, space > f.size() ? space - f.size() : 0); waiting.clear(); }
+fs::File::State::~State() { flush(); }
+size_t fs::File::size() const { return disk[s->path].size() + s->waiting.size(); }
+size_t fs::File::read(uint8_t* b, size_t n) { auto& f = disk[s->path]; n = std::min(n, f.size() - s->at); memcpy(b, f.data() + s->at, n); s->at += n; return n; }
+size_t fs::File::write(const uint8_t* b, size_t n) { s->waiting.append((const char*)b, n); if (s->waiting.size() > 4096) s->flush(); return n; }
+void fs::File::close() { s->flush(); s->good = false; }
 bool Files::exists(const char* p) { return disk.count(p); }
-fs::File Files::open(const char* p, const char* mode) { fs::File f; f.path = p; f.good = *mode == 'w' || disk.count(p); if (*mode == 'w') disk[p] = ""; return f; }
+fs::File Files::open(const char* p, const char* mode) { fs::File f; f.s->path = p; f.s->good = *mode == 'w' || disk.count(p); if (*mode == 'w') disk[p] = ""; return f; }
 bool Files::remove(const char* p) { return disk.erase(p); }
 bool Files::rename(const char* a, const char* b) { disk[b] = disk[a]; disk.erase(a); return true; }
 
@@ -37,21 +42,44 @@ static App* current = nullptr;
 static std::string answer;
 static bool wentHome = false;
 void goHome() { wentHome = true; }
-void openApp(const char* id) { for (App* a : apps) if (!strcmp(a->id, id)) { if (current && current != a) current->exit(); current = a; a->enter(); } }
+static void go(App* a) { if (current && current != a) current->exit(); current = a; a->enter(); }
+static bool running = false;  // inside the main loop: then another app opens after it, as on the device
+static App* wanted = nullptr;
+void openApp(const char* id) { for (App* a : apps) if (!strcmp(a->id, id)) { if (running) wanted = a; else go(a); } }
 bool isOpen(const App* a) { return current == a; }
 App* currentApp() { return current; }
 App* findApp(const String& id) { for (App* a : apps) if (id == a->id) return a; return nullptr; }
 void noteActivity() {}
 void sleepNow(uint32_t) { for (App* a : apps) a->sleeping(); }
 void powerOff() {}
-namespace leds { void fill565(uint16_t, uint8_t) {} void show() {} void off() {} }
-namespace sfx { void tick() {} void ok() {} void err() {} void tone(float, int, float) {} }
-namespace store {
-static std::map<std::string, JsonDocument> docs;
-bool load(const char* p, JsonDocument& d) { if (!docs.count(p)) return false; d.n = docs[p].n; return true; }
-bool save(const char* p, const JsonDocument& d) { docs[p] = d; return true; }
+void closeApps() { for (App* a : apps) a->sleeping(); }
+bool screenDark() { return false; }
+void saveSettings() {}
+void setBacklight(uint8_t) {}
+static int restarts = 0;
+void Chip::restart() { restarts++; }
+Chip ESP;
+Wlan WiFi;
+int i2s_read(int, void* to, size_t n, size_t* got, int) { static int turn = 0; *got = turn++ % 2 ? 0 : n; for (size_t i = 0; i < n / 2; i++) ((int16_t*)to)[i] = rand() % 6000 - 3000; return ESP_OK; }
+namespace mic { bool start(int, int) { return true; } void stop() {} }
+App* wifiApp() { static struct : App { using App::App; void loop(const Input&) override {} void draw(TFT_eSprite&) override {} } a{"wifi", "Wi-Fi", "", Icon::Wifi, 0}; return &a; }
+namespace leds { void set(int i, uint8_t, uint8_t, uint8_t) { if (i < 0 || i >= LED_COUNT) abort(); } void fill(uint8_t, uint8_t, uint8_t) {} void hsv(int, uint16_t, uint8_t, uint8_t) {} void setLevel(uint8_t) {} void fill565(uint16_t, uint8_t) {} void show() {} void off() {} }
+namespace sfx { void tick() {} void ok() {} void err() {} void stop() {} bool busy() { return false; } float gain() { return 0.5f; } void tone(float, int, float) {} }
+namespace net {
+bool timeValid() { return wall != 0; }
+static bool joined = false;
+static int netStatus = 200;
+static String netBody;
+static Answer waiting;  // the answer comes a little later
+bool connect() { if (!settings.ssid.length()) return false; joined = true; return true; }
+bool connected() { return joined; }
+void off() { joined = false; }
+void syncTime() {}
+void forgetAll() { settings.ssid = ""; }
+bool fetch(const Request&, Answer done, const void*) { waiting = done; return true; }
+void cancel(const void*) { waiting = nullptr; }
+static void answerNow() { if (waiting) { Answer w = waiting; waiting = nullptr; w(netStatus, netBody); } }
 }
-namespace net { bool timeValid() { return wall != 0; } }
 extern "C" time_t time(time_t* t) noexcept { const time_t v = wall ? wall + ms / 1000 : ms / 1000; if (t) *t = v; return v; }
 namespace cmd {
 void reply(const JsonDocument& d) { answer.clear(); d.n->print(answer); }
@@ -82,7 +110,16 @@ static void frame() {
   if (current) current->draw(canvas); else home::draw(canvas);
   ui::drawToast(canvas);
 }
-static void pass(const Input& in, int dt = 33) { ms += dt; for (App* a : apps) a->background(); if (current) current->loop(in); frame(); }
+static void pass(const Input& in, int dt = 33) {
+  ms += dt;
+  running = true;
+  if (rand() % 8 == 0) net::answerNow();
+  for (App* a : apps) a->background();
+  if (current) current->loop(in);
+  running = false;
+  if (wanted) { App* a = wanted; wanted = nullptr; wentHome = false; go(a); }
+  frame();
+}
 
 struct Dummy : App { using App::App; void loop(const Input&) override {} void draw(TFT_eSprite&) override {} };
 
@@ -128,6 +165,125 @@ static void copyOut() {
   f = fopen("out/rtc.bin", "wb");
   fwrite(__start_rtcmem, 1, __stop_rtcmem - __start_rtcmem, f);
   fclose(f);
+}
+
+// The clock: alarms, the timer, what survives sleep, and answers from the internet that make no sense
+static bool says(const char* what) { return answer.find(what) != std::string::npos; }
+static void ask(App* a, const std::string& line) {
+  const size_t sp = line.find(' ');
+  answer.clear();
+  if (!a->command(line.substr(0, sp), sp == std::string::npos ? String() : String(line.substr(sp + 1)))) answer = "unknown";
+}
+static void wait(int seconds, int step = 500) { for (int i = 0; i < seconds * 1000 / step; i++) pass(Input(), step); }
+static void nap(uint32_t seconds) {
+  for (App* a : apps) a->sleeping();
+  FILE* f = fopen("out/rtc.bin", "wb");
+  fwrite(__start_rtcmem, 1, __stop_rtcmem - __start_rtcmem, f);
+  fclose(f);
+  check(!system(("./screens clock " + std::to_string(ms / 1000 + rtc0 + seconds) + " " + std::to_string(seconds)).c_str()), "the clock after a nap");
+}
+static int clockWoke(uint32_t at, uint32_t slept) {
+  FILE* f = fopen("out/rtc.bin", "rb");
+  if (fread(__start_rtcmem, 1, __stop_rtcmem - __start_rtcmem, f) != size_t(__stop_rtcmem - __start_rtcmem)) return 1;
+  fclose(f);
+  ms = 0;
+  rtc0 = at;
+  canvas.setColorDepth(16);
+  canvas.createSprite(SCREEN_W, SCREEN_H);
+  apps = {clockApp()};
+  bool rang = false;
+  for (int i = 0; i < 20; i++) { answer.clear(); pass(Input(), 100); rang |= says("\"ringing\":\"timer\""); }
+  ask(clockApp(), "status");
+  printf("     %s\n", answer.c_str());
+  if (slept == 60) return !(says("\"left\":239") && says("\"running\":true") && says("[2000,5000]") && says("\"ms\":719") && !rang);
+  return !(rang && says("\"ms\":3129"));
+}
+static void clockTests() {
+  App* c = clockApp();
+  settings.ssid = "Home";
+  const time_t base = 1798680600;  // 7:30 PM in the middle of the USA
+  auto at = [&](time_t t) { wall = t - ms / 1000; };
+  at(base);
+  openApp("room");
+  ask(c, "alarm 19:32");
+  check(says("\"nextIn\":120") || says("\"nextIn\":119"), "an alarm in two minutes");
+  bool rang = false;
+  for (int i = 0; i < 260 && !rang; i++) { answer.clear(); pass(Input(), 500); rang = says("\"ringing\":\"alarm\""); }
+  check(rang && time(nullptr) == base + 120, "it rings to the second");
+  pass(Input());
+  check(isOpen(c), "and comes to the front");
+  save("alarm");
+  Input turn;
+  turn.turn = 1;
+  pass(turn);
+  ask(c, "status");
+  check(says("\"ringing\":\"no\"") && says("\"nextIn\":540") && says("\"on\":false"), "turning gives nine minutes more, and once is once");
+  rang = false;
+  for (int i = 0; i < 1100 && !rang; i++) { answer.clear(); pass(Input(), 500); rang = says("\"ringing\":\"alarm\""); }
+  check(rang, "then it rings again");
+  Input click;
+  click.click = true;
+  pass(click);
+  ask(c, "status");
+  check(says("\"ringing\":\"no\"") && !says("nextIn"), "a click ends it");
+  ask(c, "alarm remove 1");
+  // The night when clocks jump from 2 to 3: March 14, 2027. Then an alarm for 7:00 on the days around it
+  at(1804982400);
+  ask(c, "alarm 07:00 daily");
+  for (int day = 0; day < 4; day++) {
+    ask(c, "alarms");
+    const char* n = strstr(answer.c_str(), "\"next\":");
+    const time_t t = n ? atol(n + 7) : 0;
+    struct tm m;
+    localtime_r(&t, &m);
+    if (!t || m.tm_hour != 7 || m.tm_min) check(false, "7:00 stays 7:00 when summer time begins");
+    at(t + 60);
+  }
+  ask(c, "alarm remove 1");
+  at(base);
+  ask(c, "stopwatch reset");
+  ask(c, "stopwatch start"); wait(2); ask(c, "stopwatch lap"); wait(3); ask(c, "stopwatch lap"); wait(5);
+  ask(c, "timer 300");
+  nap(60);
+  nap(301);
+  for (const char* cmd : {"timer stop", "stopwatch reset"}) ask(c, cmd);
+  // what the weather service might say
+  const std::string good = R"({"current":{"temperature_2m":5.2,"apparent_temperature":2,"weather_code":2,"is_day":1,"wind_speed_10m":14},"hourly":{"time":["2026-12-30T19:00"],"temperature_2m":[5,4,3,2],"precipitation_probability":[0,10,90,null]},"daily":{"time":["2026-12-30","2026-12-31"],"weather_code":[61,3],"temperature_2m_max":[9,7],"temperature_2m_min":[-1,2],"precipitation_probability_max":[20,80]}})";
+  const std::string town = R"({"results":[{"name":"Köln","latitude":50.9,"longitude":6.9,"country_code":"DE","admin1":"Nordrhein-Westfalen"},{"name":"Cologne","latitude":45.5,"longitude":9.9,"country_code":"IT"}]})";
+  net::netBody = town;
+  ask(c, "weather Cologne");
+  bool got = false;
+  for (int i = 0; i < 100; i++) { pass(Input(), 100); if (says("\"town\":")) { got = true; net::netBody = good; } }
+  ask(c, "weather");
+  check(got && says("\"temp\":5") && says("\"sky\":\"Some clouds\"") && says("\"day\":\"Wed\""), "a town and its weather");
+  puts(answer.c_str());
+  srand(5);
+  for (int i = 0; i < 4000; i++) {
+    std::string b = good;
+    for (int k = rand() % 6 + 1; k; k--) {
+      const size_t p = rand() % b.size();
+      switch (rand() % 4) {
+        case 0: b.erase(p, rand() % 40); break;
+        case 1: b.insert(p, std::to_string(rand() * (rand() % 2 ? 1 : -1))); break;
+        case 2: b[p] = "0123456789-[]{},:\"en"[rand() % 20]; break;
+        case 3: b.insert(p, b.substr(rand() % b.size(), rand() % 30)); break;
+      }
+      if (b.empty()) b = "x";
+    }
+    net::netBody = b;
+    net::netStatus = rand() % 20 ? 200 : 503;
+    ms += 31 * 60000;  // time to ask again
+    for (int j = 0; j < 12; j++) pass(Input(), 100);
+  }
+  net::netStatus = 200;
+  net::netBody = good;
+  check(true, "4000 broken weather answers");
+  space = 100;
+  ask(c, "face 2");
+  space = 1 << 20;
+  JsonDocument d;
+  check(store::load("/clock.json", d) && !disk.count("/clock.json.tmp"), "a full storage keeps the old settings");
+  ask(c, "weather off");
 }
 
 // Slept for this many minutes and woke up: the memory for that and its clock went on. Awake for 10 minutes each time
@@ -216,11 +372,12 @@ static int later(bool broken) {
 
 int main(int argc, char** argv) {
   if (argc > 2 && !strcmp(argv[1], "woke")) return woke(strtoul(argv[2], nullptr, 10), argc > 3);
+  if (argc > 3 && !strcmp(argv[1], "clock")) return clockWoke(atol(argv[2]), atol(argv[3]));
   if (argc > 1) return later(argc > 2);
   canvas.setColorDepth(16);
   canvas.createSprite(SCREEN_W, SCREEN_H);
-  static Dummy sound("sound", "Sound", "Level, spectrum, tuner, recorder", Icon::Sound, rgb(74, 222, 128)), clock("clock", "Clock", "Alarms, timers, weather", Icon::Clock, rgb(45, 212, 191)), set("settings", "Settings", "Screen, sound, time, about", Icon::Gear, rgb(148, 163, 184));
-  apps = {roomApp(), &sound, &clock, batteryApp(), &set};
+  static Dummy sound("sound", "Sound", "Level, spectrum, tuner, recorder", Icon::Sound, rgb(74, 222, 128));
+  apps = {roomApp(), &sound, clockApp(), batteryApp(), settingsApp(), lightApp()};
   for (App* a : apps) a->shelf = TOOLS;
   setenv("TZ", "CST6CDT,M3.2.0,M11.1.0", 1);
   tzset();
@@ -232,7 +389,7 @@ int main(int argc, char** argv) {
   canvas.fillSprite(col::bg);
   ui::splash(canvas, 0.6f);
   save("start");
-  for (App* a : {roomApp(), batteryApp()}) {
+  for (App* a : {roomApp(), batteryApp(), clockApp(), settingsApp(), lightApp()}) {
     openApp(a->id);
     a->command("demo", "1");
     int pages = 0;
@@ -363,25 +520,44 @@ int main(int argc, char** argv) {
   check(answer.find("\"id\":\"room\"") < answer.find("\"id\":\"battery\"") && answer.find("\"ma\":90") != std::string::npos, "it knows which app took how much");
   openApp("room");
 
+  clockTests();
+
+  // ---------------------------------------------------------------- letters
+  check(ui::ascii("Köln Žižkov Ærø “naïve” – 5 €…") == "Koln Zizkov AEro \"naive\" - 5 EUR...", "letters with dots lose only the dots");
+  check(ui::ascii("e\u0301a\u200b \U0001F600!") == "ea ?!" && ui::ascii("a\nb") == "a?b" && ui::ascii("a\nb", true) == "a\nb" && ui::ascii("\xc3") == "?" && ui::ascii("\xf0\x9f") == "?" && ui::ascii("\x80z") == "?z", "pictures, broken bytes and new lines");
+  for (int i = 0; i < 20000; i++) { String s; for (int n = rand() % 12; n; n--) s += (char)rand(); for (char c : ui::ascii(s)) if (c < 32 || c > 126) check(false, "only what the fonts have"); }
+  {
+    ui::TextEntry e;
+    String got;
+    e.open("Town", "Kö", 5, [&](const String& s) { got = s; });
+    Input del;
+    del.back = true;
+    e.handle(del);
+    e.draw(canvas, col::good);
+    ui::TextEntry::type("Kabcö");
+    check(got == "Kabc", "typing cuts between letters");
+  }
+
   // ---------------------------------------------------------------- a child with the knob
   srand(7);
-  for (int i = 0; i < 40000; i++) {
+  for (int i = 0; i < 100000; i++) {
     Input in;
     const int r = rand() % 100;
     if (r < 40) in.turn = rand() % 9 - 4;
     else if (r < 60) in.click = true;
     else if (r < 70) in.hold = true;
     else if (r < 74) in.back = true;
-    if (rand() % 400 == 0) room->command("demo", String(1 + rand() % 15));
+    if (rand() % 400 == 0) (rand() % 2 && current ? current : room)->command("demo", String(1 + rand() % 15));
+    if (rand() % 300 == 0) ask(clockApp(), std::vector<std::string>{"timer 5", "timer 90", "timer stop", "stopwatch start", "stopwatch lap", "alarm 19:31", "alarm 07:00 mon,sat", "alarm remove 1", "focus 5", "focus skip", "focus start", "weather Rome", "snooze", "stop", "hours 24", "hours 12"}[rand() % 16]);
     if (rand() % 700 == 0) plugged = !plugged;
     if (rand() % 900 == 0) power.ok = !power.ok;
     if (rand() % 900 == 0) power.usb = power.charging = !power.usb;
     if (rand() % 50 == 0) wall = wall ? 0 : 1798680600;
     wentHome = false;
     pass(in, rand() % 60);
-    if (wentHome) openApp(rand() % 3 ? "room" : "battery");
+    if (wentHome) openApp(std::vector<const char*>{"room", "battery", "clock", "clock", "settings", "lamp"}[rand() % 6]);
   }
-  check(true, "40000 random presses");
+  check(true, "100000 random presses");
   printf(bad ? "%d FAILED\n" : "all good\n", bad);
   return bad != 0;
 }

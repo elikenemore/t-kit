@@ -91,7 +91,7 @@ enum Align : uint8_t { L = 0, C = 1, R = 2 };
 int text(TFT_eSprite& g, const String& s, int x, int y, uint16_t color = col::text, int size = 1, Align a = L);
 int textW(TFT_eSprite& g, const String& s, int size = 1);
 String fit(TFT_eSprite& g, const String& s, int maxW, int size = 1);  // cut with ".." to fit
-String ascii(const String& s);  // replace bytes the fonts cannot draw with '?'
+String ascii(const String& s, bool lines = false);  // what the fonts can draw: letters without their dots, '?' for the rest. lines: keep \n
 void header(TFT_eSprite& g, const String& title, uint16_t accent);    // title, clock, battery
 void footer(TFT_eSprite& g, const String& turn, const String& click, const String& back = "Back", const String& hold = "");  // "" hides one
 void bar(TFT_eSprite& g, int x, int y, int w, int h, float v01, uint16_t color);
@@ -226,6 +226,7 @@ void stop();
 namespace store {
 bool load(const char* path, JsonDocument& doc);       // false if missing or broken
 bool save(const char* path, const JsonDocument& doc); // written to a temp file first, then renamed
+bool swap(const char* tmp, const char* path, size_t size);  // the last step for files written by hand: takes tmp only if it really has this size, else the old one stays
 }  // namespace store
 
 // ---------------------------------------------------------------- settings (NVS)

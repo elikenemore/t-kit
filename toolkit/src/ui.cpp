@@ -23,25 +23,66 @@ uint16_t blend(uint16_t a, uint16_t b, uint8_t t) {
   return ((ar + (br - ar) * t / 255) << 11) | ((ag + (bg - ag) * t / 255) << 5) | (ab + (bb - ab) * t / 255);
 }
 
-String ascii(const String& s) {
+// More than fits on any screen is cut off first: measuring and drawing need a copy, and a long web page would not fit on the stack
+static const String& brief(const String& s, String& cut) {
+  if (s.length() <= 330) return s;
+  cut = s.substring(0, 330);
+  return cut;
+}
+
+// The next letter of a text and where it ends. Broken bytes count as one letter each.
+static uint32_t letter(const String& s, size_t& i) {
+  const uint8_t c = s[i++];
+  if (c < 0xC0) return c < 0x80 ? c : 0xFFFD;
+  int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : 1;
+  uint32_t u = c & (0x3F >> more);
+  for (; more; more--, i++) {
+    if ((s[i] & 0xC0) != 0x80) return 0xFFFD;
+    u = u << 6 | (s[i] & 0x3F);
+  }
+  return u;
+}
+String ascii(const String& s, bool lines) {
+  static const char PLAIN[] =  // U+00C0 to U+017F without their dots and strokes
+      "AAAAAA?CEEEEIIIIDNOOOOOxOUUUUY??aaaaaa?ceeeeiiiidnooooo/ouuuuy?y"
+      "AaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIiIiJjKkkLlLlLlLlLlNnNnNnnNnOoOoOo??RrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzs";
   String o;
   o.reserve(s.length());
-  for (size_t i = 0; i < s.length(); i++) {
-    uint8_t c = s[i];
-    if (c >= 32 && c < 127) o += (char)c;
-    else if ((c & 0xC0) != 0x80) o += '?';  // one '?' per UTF-8 character
+  for (size_t i = 0; i < s.length();) {
+    const uint32_t u = letter(s, i);
+    if ((u >= 32 && u < 127) || (u == '\n' && lines)) o += (char)u;
+    else if (u >= 0xC0 && u < 0x180 && PLAIN[u - 0xC0] != '?') o += PLAIN[u - 0xC0];
+    else if ((u >= 0x300 && u < 0x370) || (u >= 0x200B && u < 0x2010) || (u >= 0xFE00 && u < 0xFE10)) continue;  // dots on the letter before it, and things nobody sees
+    else switch (u) {
+      case 0xC6: o += "AE"; break;
+      case 0xE6: o += "ae"; break;
+      case 0xDE: o += "Th"; break;
+      case 0xFE: o += "th"; break;
+      case 0xDF: o += "ss"; break;
+      case 0x152: o += "OE"; break;
+      case 0x153: o += "oe"; break;
+      case 0x20AC: o += "EUR"; break;
+      case 0x2026: o += "..."; break;
+      case 0xA0: case 0x202F: o += ' '; break;
+      case 0xB4: case 0x2018: case 0x2019: case 0x201A: o += '\''; break;
+      case 0x201C: case 0x201D: case 0x201E: o += '"'; break;
+      case 0xB7: case 0x2010: case 0x2011: case 0x2012: case 0x2013: case 0x2014: case 0x2015: case 0x2212: o += '-'; break;
+      default: o += '?';
+    }
   }
   return o;
 }
 
 int textW(TFT_eSprite& g, const String& s, int size) {
+  String cut;
   useFont(g, size);
-  return g.textWidth(s);
+  return g.textWidth(brief(s, cut));
 }
 
 String fit(TFT_eSprite& g, const String& s, int maxW, int size) {
-  if (textW(g, s, size) <= maxW) return s;
-  String t = s;
+  if (s.length() <= 330 && textW(g, s, size) <= maxW) return s;
+  String t = s.substring(0, 330);
+  useFont(g, size);
   while (t.length() && g.textWidth(t + "..") > maxW) t.remove(t.length() - 1);
   return t + "..";
 }
@@ -50,7 +91,8 @@ int text(TFT_eSprite& g, const String& s, int x, int y, uint16_t color, int size
   useFont(g, size);
   g.setTextDatum(a == L ? TL_DATUM : a == C ? TC_DATUM : TR_DATUM);
   g.setTextColor(color);
-  int w = g.drawString(s, x, y);
+  String cut;
+  int w = g.drawString(brief(s, cut), x, y);
   g.setTextDatum(TL_DATUM);
   g.setFreeFont(nullptr);
   g.setTextFont(2);
@@ -122,7 +164,8 @@ void footer(TFT_eSprite& g, const String& turn, const String& click, const Strin
 }
 
 void bar(TFT_eSprite& g, int x, int y, int w, int h, float v, uint16_t color) {
-  v = constrain(v, 0.0f, 1.0f);
+  if (!(v > 0)) v = 0;  // also what is no number at all
+  v = min(v, 1.0f);
   int r = min(h / 2, 4);
   g.fillRoundRect(x, y, w, h, r, col::panel2);
   int f = (int)(w * v);
@@ -234,7 +277,9 @@ void TextEntry::finish() {
 }
 bool TextEntry::type(const String& s) {
   if (!live_ || !live_->on_) return false;
-  live_->text_ = s.substring(0, live_->max_);
+  size_t end = min<size_t>(s.length(), live_->max_);
+  while (end && end < s.length() && (s[end] & 0xC0) == 0x80) end--;  // not through the middle of a letter
+  live_->text_ = s.substring(0, end);
   live_->finish();
   return true;
 }
@@ -248,7 +293,11 @@ bool TextEntry::handle(const Input& in) {
   }
   if (in.click && text_.length() < max_) text_ += KEYS[pick_];
   if (in.back) {
-    if (text_.length()) text_.remove(text_.length() - 1);
+    if (text_.length()) {
+      size_t at = text_.length() - 1;
+      while (at && (text_[at] & 0xC0) == 0x80) at--;  // a letter can be up to four bytes
+      text_.remove(at);
+    }
     else { on_ = false; live_ = nullptr; }
   }
   if (in.hold) finish();
@@ -257,7 +306,7 @@ bool TextEntry::handle(const Input& in) {
 void TextEntry::draw(TFT_eSprite& g, uint16_t accent) {
   header(g, title_, accent);
   g.fillRoundRect(8, 32, SCREEN_W - 16, 28, 5, col::panel);
-  String t = text_;
+  String t = ascii(text_);
   while (t.length() && textW(g, t) > SCREEN_W - 44) t.remove(0, 1);
   int w = text(g, t, 16, 38);
   if (millis() / 400 % 2) g.fillRect(18 + w, 37, 2, 18, accent);

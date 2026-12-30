@@ -12,7 +12,7 @@ App* lightApp();     // app_light.cpp
 App* clockApp();     // app_clock.cpp
 App* batteryApp();   // app_battery.cpp
 App* roomApp();      // app_room.cpp: temperature, humidity, pressure from plugged-in sensors
-String roomGlance(); // the same: "71 F  48%" for the home screen, "" without a sensor
+String roomGlance(bool brief = false); // the same: "71 F  48%" for the home screen, "" without a sensor. brief: only the temperature
 App* gameApp();      // app_game.cpp
 App* settingsApp();  // app_settings.cpp
 App* linkApp();      // app_link.cpp

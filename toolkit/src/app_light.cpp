@@ -1,6 +1,7 @@
 // The LED ring as a lamp: effects and colors, a flashlight, a mood lamp with a timer, lights that follow sound.
 #include <driver/i2s.h>
 #include "apps.h"
+#include "core_internal.h"
 
 namespace {
 struct Rgb { uint8_t r, g, b; };
@@ -147,6 +148,8 @@ struct LightApp : App {
   }
 
   void render() {
+    if (page == MENU && screenDark()) return;
+    if (!invented) leds::setLevel(page == FLASH ? torchLevel * 255 / 16 : bright * 255 / 100);  // the settings may have been saved meanwhile
     uint32_t now = millis();
     if (now - frameAt < 25) return;
     float dt = min<uint32_t>(now - frameAt, 100) / 1000.0f, t = now % 3600000 / 1000.0f;

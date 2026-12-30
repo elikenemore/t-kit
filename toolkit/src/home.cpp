@@ -110,6 +110,7 @@ void draw(TFT_eSprite& g) {
   ui::text(g, ui::fit(g, at.app ? at.app->blurb : "Your own apps", 304), SCREEN_W / 2, SCREEN_H - ui::FOOT + 1, col::dim, 1, ui::C);
   static uint16_t lit = 0;
   static uint32_t litAt = 0;
-  if (lit != accent || millis() - litAt > 1000) { lit = accent; litAt = millis(); leds::fill565(accent, 90); leds::show(); }
+  if (screenDark()) lit = 0;
+  else if (lit != accent || millis() - litAt > 1000) { lit = accent; litAt = millis(); leds::fill565(accent, 90); leds::show(); }
 }
 }  // namespace home

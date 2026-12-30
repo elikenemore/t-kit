@@ -262,7 +262,7 @@ struct RoomApp : App {
     const size_t n = f.write((const uint8_t*)log, sizeof(Log));
     f.close();
     if (n != sizeof(Log)) { LittleFS.remove("/room.tmp"); return false; }
-    return LittleFS.rename("/room.tmp", "/room.bin");
+    return store::swap("/room.tmp", "/room.bin", sizeof(Log));
   }
   // Writing to the flash stops everything for a moment, which the other apps must not feel
   static bool calm() {
@@ -1119,8 +1119,8 @@ struct RoomApp : App {
 }  // namespace
 static RoomApp& theRoom() { static RoomApp a; return a; }
 App* roomApp() { return &theRoom(); }
-String roomGlance() {
+String roomGlance(bool brief) {
   const RoomApp& a = theRoom();
   if (a.demo || !a.measured()) return "";
-  return String(lroundf(a.conv(TEMP, a.val[TEMP]))) + " " + a.unit(TEMP) + (a.has(HUMID) ? "  " + String(lroundf(a.val[HUMID])) + "%" : String());
+  return String(lroundf(a.conv(TEMP, a.val[TEMP]))) + " " + a.unit(TEMP) + (!brief && a.has(HUMID) ? "  " + String(lroundf(a.val[HUMID])) + "%" : String());
 }

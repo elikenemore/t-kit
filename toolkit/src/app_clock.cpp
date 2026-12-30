@@ -1,5 +1,6 @@
 // Clock: three faces, weather for one town, alarms, timer, stopwatch and focus rounds.
 // Timers and alarms ring from any app. An alarm also wakes the device from deep sleep.
+#include <esp_private/esp_clk.h>
 #include <esp_sleep.h>
 #include <time.h>
 #include "apps.h"
@@ -24,6 +25,10 @@ struct Weather {
 
 // They outlive deep sleep, so an alarm that woke the device a little late still rings.
 RTC_DATA_ATTR time_t dueAt = 0, snoozeAt = 0;
+// And so does what the timer and the stopwatch show. All in ms; at: on the clock that goes on while it sleeps, 0 = nothing kept.
+struct Kept { int64_t at; int32_t setMs, left; uint32_t watch, focusLeft, laps[99]; uint8_t nLaps, part; bool running, swOn; };
+RTC_DATA_ATTR Kept kept = {};
+int64_t sleepClock() { return esp_clk_rtc_time() / 1000; }
 
 // ---------------------------------------------------------------- round digits
 // The fonts have no big smooth ones, so these are made from lines and arcs, once per height, as a map of how much each pixel is covered.
@@ -247,6 +252,48 @@ struct ClockApp : App {
   void load() {
     if (loaded) return;
     loaded = true;
+    read();
+    takeUp();
+  }
+  // Back from deep sleep: go on where it was
+  void takeUp() {
+    if (!kept.at) return;
+    const int64_t slept = max<int64_t>(0, sleepClock() - kept.at);
+    kept.at = 0;
+    setSec = constrain(kept.setMs / 1000, 1, MAX_TIMER);
+    leftMs = kept.left;
+    if (kept.running) {
+      const int64_t l = kept.left - slept;
+      if (l < -600000) { leftMs = setSec * 1000UL; ui::toast("The timer ended while it slept", col::warn, 4000); }
+      else { running = true; endAt = millis() + max<int64_t>(0, l); }
+    }
+    laps.assign(kept.laps, kept.laps + min<int>(kept.nLaps, 99));
+    swHeld = kept.watch + (kept.swOn ? slept : 0);
+    swStart = millis();
+    swOn = kept.swOn;
+    fPart = kept.part % 8;
+    fLeft = min(kept.focusLeft, fMs(fPart));
+  }
+  void sleeping() override {
+    if (!loaded || demo) return;
+    kept = {};
+    if (!running && leftMs == setSec * 1000UL && !watch() && !fPart && fRest() == fMs(0)) return;
+    kept.at = sleepClock();
+    kept.setMs = setSec * 1000;
+    kept.left = left();
+    kept.running = running;
+    kept.watch = watch();
+    kept.swOn = swOn;
+    kept.nLaps = laps.size();
+    std::copy(laps.begin(), laps.end(), kept.laps);
+    kept.part = fPart;
+    kept.focusLeft = fRest();  // focus rounds wait: whoever puts it to sleep is not working with it
+    if (!running) return;
+    uint32_t s = left() / 1000 + 1;  // wake up to ring, or before that for an alarm
+    if (dueAt) { const int32_t a = max<int32_t>(1, dueAt - time(nullptr)), m = margin(a); s = min<uint32_t>(s, a > m ? a - m : 1); }
+    esp_sleep_enable_timer_wakeup(s * 1000000ULL);
+  }
+  void read() {
     JsonDocument d;
     if (!store::load(PATH, d)) return;
     face = constrain(d["face"] | 0, 0, 2);
@@ -526,7 +573,7 @@ struct ClockApp : App {
         tryAt = millis() + 120000;
         return;
       }
-      read(d);
+      readWeather(d);
       netError = "";
       JsonDocument e;
       e["event"] = id;
@@ -535,7 +582,7 @@ struct ClockApp : App {
     }, this);
   }
   static int8_t deg(JsonVariantConst v) { return constrain(lroundf(v | 0.0f), -99L, 99L); }
-  void read(JsonDocument& d) {
+  void readWeather(JsonDocument& d) {
     Weather w;
     JsonObject c = d["current"];
     w.now = c["temperature_2m"] | 0.0f;
@@ -799,10 +846,17 @@ struct ClockApp : App {
     return w + 2 * r + 2;
   }
   // Weather and the next alarm in one line, in the middle around cx
-  void extras(TFT_eSprite& g, int cx, int y) {
+  void extras(TFT_eSprite& g, int cx, int y, int room = SCREEN_W - 16) {
     String t = temp1(), al = due() ? whenText(due()) : String();
-    bool w = wx.at;
-    int wide = (w ? 30 + ui::textW(g, t) + 6 : 0) + (al.length() ? 18 + ui::textW(g, al) : 0) + (w && al.length() ? 22 : 0), x = cx - wide / 2;
+    const bool w = recent();
+    String in = demo ? String("71 F") : roomGlance(true);  // a sensor in here
+    auto width = [&] { return (w ? 30 + ui::textW(g, t) + 6 : 0) + (al.length() ? 18 + ui::textW(g, al) : 0) + (in.length() ? 19 + ui::textW(g, in) : 0) + 22 * max(0, (int)w + (al.length() > 0) + (in.length() > 0) - 1); };
+    if (width() > room) in = "";
+    int x = cx - width() / 2;
+    if (in.length()) {
+      ui::icon(g, Icon::Home, x + 7, y + 7, 14, col::dim, col::bg);
+      x += 19 + ui::text(g, in, x + 19, y, col::text) + 22;
+    }
     if (w) {
       sky(g, wx.code, wx.day, x + 10, y + 8, 24);
       x += 30;
@@ -810,6 +864,8 @@ struct ClockApp : App {
     }
     if (al.length()) { bell(g, x + 6, y + 8, 13, snoozeAt && due() == snoozeAt ? col::warn : color); ui::text(g, al, x + 18, y, col::dim); }
   }
+  // Weather that is hours old says nothing about now
+  bool recent() const { return wx.at && millis() - wx.at < 3 * 3600000UL; }
   String temp1() const { return String(temp(wx.now)); }
 
   void faceDraw(TFT_eSprite& g) {
@@ -855,7 +911,7 @@ struct ClockApp : App {
       ui::text(g, b, x, y, color, 2, ui::C);
       strftime(b, sizeof b, "%b ", &t);
       ui::text(g, String(b) + String(t.tm_mday), x, y + 20, col::text, 3, ui::C);
-      if (wx.at) { sky(g, wx.code, wx.day, x - 24, y + 66, 36); degText(g, temp(wx.now), x + 4, y + 56, col::text, 3); }
+      if (recent()) { sky(g, wx.code, wx.day, x - 24, y + 66, 36); degText(g, temp(wx.now), x + 4, y + 56, col::text, 3); }
       else ui::text(g, hmText(t.tm_hour, t.tm_min), x, y + 58, col::dim, 1, ui::C);
       if (due()) { String al = whenText(due()); int w = ui::textW(g, al) + 18; bell(g, x - w / 2 + 6, y + 99, 13, color); ui::text(g, al, x - w / 2 + 18, y + 91, col::dim); }
       return;
@@ -878,9 +934,9 @@ struct ClockApp : App {
     }
     strftime(b, sizeof b, "%a, %b ", &t);
     int yb = bare ? 132 : 122;
-    bool more = wx.at || due();
+    bool more = recent() || due() || roomGlance(true).length();
     ui::text(g, String(b) + String(t.tm_mday), more ? SCREEN_W / 2 - 74 : SCREEN_W / 2, yb, col::text, 2, ui::C);
-    if (more) extras(g, SCREEN_W / 2 + 68, yb);
+    if (more) extras(g, SCREEN_W / 2 + 68, yb, 176);
     if (bare) edge(g, (t.tm_sec + sub()) / 60);
   }
   // Part of a second since the last full one, so that seconds move smoothly
@@ -1104,7 +1160,9 @@ struct ClockApp : App {
     g.drawCircle(x + fw + 6, 38, 4, col::text);
     ui::text(g, place.f ? "F" : "C", x + fw + 15, 34, col::dim);
     ui::text(g, ui::fit(g, skyName(wx.code), 88), 76, 71, col::text);
-    ui::text(g, "wind " + String(lroundf(place.f ? wx.wind * 0.621f : wx.wind)) + (place.f ? " mph" : " km/h"), 76, 88, col::dim, 0);
+    const int old = (millis() - wx.at) / 60000;
+    if (old > 90) ui::text(g, "from " + String((old + 30) / 60) + " hours ago", 76, 88, col::warn, 0);
+    else ui::text(g, "wind " + String(lroundf(place.f ? wx.wind * 0.621f : wx.wind)) + (place.f ? " mph" : " km/h"), 76, 88, col::dim, 0);
     // the next 24 hours: temperature as a line, chance of rain as bars
     const int gx = 166, gy = 28, gw = 146, gh = 66;
     g.fillRoundRect(gx, gy, gw, gh, 5, col::panel);

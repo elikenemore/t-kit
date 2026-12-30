@@ -393,7 +393,7 @@ int sWrap(lua_State* L) {
   const char* s = textOf(L, 1);
   int x = px(L, 2), y = px(L, 3), w = px(L, 4), lines = px(L, 6, 7), skip = px(L, 7, 0);
   uint16_t c = ink(L, 5);
-  lua_pushinteger(L, ui::paragraph(g, ui::ascii(s), x, y, max(w, 20), lines, c, max(skip, 0)));
+  lua_pushinteger(L, ui::paragraph(g, ui::ascii(s, true), x, y, max(w, 20), lines, c, max(skip, 0)));
   return 1;
 }
 int sWidth(lua_State* L) {
@@ -525,7 +525,7 @@ int sMessage(lua_State* L) {
   auto& g = paper(L);
   const char *t = textOf(L, 1), *b = textOf(L, 2, "");
   uint16_t c = ink(L, 3, ScriptApp::of(L).color);
-  ui::message(g, ui::ascii(t), ui::ascii(b), c);
+  ui::message(g, ui::ascii(t), ui::ascii(b, true), c);
   return 0;
 }
 int sGraph(lua_State* L) {  // values, x, y, w, h, lo, hi, color
@@ -850,7 +850,8 @@ bool save(const String& id, const String& source, String& error) {
   File f = LittleFS.open(a->path() + ".new", "w", true);
   bool wrote = f && f.print(source) == source.length();
   f.close();
-  if (wrote) { LittleFS.remove(a->path()); wrote = LittleFS.rename(a->path() + ".new", a->path()); }
+  if (wrote) wrote = store::swap((a->path() + ".new").c_str(), a->path().c_str(), source.length());
+  else LittleFS.remove(a->path() + ".new");
   if (!wrote) { error = "could not write the file"; return false; }
   refresh();
   if (isOpen(a)) a->again = true;  // the new version takes over at once

@@ -7,6 +7,9 @@ extern std::vector<App*> apps;  // the built-in ones, in home screen order. Scri
 void coreBegin();
 void setBacklight(uint8_t level);
 Input readInput(bool& backHeld);
+void swallowPress();       // a button that is down right now does nothing when it comes up
+bool screenDark();         // switched off because nobody touched it for a while. Then a ring that is only decoration stays off too
+void closeApps();          // before a restart or sleep: the open app closes, all may save. Only once
 void injectInput(const Input& in);
 uint32_t idleMs();
 void powerPoll();

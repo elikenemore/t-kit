@@ -10,13 +10,16 @@
 #include <cmath>
 #include <string>
 #include <type_traits>
+#include "esp_heap_caps.h"
 using std::isnan; using std::max; using std::min; using std::abs;
 #define PI 3.1415926535897932384626433832795
 #define TWO_PI 6.283185307179586476925286766559
+#define RAD_TO_DEG 57.295779513082320876798154814105
 #define DEG_TO_RAD 0.017453292519943295769236907684886
 #define constrain(v, lo, hi) ((v) < (lo) ? (lo) : (v) > (hi) ? (hi) : (v))
 #define PROGMEM
 #define RTC_NOINIT_ATTR __attribute__((section("rtcmem")))  // screens.cpp keeps this part when it pretends to sleep
+#define RTC_DATA_ATTR RTC_NOINIT_ATTR
 #define F(s) s
 #define HIGH 1
 #define LOW 0
@@ -44,6 +47,7 @@ inline void pinMode(int, int) {}
 inline void digitalWrite(int, int) {}
 inline int digitalRead(int) { return 1; }
 inline long random(long n) { return n > 0 ? rand() % n : 0; }
+inline long random(long a, long b) { return a + random(b - a); }
 inline uint32_t esp_random() { return rand(); }
 inline void* ps_malloc(size_t n) { return malloc(n); }
 
@@ -70,6 +74,10 @@ class String {
   String substring(int a, int b) const { return a >= (int)s.size() || b <= a ? String() : String(s.substr(a, b - a)); }
   int indexOf(char c, int from = 0) const { return (int)s.find(c, from); }
   void remove(int i, int n = 1 << 30) { if (i < (int)s.size()) s.erase(i, n); }
+  void replace(const String& a, const String& b) { for (size_t i = 0; a.s.size() && (i = s.find(a.s, i)) != std::string::npos; i += b.s.size()) s.replace(i, a.s.size(), b.s); }
+  void toLowerCase() { for (char& c : s) c = tolower(c); }
+  void toUpperCase() { for (char& c : s) c = toupper(c); }
+  void trim() { while (s.size() && isspace((uint8_t)s.back())) s.pop_back(); while (s.size() && isspace((uint8_t)s[0])) s.erase(0, 1); }
   long toInt() const { return atol(s.c_str()); }
   float toFloat() const { return atof(s.c_str()); }
   bool startsWith(const String& o) const { return s.rfind(o.s, 0) == 0; }
@@ -95,3 +103,5 @@ inline String operator+(const String& a, const char* b) { return String(a.s + b)
 inline String operator+(const char* a, const String& b) { return String(a + b.s); }
 inline String operator+(const String& a, char b) { return String(a.s + b); }
 #include "Print.h"
+struct Chip { uint32_t getHeapSize() { return 320 * 1024; } uint32_t getFreeHeap() { return 141 * 1024; } uint32_t getFreePsram() { return 7000 * 1024; } void restart(); };
+extern Chip ESP;

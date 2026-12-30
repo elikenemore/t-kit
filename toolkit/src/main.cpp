@@ -13,6 +13,7 @@ static App* current = nullptr;  // nullptr = home screen
 static App* wanted = nullptr;
 static bool switching = false;
 static bool screenOff = false;
+bool screenDark() { return screenOff; }
 static float fpsNow = 0;
 
 void goHome() { wanted = nullptr; switching = true; }
@@ -91,7 +92,8 @@ void loop() {
   guest::poll();
   approve();
   if (remote::updating() >= 0) {
-    if (screenOff) { screenOff = false; setBacklight(settings.brightness); }
+    if (screenOff) { screenOff = false; }
+    setBacklight(settings.brightness);
     updateScreen(remote::updating());
     delay(50);
     return;
@@ -110,14 +112,13 @@ void loop() {
   for (App* a : apps) { a->background(); busy |= a->busy(); }
   if (limit && idleMs() > limit) {
     if (!power.usb && !busy) {
-      if (current) current->exit();
       sleepNow();
     }
     if (!screenOff) { screenOff = true; setBacklight(0); leds::off(); }
   } else if (limit && idleMs() > limit - 15000) {
     setBacklight(1);
   } else {
-    if (screenOff) { screenOff = false; repaint = true; in = Input(); }  // the press that wakes the screen does nothing else
+    if (screenOff) { screenOff = false; repaint = true; in = Input(); swallowPress(); }  // the press that wakes the screen does nothing else
     setBacklight(settings.brightness);
   }
 

@@ -134,7 +134,8 @@ void lock(TFT_eSprite& g, int x, int y, uint16_t c) {
 }
 
 void gauge(TFT_eSprite& g, int cx, int cy, int r, int th, float v, uint16_t color, const String& big, const String& unit, float peak) {
-  v = constrain(v, 0.0f, 1.0f);
+  if (!(v > 0)) v = 0;
+  v = min(v, 1.0f);
   g.drawArc(cx, cy, r, r - th, 45, 315, col::panel2, col::bg);
   int end = 45 + 270 * v;
   if (end > 46) g.drawArc(cx, cy, r, r - th, 45, end, color, col::bg);

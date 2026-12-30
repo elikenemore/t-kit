@@ -180,7 +180,7 @@ static const char* const HELP[] = {
 
 // ---------------------------------------------------------------- files
 constexpr size_t PIECE = 2400;  // fits one line as base64, for every kind of link
-static bool goodPath(const String& p) { return p.startsWith("/") && p.length() > 1 && p.length() < 60 && p.indexOf("..") < 0 && p.indexOf("//") < 0; }
+static bool goodPath(const String& p) { return p.startsWith("/") && p.length() > 1 && p.length() < 60 && p.indexOf("..") < 0 && p.indexOf("//") < 0 && p.indexOf("/./") < 0 && !p.endsWith("/") && !p.endsWith("/."); }  // one file, one name
 
 static void listFiles(JsonObject o, const String& dir) {
   File root = LittleFS.open(dir);
@@ -224,6 +224,18 @@ static void fileCommand(const String& args) {
   error("file read|write|remove </path> ...");
 }
 
+static long offsetOf(const String& tz, time_t at) {  // seconds from world time
+  setenv("TZ", tz.c_str(), 1);
+  tzset();
+  struct tm l, u;
+  localtime_r(&at, &l);
+  gmtime_r(&at, &u);
+  setenv("TZ", settings.tz.c_str(), 1);
+  tzset();
+  const int days = l.tm_year != u.tm_year ? l.tm_year - u.tm_year : l.tm_yday - u.tm_yday;
+  return days * 86400L + (l.tm_hour - u.tm_hour) * 3600L + (l.tm_min - u.tm_min) * 60L;
+}
+
 static bool parseColor(const String& s, uint32_t& rgb) {
   if (s.length() != 7 || s[0] != '#') return false;
   char* end;
@@ -237,6 +249,7 @@ static void handle(String line) {
   int sp = line.indexOf(' ');
   String verb = sp < 0 ? line : line.substring(0, sp), args = sp < 0 ? "" : line.substring(sp + 1);
   if (verb == "ping") return ok();
+  if (verb == "toolong") return error("that line is too long, 4000 characters at most");
   if (verb == "help") {
     JsonDocument d;
     for (const char* h : HELP) d["commands"].add(h);
@@ -246,8 +259,8 @@ static void handle(String line) {
   if (verb == "shot") return sendShot(false);
   if (verb == "shotd") return sendShot(true);
   if (verb == "home") { goHome(); noteActivity(); return ok(); }
-  if (verb == "restart") { ok(); delay(200); ESP.restart(); }
-  if (verb == "sleep") { ok(); delay(200); if (currentApp()) currentApp()->exit(); sleepNow(max(0L, args.toInt())); }
+  if (verb == "restart") { ok(); closeApps(); delay(200); ESP.restart(); }
+  if (verb == "sleep") { ok(); delay(200); sleepNow(max(0L, args.toInt())); }
   if (verb == "apps") {
     JsonDocument d;
     JsonArray l = d["apps"].to<JsonArray>();
@@ -290,7 +303,12 @@ static void handle(String line) {
     if (t < 1760000000) return error("bad time");
     timeval tv{t, 0};
     settimeofday(&tv, nullptr);
-    if (s2 > 0 && args.substring(s2 + 1) != settings.tz) { settings.tz = args.substring(s2 + 1); saveSettings(); }
+    if (s2 > 0) {
+      const String tz = args.substring(s2 + 1);
+      // "<+11>-11" is what a phone sends when it does not know the rule of a place. If the clock shows the same with the zone that
+      // was chosen, that one is better: it knows about summer time
+      if (tz != settings.tz && !(tz.startsWith("<") && offsetOf(tz, t) == offsetOf(settings.tz, t))) { settings.tz = tz; saveSettings(); }
+    }
     return ok();
   }
   if (verb == "ask") { findApp("claude")->command(verb, args); return; }
@@ -333,6 +351,13 @@ static void handle(String line) {
     int s2 = args.indexOf(' ');
     String k = args.substring(0, s2), v = args.substring(s2 + 1);
     if (s2 < 0) return error("set <name> <value>");
+    const bool word = k == "flip" || k == "clicks";
+    if (word && (v == "on" || v == "off")) v = v == "on" ? "1" : "0";
+    if (k != "tz") {
+      bool number = v.length();
+      for (char c : v) number &= isdigit((uint8_t)c) != 0;
+      if (!number) return error("set " + k + " takes a number" + (word ? ", on or off" : ""));
+    }
     if (k == "bright") settings.brightness = constrain(v.toInt(), 1, 16);
     else if (k == "leds") settings.ledLevel = constrain(v.toInt(), 0, 255);
     else if (k == "volume") settings.volume = constrain(v.toInt(), 0, 10);
@@ -375,8 +400,9 @@ static void handle(String line) {
       if (!f) return error("no file " + path);
       String source = f.readString();
       f.close();
-      LittleFS.remove(path);
-      return scripts::save(rest.substring(0, s3), source, why) ? ok() : error(why);
+      const bool good = scripts::save(rest.substring(0, s3), source, why);
+      if (good || path == "/new.lua") LittleFS.remove(path);  // that one was only uploaded for this
+      return good ? ok() : error(why);
     }
     return error("script list, save <id> <path>, remove <id>");
   }
@@ -449,9 +475,17 @@ void usbPoll() {
     if (usb_serial_jtag_ll_txfifo_writable()) usb_serial_jtag_ll_txfifo_flush();
   }
   static String buf;
+  static bool tooLong = false;
   for (int k = 0; k < 2048 && Serial.available(); k++) {
     char c = Serial.read();
-    if (c == '\n') { String l = buf; buf = ""; cmd::run(usbClient, l); return; }
-    if (c != '\r' && buf.length() < 4000) buf += c;
+    if (c == '\n') {
+      String l = tooLong ? String("toolong") : buf;  // half a command could do something else than the whole one
+      buf = "";
+      tooLong = false;
+      cmd::run(usbClient, l);
+      return;
+    }
+    if (c == '\r') continue;
+    if (buf.length() < 4000) buf += c; else tooLong = true;
   }
 }

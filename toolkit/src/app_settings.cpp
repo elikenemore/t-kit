@@ -4,6 +4,7 @@
 #include <esp_sntp.h>
 #include <time.h>
 #include "apps.h"
+#include "core_internal.h"
 
 namespace {
 struct Zone { const char* name; const char* tz; };
@@ -60,6 +61,7 @@ struct SettingsApp : App {
     leds::setLevel(settings.ledLevel); leds::off();
     setenv("TZ", settings.tz.c_str(), 1);
     tzset();
+    saveSettings();  // somebody else may have saved the half-turned values meanwhile
     page = LIST;
   }
 
@@ -140,7 +142,7 @@ struct SettingsApp : App {
     }
   }
   void sure(int c) {
-    if (ask == RESTART) ESP.restart();
+    if (ask == RESTART) { closeApps(); ESP.restart(); }
     if (ask == OFF) { if (power.usb) ui::toast("Unplug the USB cable first", col::warn, 2200); else powerOff(); }
     if (ask == RESET) { reset(c == 2); page = LIST; sfx::ok(); ui::toast("Brightness, sound, lights and sleep are reset", col::good, 2200); }
   }
@@ -382,7 +384,7 @@ struct SettingsApp : App {
       if (verb == "off" && power.usb) { cmd::error("USB is plugged in, it cannot turn off. Try: sleep"); return true; }
       if (verb == "reset") { if (page == EDIT) page = LIST; reset(args == "yes forget"); }
       cmd::ok();
-      if (verb == "restart") { delay(100); ESP.restart(); }  // the answer must get out first
+      if (verb == "restart") { closeApps(); delay(100); ESP.restart(); }  // the answer must get out first
       if (verb == "off") powerOff();
       return true;
     } else return false;
