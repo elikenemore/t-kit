@@ -8,7 +8,7 @@ mkdir -p "$OUT" "$T/out"
 L=toolkit/lib/TFT_eSPI
 F="-O1 -g -w -fno-pie ${CXXFLAGS:-} -Itools/screens -Itoolkit/lib/qrcodegen/src -I$L -Itoolkit/src"
 gcc $F -c toolkit/lib/qrcodegen/src/qrcodegen.c -o "$T/qr.o"
-for f in tools/screens $L/TFT_eSPI toolkit/src/store toolkit/src/ui toolkit/src/widgets toolkit/src/icons toolkit/src/home toolkit/src/app_room toolkit/src/app_battery toolkit/src/app_clock toolkit/src/app_settings toolkit/src/app_light; do
+for f in tools/screens $L/TFT_eSPI toolkit/src/store toolkit/src/ui toolkit/src/widgets toolkit/src/icons toolkit/src/home toolkit/src/app_room toolkit/src/app_battery toolkit/src/app_clock toolkit/src/app_settings toolkit/src/app_light toolkit/src/app_sound toolkit/src/app_game; do
   echo "$f.cpp" "$T/$(basename $f).o"
 done | F="$F" xargs -P 4 -L 1 sh -c 'g++ -std=gnu++17 $F -c "$0" -o "$1"'
 g++ -no-pie ${CXXFLAGS:-} "$T"/*.o -o "$T/screens"

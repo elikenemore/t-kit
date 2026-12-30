@@ -21,6 +21,16 @@ using std::isnan; using std::max; using std::min; using std::abs;
 #define RTC_NOINIT_ATTR __attribute__((section("rtcmem")))  // screens.cpp keeps this part when it pretends to sleep
 #define RTC_DATA_ATTR RTC_NOINIT_ATTR
 #define F(s) s
+#define IRAM_ATTR
+#define FALLING 2
+#define digitalPinToInterrupt(p) (p)
+void attachInterrupt(int pin, void (*f)(), int);  // tools/screens.cpp calls them now and then
+void detachInterrupt(int pin);
+#define pdPASS 1
+#define portMAX_DELAY 0xffffffffu
+typedef void* TaskHandle_t;
+int xTaskCreatePinnedToCore(void (*f)(void*), const char*, int, void* p, int, TaskHandle_t*, int);  // runs it for a moment
+inline void vTaskDelete(TaskHandle_t) {}
 #define HIGH 1
 #define LOW 0
 #define OUTPUT 1
