@@ -338,6 +338,7 @@ struct Power {
 };
 extern Power power;    // refreshed every 2 s by the core
 void sleepNow(uint32_t wakeAfterS = 0);  // deep sleep, side button wakes it (or the timer, if given)
+void wakeWithin(uint32_t s);             // whenever it goes to sleep, wake after this many seconds at the latest. 0 = no longer
 void powerOff();       // battery fully off (ship mode). Plug USB in to start again
 
 // ---------------------------------------------------------------- commands

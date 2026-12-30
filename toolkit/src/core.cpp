@@ -395,6 +395,11 @@ void closeApps() {
   for (App* a : apps) a->sleeping();
 }
 
+static uint32_t wakeS = 0;
+void wakeWithin(uint32_t s) {
+  wakeS = s;
+  if (s) esp_sleep_enable_timer_wakeup(s * 1000000ULL); else esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
+}
 void sleepNow(uint32_t wakeAfterS) {
   closeApps();
   radiosOff();
@@ -405,7 +410,7 @@ void sleepNow(uint32_t wakeAfterS) {
   rtc_gpio_pullup_en((gpio_num_t)PIN_SIDE_KEY);
   rtc_gpio_pulldown_dis((gpio_num_t)PIN_SIDE_KEY);
   esp_sleep_enable_ext1_wakeup(1ULL << PIN_SIDE_KEY, ESP_EXT1_WAKEUP_ANY_LOW);
-  if (wakeAfterS) esp_sleep_enable_timer_wakeup(wakeAfterS * 1000000ULL);
+  if (wakeAfterS && (!wakeS || wakeAfterS < wakeS)) esp_sleep_enable_timer_wakeup(wakeAfterS * 1000000ULL);
   delay(50);
   esp_deep_sleep_start();
 }

@@ -291,11 +291,13 @@ function ticks(lo, hi, n) {
 // ================================================================ the cable
 const enc = new TextEncoder()
 class Usb {
-  constructor(port, hear, gone) { this.port = port; this.hear = hear; this.gone = gone; this.wait = null; this.owed = 0; this.last = Promise.resolve(); this.shut = false }
+  constructor(port, hear, gone) { this.port = port; this.hear = hear; this.gone = gone; this.wait = null; this.owed = 0; this.dropped = false; this.deaf = true; this.last = Promise.resolve(); this.shut = false }
   async open() {
     await this.port.open({ baudRate: 115200, bufferSize: 65536 })
     this.w = this.port.writable.getWriter()
     this.read()
+    await new Promise(r => setTimeout(r, 300))  // the end of an answer from before may still wait in the cable
+    this.deaf = false
   }
   async read() {
     const dec = new TextDecoder()
@@ -308,9 +310,10 @@ class Usb {
     if (!this.shut) { this.shut = true; this.answer({ error: 'The cable was pulled out' }); this.gone() }
   }
   line(l) {
-    if (l[0] === '!') { let d; try { d = JSON.parse(l.slice(1)) } catch { return } this.hear(d) }
+    if (l[0] === '!') { let d; try { d = JSON.parse(l.slice(1)) } catch { return } if (d.event === 'boot') { this.owed = 0; this.answer({ error: 'The T-Embed started again' }) } this.hear(d) }
     if (l[0] !== '>' && l[0] !== '#') return
-    if (this.owed) { this.owed--; return }  // it answers something nobody waits for any more
+    if (this.deaf) return
+    if (this.owed) { this.owed--; this.dropped = true; return }  // it answers something nobody waits for any more
     let d; try { d = JSON.parse(l.slice(1)) } catch { d = { error: 'The answer arrived damaged' } }
     this.answer(d)
   }
@@ -319,7 +322,9 @@ class Usb {
   ask(line, ms = 8000) {
     const run = () => new Promise(ok => {
       if (this.shut) return ok({ error: 'Not connected' })
-      this.wait = { ok, timer: setTimeout(() => { this.owed++; this.answer({ error: 'The T-Embed does not answer' }) }, ms) }
+      this.dropped = false
+      // If an answer was thrown away meanwhile, it was this one: the earlier one is lost for good
+      this.wait = { ok, timer: setTimeout(() => { if (!this.dropped) this.owed++; this.answer({ error: 'The T-Embed does not answer' }) }, ms) }
       this.w.write(enc.encode(line + '\n')).catch(() => this.answer({ error: 'The cable was pulled out' }))
     })
     return this.last = this.last.then(run)
@@ -386,10 +391,10 @@ async function history() {
   for (const hours of [24, 168]) for (const k of KINDS.filter(k => k.ask)) {
     if (!u || usb !== u) return
     const r = await u.ask(`room history ${k.ask} ${hours}`, 15000)
-    if (Array.isArray(r.values) && r.everyMinutes > 0) log.take(k.key, r.everyMinutes, r.values, Date.now())
+    if (r.what === k.ask && Array.isArray(r.values) && r.everyMinutes > 0) log.take(k.key, r.everyMinutes, r.values, Date.now())
     draw()
   }
-  for (const k of KINDS.filter(k => k.ask)) { if (!u || usb !== u) return; log.takeDays(k.key, await u.ask(`room year ${k.ask}`, 15000)) }
+  for (const k of KINDS.filter(k => k.ask)) { if (!u || usb !== u) return; const r = await u.ask(`room year ${k.ask}`, 15000); if (r.what === k.ask) log.takeDays(k.key, r) }
   draw()
   keep()
 }
@@ -552,10 +557,12 @@ async function openFile(file) {
   const l = new Log(), n = readCsv(await file.text(), l)
   if (!n) return tell('That file is not a table saved here or by tools/room_log.py.', true)
   await leave()
+  let last = 0
+  for (const k of KINDS) for (const s of l.fine[k.key].keys()) if (s > last) last = s
+  end = last * 2 * MIN + MIN
   log = l
   invented = false
   now = null
-  end = Math.max(...KINDS.flatMap(k => [...l.fine[k.key].keys()])) * 2 * MIN + MIN
   range = (RANGES.find(r => r[1] >= Math.max(HOUR, end - l.oldest() - 16 * MIN)) || RANGES[RANGES.length - 1])[1]
   $('#start').hidden = true
   $('#room').hidden = false

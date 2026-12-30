@@ -69,6 +69,7 @@ void noteActivity() {}
 void sleepNow(uint32_t) { for (App* a : apps) a->sleeping(); }
 void powerOff() {}
 void closeApps() { for (App* a : apps) a->sleeping(); }
+void wakeWithin(uint32_t) {}
 bool screenDark() { return false; }
 void saveSettings() {}
 void setBacklight(uint8_t) {}
@@ -416,6 +417,33 @@ static void demos(App* a) {
   a->exit();
 }
 
+// Every day of a year. first: 30 hours with a clock that was never set. Then the power goes, and nobody knows for how long
+static int yearTest(bool first) {
+  static char b[65536];
+  canvas.setColorDepth(16);
+  canvas.createSprite(SCREEN_W, SCREEN_H);
+  apps = {roomApp()};
+  power.ok = true;
+  power.tempC = first ? 27 : 24;
+  if (!first) {
+    FILE* f = fopen("out/room.bin", "rb");
+    disk["/room.bin"].assign(b, fread(b, 1, sizeof b, f));
+    fclose(f);
+    wall = 1798700000;
+  }
+  for (int i = 0; i < (first ? 30 : 60) * 720; i++) { ms += 5000; if (!first && i == 20 * 720) power.tempC = 22; roomApp()->background(); }
+  roomApp()->sleeping();
+  ask(roomApp(), "year inside");
+  if (first) { copyOut(); return !says("error"); }
+  printf("     %s\n", answer.c_str());
+  check(says("\"high\":[24.0,22.0,22.0]") && !says("27.0"), "a year: only days that are certain");
+  check(disk["/year.bin"].size() > 15000 && !disk.count("/year.tmp"), "it is saved");
+  ask(roomApp(), "clear yes");
+  ask(roomApp(), "year inside");
+  check(!says("24.0"), "and forgotten with the rest");
+  return bad;
+}
+
 // Seven weeks after it was switched on, the counter of milliseconds begins at zero again. Nobody should notice
 static int wrap() {
   canvas.setColorDepth(16);
@@ -483,6 +511,7 @@ static int talk() {
 int main(int argc, char** argv) {
   if (argc > 1 && !strcmp(argv[1], "talk")) return talk();
   if (argc > 1 && !strcmp(argv[1], "wrap")) return wrap();
+  if (argc > 1 && !strncmp(argv[1], "year", 4)) return yearTest(argv[1][4] == '1');
   if (argc > 2 && !strcmp(argv[1], "woke")) return woke(strtoul(argv[2], nullptr, 10), argc > 3);
   if (argc > 3 && !strcmp(argv[1], "clock")) return clockWoke(atol(argv[2]), atol(argv[3]));
   if (argc > 1) return later(argc > 2);
@@ -614,6 +643,7 @@ int main(int argc, char** argv) {
   openApp("room");
 
   clockTests();
+  check(!system((std::string(argv[0]) + " year1").c_str()) && !system((std::string(argv[0]) + " year2").c_str()), "a year");
   check(!system((std::string(argv[0]) + " wrap").c_str()), "seven weeks without a restart");
 
   disk["/apps/snake.lua"] = std::string(3000, 'x'), disk["/x.json.tmp"] = "{", disk["/apps/a.lua.new"] = "y";

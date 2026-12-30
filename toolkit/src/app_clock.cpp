@@ -291,7 +291,7 @@ struct ClockApp : App {
     if (!running) return;
     uint32_t s = left() / 1000 + 1;  // wake up to ring, or before that for an alarm
     if (dueAt) { const int32_t a = max<int32_t>(1, dueAt - time(nullptr)), m = margin(a); s = min<uint32_t>(s, a > m ? a - m : 1); }
-    esp_sleep_enable_timer_wakeup(s * 1000000ULL);
+    wakeWithin(s);
   }
   void read() {
     JsonDocument d;
@@ -392,10 +392,10 @@ struct ClockApp : App {
     first = false;
     if (dueAt) {
       uint32_t s = dueAt - now, m = margin(s);
-      esp_sleep_enable_timer_wakeup((s > m ? s - m : 1) * 1000000ULL);
+      wakeWithin(s > m ? s - m : 1);
       armed = true;
     } else if (armed) {
-      esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
+      wakeWithin(0);
       armed = false;
     }
   }
@@ -483,7 +483,8 @@ struct ClockApp : App {
     }
     leds::show();
   }
-  bool busy() override { return !demo && (running || ringing || swOn || fOn || alarmSoon()); }
+  // A forgotten stopwatch keeps it awake for an hour, then it goes on counting while it sleeps
+  bool busy() override { return !demo && (running || ringing || (swOn && millis() - swStart < 3600000) || fOn || alarmSoon()); }
 
   // ---------------------------------------------------------------- internet: the time, a town, the weather
   bool stale() const { return place.name.length() && (!wx.at || millis() - wx.at > 30 * 60000UL); }

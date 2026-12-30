@@ -70,7 +70,7 @@ struct RoomApp : App {
   uint32_t readAt = 0, noteAt = 0, savedAt = 0, streamAt = 0, nudgedAt = 0;
   bool dirty = false, unsaved = false;  // unsaved: the last try did not work
   // It had no power for a time that nobody knows until the clock is set again: since when, and rtcS() when it came back
-  int64_t offSince = 0;
+  int64_t offSince = 0;  // -1: nobody will ever know, because the clock was not set before either
   uint32_t bootS = 0;
   // kept
   bool metric = false, nudge = true;
@@ -226,7 +226,7 @@ struct RoomApp : App {
     }
     if (log->epoch && net::timeValid() && time(nullptr) >= log->epoch) gap = time(nullptr) - log->epoch;
     // it was off twice without knowing the time in between: all of it goes into the last gap
-    else offSince = log->epoch ? log->epoch : log->offSince ? log->offSince + (log->rtcS - log->bootS) : 0;  // it had no power. How long shows as soon as the clock is set
+    else offSince = log->epoch ? log->epoch : log->offSince > 0 ? log->offSince + (log->rtcS - log->bootS) : -1;  // it had no power. How long shows as soon as the clock is set
     log->day.shift(max<uint32_t>(1, (gap + Day::S / 2) / Day::S));
     log->week.shift(max<uint32_t>(1, (gap + Week::S / 2) / Week::S));
     log->day.begin(now / Day::S);
@@ -234,7 +234,7 @@ struct RoomApp : App {
     return true;
   }
   void placeOld() {  // the clock is set now: what was measured before the power cut moves to where it belongs
-    if (!offSince || !net::timeValid()) return;
+    if (offSince <= 0 || !net::timeValid()) return;
     const uint32_t now = rtcS();
     const int64_t off = (int64_t)time(nullptr) - (now - bootS) - offSince;
     offSince = 0;
@@ -301,9 +301,11 @@ struct RoomApp : App {
     else if (store::swap("/year.tmp", "/year.bin", sizeof(Year))) yearNew = false;
   }
   void fillYear() {
-    if (offSince || !net::timeValid()) return;  // it does not know which day that was
+    if (offSince > 0 || !net::timeValid()) return;  // it does not know yet which day that was
     if (!year) loadYear();
     if (!year) return;
+    const int sure = offSince < 0 ? (rtcS() - bootS) / Week::S : Week::N;  // older ones could be from any day
+    if (offSince < 0 && sure >= Week::N) offSince = 0;
     const time_t t = time(nullptr);
     struct tm m;
     localtime_r(&t, &m);
@@ -312,7 +314,8 @@ struct RoomApp : App {
     for (int k = 0; k < 7; k++) {
       int from, to;
       dayOf(k, m.tm_hour * 3600 + m.tm_min * 60 + m.tm_sec, Week::S, from, to);
-      for (int c = 0; c < CHANNELS; c++) yearNew |= year->put((Ch)c, k, range(log->week, (Ch)c, to, from));
+      to = min(to, sure + 1);
+      for (int c = 0; c < CHANNELS && from < to; c++) yearNew |= year->put((Ch)c, k, range(log->week, (Ch)c, to, from));
     }
     if (yearNew && calm() && (day != was || millis() - yearSaved > 6 * 3600000u)) saveYear();
   }
@@ -464,6 +467,7 @@ struct RoomApp : App {
       was = 0;
       return;
     }
+    if (screenDark()) { was = 0; return; }
     const uint16_t c = has(CO2) && freshness(val[CO2]).mood != FINE ? colorOf(CO2) : has(TEMP) ? tempColor(val[TEMP]) : color;
     if (c == was && millis() - at < 2000) return;
     was = c;
@@ -546,6 +550,7 @@ struct RoomApp : App {
     log->day.clear(rtcS());
     log->week.clear(rtcS());
     if (year) { year->clear(); saveYear(); yearAt = 0; }
+    else LittleFS.remove("/year.bin");  // not read yet, as the clock is not set
     newsAt = 0;
     offSince = 0;
     skyAt = 0;
@@ -873,7 +878,7 @@ struct RoomApp : App {
       const int bad = lasting(t, CO2, T::N, [](float v) { return v > 1200; }, &known);
       const Airing a = airings(L()->day);
       if (known >= enough) {
-        const String aired = a.n ? (newsWeek || a.n == 1 ? String("Aired") : a.n == 2 ? String("Aired twice, last") : "Aired " + String(a.n) + " times, last") + (net::timeValid() ? " at " : " ") + clockTime(a.from, Day::S) + (a.perHour > 1.5f ? ", quickly" : ", slowly") : String("No window was open in the last 24 hours");
+        const String aired = a.n ? (newsWeek || a.n == 1 ? String("Aired") : a.n == 2 ? String("Aired twice, last") : "Aired " + String(a.n) + " times, last") + (net::timeValid() ? " at " : " ") + clockTime(a.from, Day::S) + (a.perHour > 1.5f ? ", quickly" : ", slowly") : lasting(L()->day, CO2, Day::N, [](float) { return true; }) > 600 ? String("No window was open in the last 24 hours") : String("No fresh air came in so far");
         if (bad * 8 > known) say(CO2, bad * 3 > known ? BAD : NOTE, "Stuffy for " + length(bad, S) + " of " + String((known * S + 1800) / 3600), aired);
         else say(CO2, FINE, "Mostly fresh air", aired);
       }

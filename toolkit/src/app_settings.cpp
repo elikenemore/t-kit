@@ -54,12 +54,14 @@ struct SettingsApp : App {
   }
   bool keepAwake() override { return syncing; }
   bool wantSync = false, answered = false;
-  void undo() {  // only what these pages change: the phone may have saved a network meanwhile
-    settings.brightness = before.brightness;
-    settings.ledLevel = before.ledLevel;
-    settings.volume = before.volume;
-    settings.sleepMin = before.sleepMin;
-    settings.tz = before.tz;
+  void undo() {  // only what this page changes: the phone or the PC may have saved something else meanwhile
+    switch (sel) {
+      case BRIGHT: settings.brightness = before.brightness; break;
+      case LEDS: settings.ledLevel = before.ledLevel; break;
+      case VOLUME: settings.volume = before.volume; break;
+      case SLEEP: settings.sleepMin = before.sleepMin; break;
+      case ZONE: settings.tz = before.tz; break;
+    }
     leds::setLevel(settings.ledLevel); leds::off();
     setenv("TZ", settings.tz.c_str(), 1);
     tzset();

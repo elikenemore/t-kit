@@ -32,7 +32,7 @@ async function open(options = {}, serial = true) {
     p.on('close', () => { clearInterval(p.clock_); d.kill() })
     await p.addInitScript(() => {
       class Port {
-        async open() { if (window.busy) throw new Error('busy'); let c; this.readable = new ReadableStream({ start: k => { c = k }, cancel: () => { c = null } }); this.writable = new WritableStream({ write: v => window.toDevice(new TextDecoder().decode(v)) })
+        async open() { if (window.busy) throw new Error('busy'); let c; this.readable = new ReadableStream({ start: k => { c = k; k.enqueue(new TextEncoder().encode('"old":1}\r\n>{"ok":true}\r\n')) }, cancel: () => { c = null } }); this.writable = new WritableStream({ write: v => window.toDevice(new TextDecoder().decode(v)) })
           // in pieces that end anywhere, like a real cable
           window.fromDevice = s => { const u = new TextEncoder().encode(s); for (let i = 0; i < u.length; i += 61) c?.enqueue(u.slice(i, i + 61)) }
           window.unplug = () => { const k = c; c = null; this.readable = null; k.error(new Error('lost')) } }
@@ -90,6 +90,15 @@ const shot = (p, n, full = true) => p.screenshot({ path: path.join(out, n + '.pn
   await p.evaluate(() => fromDevice('>{"tempC":99}\r\n'))
   const next = await p.evaluate(() => usb.ask('room sensors'))
   check(late.error && next.sensors?.length === 2, 'a late answer is not taken for the next one')
+  p.hit = l => l === 'room now' ? '' : null
+  await p.evaluate(() => usb.ask('room now', 200))
+  p.hit = () => null
+  const after = await p.evaluate(async () => [(await usb.ask('room sensors', 300)).error, (await usb.ask('room sensors', 2000)).sensors?.length, usb.owed])
+  check(after[1] === 2 && after[2] === 0, 'an answer that never comes costs one more, not all: ' + after)
+  p.hit = l => l === 'room now' ? '!{"event":"boot"}\r\n' : null
+  const boot = await p.evaluate(() => usb.ask('room now', 3000))
+  p.hit = () => null
+  check(/again/.test(boot.error) && (await p.evaluate(() => usb.ask('room sensors'))).sensors?.length === 2, 'it started again: goes on at once')
   await p.evaluate(() => { fromDevice('!{"event":"room","warning":"temp","tempC":30}\r\n!{broken\r\n\u0000\u0001noise\r\n') })
   await p.waitForTimeout(200)
   check(/Temperature is past/.test(await text(p, '#say')), 'a warning shows')
@@ -128,6 +137,12 @@ const shot = (p, n, full = true) => p.screenshot({ path: path.join(out, n + '.pn
   check(await p.locator('.card').count() === 5 && /Table: room.csv/.test(await text(p, '#state')), 'opens a saved table')
   check(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing sticks out on a phone')
   await shot(p, 'phone_table')
+  const long = ['time,tempC,humidity,hPa,co2,lux,caseC']
+  for (let i = 0; i < 45000; i++) { const d = new Date(Date.UTC(2026, 9, 1) + i * 120000); long.push(d.toISOString().slice(0, 19).replace('T', ' ') + ',21.5,45,990,600,100,30') }
+  await p.setInputFiles('#file', { name: 'long.csv', mimeType: 'text/csv', buffer: Buffer.from(long.join('\r\n')) })
+  await p.waitForFunction(() => /long/.test(document.querySelector('#state').innerText))
+  await p.waitForTimeout(300)
+  check(await p.locator('.card').count() === 6 && await p.evaluate(() => end > 0 && localStorage.getItem('tkit-room-past') === null), 'two months of values open, and do not mix with the own ones')
   await p.setInputFiles('#file', { name: 'x.csv', mimeType: 'text/csv', buffer: Buffer.from('a,b\n1,2') })
   await p.waitForTimeout(200)
   check(/not a table/.test(await text(p, '#say')), 'another table is refused')

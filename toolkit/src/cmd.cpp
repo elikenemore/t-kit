@@ -400,8 +400,9 @@ static void handle(String line) {
       if (!f) return error("no file " + path);
       String source = f.readString();
       f.close();
-      const bool good = scripts::save(rest.substring(0, s3), source, why);
-      if (good || path == "/new.lua") LittleFS.remove(path);  // that one was only uploaded for this
+      const String name = rest.substring(0, s3);
+      const bool good = scripts::save(name, source, why);
+      if (path != "/apps/" + name + ".lua" && (good || path == "/new.lua")) LittleFS.remove(path);  // that one was only uploaded for this
       return good ? ok() : error(why);
     }
     return error("script list, save <id> <path>, remove <id>");
