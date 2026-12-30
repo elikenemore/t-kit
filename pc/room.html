@@ -1252,7 +1252,7 @@ const saveAll = () => job(async u => {
     if (!l.files || !('/' + name in l.files)) continue
     sayApps('Reading: ' + k.title)
     const b = await getSure(u, '/' + name)
-    if (goodFile(name, b)) files[name] = bin(b); else left.push(`${k.title} can't be read, so it's not in it.`)
+    if (goodFile(name, b)) files[name] = bin(b); else left.push(`Left out, as it can't be read: ${k.title}.`)
   }
   await readApps(u)
   for (const [i, a] of made.entries()) {

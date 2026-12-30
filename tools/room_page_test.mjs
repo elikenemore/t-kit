@@ -454,7 +454,7 @@ if (part('backup')) { // a backup of everything
   const from = p.seen.length, [d] = await Promise.all([p.waitForEvent('download'), p.click('#mineAll')])
   await idle()
   const all = readFileSync(await d.path()), j = JSON.parse(all), room = Buffer.from(j.files['room.bin'], 'base64')
-  check(/^Saved the settings, the history and 1 app as T-Embed backup .*Records of the games can't be read/.test(await text(p, '#mineSay')), 'backup: ' + await text(p, '#mineSay'))
+  check(/^Saved the settings, the history and 1 app as T-Embed backup .*Left out, as it can't be read: Records of the games/.test(await text(p, '#mineSay')), 'backup: ' + await text(p, '#mineSay'))
   check(Object.keys(j.files).join() === 'room.bin,year.bin,room.json,clock.json,light.json' && room.length > 15000 && Buffer.from(j.files['clock.json'], 'base64').toString() === clock && j.apps.length === 1 && JSON.parse(j.apps[0].saved).n === 1, 'backup: has ' + Object.keys(j.files))
   check(JSON.stringify(j.settings) === '{"bright":7,"leds":33,"volume":2,"sleep":120,"flip":0,"clicks":1,"dim":1,"zone":"Eastern"}', 'backup: the settings ' + JSON.stringify(j.settings))
   check(!all.includes(SECRET) && !all.includes(Buffer.from(SECRET).toString('base64').slice(2, 14)) && p.seen.slice(from).filter(l => l.startsWith('file read')).every(l => /^file read \/(room\.bin|year\.bin|room\.json|clock\.json|light\.json|game\.json|apps\/tally\.(lua|json)) /.test(l)), 'backup: nothing else was even read')
