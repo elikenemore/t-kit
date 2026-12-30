@@ -26,12 +26,12 @@ struct JsonArray;
 struct JsonVariant {
   std::shared_ptr<JsonNode> n = std::make_shared<JsonNode>();
   void put(decltype(JsonNode::NUL) k, const std::string& s) { n->kind = k; n->s = s; n->real = true; n->list.clear(); n->map.clear(); }
-  void set(const Raw& r) { put(JsonNode::RAW, r.s.s); }
-  void set(const String& v) { put(JsonNode::TEXT, v.s); }
-  void set(const char* v) { put(v ? JsonNode::TEXT : JsonNode::NUL, v ? v : ""); }
-  void set(bool v) { set(Raw{v ? "true" : "false"}); }
-  void set(std::nullptr_t) { put(JsonNode::NUL, ""); }
-  template <class T, class = std::enable_if_t<std::is_arithmetic<T>::value>> void set(T v) { char b[40]; if (std::is_floating_point<T>::value) snprintf(b, sizeof b, "%.7g", (double)v); else snprintf(b, sizeof b, "%lld", (long long)v); put(JsonNode::RAW, b); }
+  bool set(const Raw& r) { put(JsonNode::RAW, r.s.s); return true; }
+  bool set(const String& v) { put(JsonNode::TEXT, v.s); return true; }
+  bool set(const char* v) { put(v ? JsonNode::TEXT : JsonNode::NUL, v ? v : ""); return true; }
+  bool set(bool v) { set(Raw{v ? "true" : "false"}); return true; }
+  bool set(std::nullptr_t) { put(JsonNode::NUL, ""); return true; }
+  template <class T, class = std::enable_if_t<std::is_arithmetic<T>::value>> bool set(T v) { char b[40]; if (std::is_floating_point<T>::value) snprintf(b, sizeof b, "%.7g", (double)v); else snprintf(b, sizeof b, "%lld", (long long)v); put(JsonNode::RAW, b); return true; }
   template <class T, class = std::enable_if_t<!std::is_base_of<JsonVariant, std::decay_t<T>>::value>> JsonVariant& operator=(const T& v) { set(v); return *this; }
   JsonVariant() {}
   JsonVariant(const JsonVariant&) = default;
@@ -48,14 +48,39 @@ struct JsonVariant {
   JsonVariant operator[](int i) const { JsonVariant v; if (n->kind == JsonNode::LIST && i >= 0 && i < (int)n->list.size()) v.n = n->list[i]; return v; }
   size_t size() const { return n->kind == JsonNode::LIST ? n->list.size() : n->kind == JsonNode::MAP ? n->map.size() : 0; }
   template <class T> void add(const T& v) const { JsonVariant x; x.set(v); n->kind = JsonNode::LIST; n->real = true; n->list.push_back(x.n); }
-  template <class T> T add() const { T x; x.n->kind = JsonNode::MAP; x.n->real = true; n->kind = JsonNode::LIST; n->real = true; n->list.push_back(x.n); return x; }
+  template <class T> T add() const { T x; if (T::KIND != JsonNode::NUL) x.n->kind = JsonNode::MAP; x.n->real = true; n->kind = JsonNode::LIST; n->real = true; n->list.push_back(x.n); return x; }
   template <class T> T to() const { T x; x.n = n; n->kind = T::KIND; n->real = true; n->list.clear(); n->map.clear(); return x; }
-  template <class T> T as() const { T x; x.n = n; return x; }
-  template <class T> bool is() const { return n->kind == T::KIND && n->alive(); }
+  template <class T> static constexpr bool PLAIN = std::is_arithmetic<T>::value || std::is_same<T, const char*>::value;
+  template <class T> T as() const {
+    if constexpr (std::is_same<T, bool>::value) return n->s == "true";
+    else if constexpr (std::is_same<T, const char*>::value) return n->kind == JsonNode::TEXT ? n->s.c_str() : nullptr;
+    else if constexpr (std::is_floating_point<T>::value) return atof(n->s.c_str());
+    else if constexpr (std::is_arithmetic<T>::value) return atoll(n->s.c_str());
+    else { T x; x.n = n; return x; }
+  }
+  template <class T> bool is() const {
+    const bool word = n->s == "true" || n->s == "false";
+    if constexpr (std::is_same<T, bool>::value) return n->kind == JsonNode::RAW && word;
+    else if constexpr (std::is_same<T, const char*>::value) return n->kind == JsonNode::TEXT;
+    else if constexpr (std::is_floating_point<T>::value) return n->kind == JsonNode::RAW && !word;
+    else if constexpr (std::is_arithmetic<T>::value) return n->kind == JsonNode::RAW && !word && n->s.find_first_of(".eEn") == std::string::npos;
+    else return n->kind == T::KIND && n->alive();
+  }
+  bool isNull() const { return !n->alive() || n->kind == JsonNode::NUL; }
+  void remove(const char* k) const { auto& m = n->map; for (size_t i = 0; i < m.size(); i++) if (m[i].first == k) { m.erase(m.begin() + i); break; } }
   static constexpr auto KIND = JsonNode::NUL;
 };
 using JsonVariantConst = JsonVariant;
-struct JsonObject : JsonVariant { JsonObject() {} JsonObject(const JsonVariant& v) : JsonVariant(v) {} static constexpr auto KIND = JsonNode::MAP; };
+struct JsonPairConst { struct Key { std::string s; const char* c_str() const { return s.c_str(); } } k; JsonVariant v; const Key& key() const { return k; } JsonVariant value() const { return v; } };
+struct JsonObject : JsonVariant {
+  JsonObject() {}
+  JsonObject(const JsonVariant& v) : JsonVariant(v) {}
+  static constexpr auto KIND = JsonNode::MAP;
+  struct It { const JsonObject* a; size_t i; JsonPairConst operator*() const { JsonPairConst p; p.k.s = a->n->map[i].first; p.v.n = a->n->map[i].second; return p; } It& operator++() { i++; return *this; } bool operator!=(const It& o) const { return i != o.i; } };
+  It begin() const { return {this, 0}; }
+  It end() const { return {this, n->map.size()}; }
+};
+using JsonObjectConst = JsonObject;
 struct JsonArray : JsonVariant {
   JsonArray() {}
   JsonArray(const JsonVariant& v) : JsonVariant(v) {}
@@ -64,6 +89,7 @@ struct JsonArray : JsonVariant {
   It begin() const { return {this, 0}; }
   It end() const { return {this, (int)size()}; }
 };
+using JsonArrayConst = JsonArray;
 struct JsonDocument : JsonVariant { void clear() { put(JsonNode::NUL, ""); } };
 inline bool operator|(const JsonVariant& v, bool d) { return v.n->kind == JsonNode::RAW ? v.n->s == "true" : d; }
 template <class T, class = std::enable_if_t<std::is_arithmetic<T>::value && !std::is_same<T, bool>::value>> T operator|(const JsonVariant& v, T d) { return v.n->kind == JsonNode::RAW && v.n->s != "true" && v.n->s != "false" ? (T)atof(v.n->s.c_str()) : d; }
@@ -124,5 +150,7 @@ inline DeserializationError deserializeJson(JsonDocument& d, fs::File& f) {
   f.read((uint8_t*)&s[0], s.size());
   return deserializeJson(d, String(s));
 }
+inline DeserializationError deserializeJson(JsonDocument& d, const char* s, size_t n) { return deserializeJson(d, String(std::string(s, n))); }
+inline size_t serializeJson(const JsonDocument& d, String& s) { d.n->print(s.s); return s.length(); }
 inline size_t measureJson(const JsonDocument& d) { std::string o; d.n->print(o); return o.size(); }
 inline size_t serializeJson(const JsonDocument& d, fs::File& f) { std::string o; d.n->print(o); return f.write((const uint8_t*)o.data(), o.size()); }

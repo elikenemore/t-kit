@@ -11,6 +11,10 @@ struct File {
   size_t read(uint8_t* b, size_t n);
   size_t write(const uint8_t* b, size_t n);
   void close();
+  String readString() { std::string o(size(), 0); o.resize(read((uint8_t*)&o[0], o.size())); return String(o); }
+  size_t readBytes(char* b, size_t n) { return read((uint8_t*)b, n); }
+  size_t print(const String& t) { return write((const uint8_t*)t.c_str(), t.length()); }
+  String name() const { return String(s->path.substr(s->path.rfind('/') + 1)); }
   const char* path() const { return s->path.c_str(); }
   bool isDirectory() const { return s->dir; }
   File openNextFile();  // of a folder
@@ -23,6 +27,8 @@ struct Files {  // in memory
   bool exists(const String& p) { return exists(p.c_str()); }
   fs::File open(const char* p, const char* mode = "r");
   fs::File open(const String& p, const char* mode = "r") { return open(p.c_str(), mode); }
+  fs::File open(const String& p, const char* mode, bool) { return open(p.c_str(), mode); }
+  bool mkdir(const char*) { return true; }
   bool remove(const char* p);
   bool remove(const String& p) { return remove(p.c_str()); }
   bool rename(const char* a, const char* b);

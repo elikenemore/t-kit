@@ -60,6 +60,7 @@ inline long random(long n) { return n > 0 ? rand() % n : 0; }
 inline long random(long a, long b) { return a + random(b - a); }
 inline uint32_t esp_random() { return rand(); }
 inline void* ps_malloc(size_t n) { return malloc(n); }
+inline void* ps_realloc(void* p, size_t n) { return realloc(p, n); }
 
 class String {
  public:
@@ -68,6 +69,7 @@ class String {
   String(const char* c) : s(c ? c : "") {}
   String(const std::string& c) : s(c) {}
   explicit String(char c) : s(1, c) {}
+  String(const char* p, size_t n) : s(p, n) {}
   String(int v, int base = 10) { number(v, base); }
   String(unsigned v, int base = 10) { number(v, base); }
   String(long v, int base = 10) { number(v, base); }
@@ -83,6 +85,8 @@ class String {
   String substring(int a) const { return a >= (int)s.size() ? String() : String(s.substr(a)); }
   String substring(int a, int b) const { return a >= (int)s.size() || b <= a ? String() : String(s.substr(a, b - a)); }
   int indexOf(char c, int from = 0) const { return (int)s.find(c, from); }
+  int indexOf(const String& o, int from = 0) const { return (int)s.find(o.s, from); }
+  bool concat(const char* p, size_t n) { s.append(p, n); return true; }
   int lastIndexOf(char c) const { return (int)s.rfind(c); }
   void remove(int i, int n = 1 << 30) { if (i < (int)s.size()) s.erase(i, n); }
   void replace(const String& a, const String& b) { for (size_t i = 0; a.s.size() && (i = s.find(a.s, i)) != std::string::npos; i += b.s.size()) s.replace(i, a.s.size(), b.s); }

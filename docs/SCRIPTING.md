@@ -73,7 +73,7 @@ Icons: radio nfc ir wifi ble knob sound light clock battery game gear phone spar
 | `event(e)` | when the device noticed something: a table such as `{event="ir", ...}`. See Events |
 | `stop()` | when the app closes |
 
-**Rules.** Never wait in a loop: remember `sys.millis()` and compare on the next `loop`. `loop` and `draw` are stopped after 0.5 s, `start` after 3 s. An app has 1 MB of memory. There is no `os`, `io` or `require`; `string`, `table`, `math`, `utf8` and `coroutine` are there.
+**Rules.** Never wait in a loop: remember `sys.millis()` and compare on the next `loop`. `loop` and `draw` are stopped after 0.5 s, `start` after 3 s. An app has 1 MB of memory. There is no `os`, `io` or `require`; `string`, `table`, `math`, `utf8` and `coroutine` are there. Whole numbers go up to 2,147,483,647 and then start over at the bottom, and other numbers have about seven digits.
 
 ## Screen
 
@@ -135,7 +135,7 @@ Good sources without a key: open-meteo.com (weather), ip-api.com/json (rough pla
 
 `cmd("...")` runs a device command and returns its answer as a table, or nil and the reason. Every app has commands; `apps` lists them. Examples: `cmd("wifi list")`, `cmd("ble list")`, `cmd("info")`.
 
-`cmd("room now")` has what the plugged-in sensors measure: `tempC`, `humidity`, `hPa`, `co2`, `lux`, and `caseC`, the warmth inside the device, which is always there. What nobody measures is missing, so check for nil. `cmd("room history temp 5")` has `values`, one for every `everyMinutes`, with nil where nothing was measured: go through them by number, not with `ipairs`, and put `0 / 0` in the gaps for `screen.graph`. [`examples/air.lua`](../examples/air.lua) does all this, and [ROOM.md](ROOM.md) has the rest.
+`cmd("room now")` has what the plugged-in sensors measure: `tempC`, `humidity`, `hPa`, `co2`, `lux`, and `caseC`, the warmth inside the device, which is always there. What nobody measures is missing, so check for nil. `cmd("room history temp 5")` has `values`, one for every `everyMinutes`, with nil where nothing was measured: go through them by number, not with `ipairs`, and put `0 / 0` in the gaps for `screen.graph`. [`examples/air.lua`](../examples/air.lua) does all this, [`examples/barometer.lua`](../examples/barometer.lua) is a dial with a needle that also uses `cmd("room facts day")`, what stood out in words, and [ROOM.md](ROOM.md) has the rest.
 
 ## Events
 

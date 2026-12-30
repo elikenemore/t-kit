@@ -15,7 +15,8 @@
 static uint32_t ms = 60000;
 static uint32_t rtc0 = 0;
 static time_t wall = 0;
-uint32_t millis() { return ms; }
+static bool ticking = false;  // while a Lua app runs: every look at the clock takes a little
+uint32_t millis() { static int n = 0; if (ticking && ++n % 8 == 0) ms++; return ms; }
 void delay(int n) { ms += n; }
 uint64_t esp_clk_rtc_time() { return (uint64_t)(ms / 1000 + rtc0) * 1000000; }
 SPIClass SPI;
@@ -60,12 +61,14 @@ static std::string answer;
 static bool wentHome = false;
 void goHome() { wentHome = true; }
 static void go(App* a) { if (current && current != a) current->exit(); current = a; a->enter(); }
+static char* stackEnd = nullptr;
+extern "C" char* pxTaskGetStackStart(void*) { return stackEnd; }
 static bool running = false;  // inside the main loop: then another app opens after it, as on the device
 static App* wanted = nullptr;
-void openApp(const char* id) { for (App* a : apps) if (!strcmp(a->id, id)) { if (running) wanted = a; else go(a); } }
+void openApp(const char* id) { if (App* a = findApp(id)) { if (running) wanted = a; else go(a); } }
 bool isOpen(const App* a) { return current == a; }
 App* currentApp() { return current; }
-App* findApp(const String& id) { for (App* a : apps) if (id == a->id) return a; return nullptr; }
+App* findApp(const String& id) { for (App* a : apps) if (id == a->id) return a; for (App* a : scripts::all()) if (id == a->id) return a; return nullptr; }
 void noteActivity() {}
 void sleepNow(uint32_t) { for (App* a : apps) a->sleeping(); }
 void powerOff() {}
@@ -110,7 +113,24 @@ extern "C" time_t time(time_t* t) noexcept { const time_t v = wall ? wall + ms /
 namespace cmd {
 static bool aloud = false;  // the "talk" mode
 void reply(const JsonDocument& d) { answer.clear(); d.n->print(answer); if (aloud) printf(">%s\n", answer.c_str()); }
-void event(const JsonDocument& d) { answer.clear(); d.n->print(answer); if (aloud) printf("!%s\n", answer.c_str()); }
+static std::vector<Client*> clients;
+static std::string stopped;  // what a Lua app stopped with
+void add(Client* c) { clients.push_back(c); }
+void remove(Client* c) { clients.erase(std::remove(clients.begin(), clients.end(), c), clients.end()); }
+void event(const JsonDocument& d) {
+  answer.clear();
+  d.n->print(answer);
+  if (aloud) printf("!%s\n", answer.c_str());
+  if (answer.find("\"event\":\"script\"") != std::string::npos) stopped = answer;
+  for (Client* c : clients) c->line(String("!" + answer));
+}
+void run(Client& from, const String& line) {  // for cmd("...") in a Lua app
+  const int a = line.indexOf(' '), b = a < 0 ? -1 : line.indexOf(' ', a + 1);
+  App* app = findApp(a < 0 ? line : line.substring(0, a));
+  answer.clear();
+  if (!app || a < 0 || !app->command(b < 0 ? line.substring(a + 1) : line.substring(a + 1, b), b < 0 ? String() : line.substring(b + 1))) answer = "error: unknown";
+  from.line(String(answer.rfind("error: ", 0) == 0 ? ">{\"error\":\"" + answer.substr(7) + "\"}" : answer == "ok" ? ">{\"ok\":true}" : ">" + answer));
+}
 void error(const String& s) { answer = "error: " + s.s; if (aloud) printf(">{\"error\":\"%s\"}\n", s.c_str()); }
 void ok() { answer = "ok"; if (aloud) puts(">{\"ok\":true}"); }
 void data(const String& h, const uint8_t* p, size_t n) { answer = "#" + h.s; uint32_t sum = 0; for (size_t i = 0; i < n; i++) sum += p[i]; if (sum == 0x12345678) puts("?"); }
@@ -118,7 +138,6 @@ bool listening() { return true; }
 }
 namespace guest { bool on() { return false; } int phones() { return 0; } }
 namespace extender { bool on() { return false; } int count() { return 0; } }
-namespace scripts { const std::vector<App*>& all() { static std::vector<App*> none; return none; } }
 
 // ================================================================ pictures
 static void save(const std::string& name) {
@@ -254,6 +273,102 @@ static void listTests() {
   in.turn = 1;
   for (int i = 0; i < 9; i++) { ms += 20; s.handle(in); }
   check(s.sel == 9, "a short list never jumps");
+}
+// Lua apps, with the real Lua: the examples in the repository, and some that do everything wrong
+static std::string readFile(const std::string& path) {
+  std::string o;
+  if (FILE* f = fopen(path.c_str(), "rb")) { char b[4096]; for (size_t n; (n = fread(b, 1, sizeof b, f));) o.append(b, n); fclose(f); }
+  return o;
+}
+static App* install(const char* id, const std::string& source) {
+  String why;
+  if (!scripts::save(id, String(source), why)) { printf("     %s\n", why.c_str()); return nullptr; }
+  return findApp(id);
+}
+static std::string trying(const char* id, const std::string& source, int passes = 60) {  // what it stopped with, "" = it goes on
+  cmd::stopped.clear();
+  if (!install(id, source)) return "does not compile";
+  openApp(id);
+  for (int i = 0; i < passes; i++) pass(Input());
+  return cmd::stopped;
+}
+static void luaTests(const char* repo) {
+  ticking = true;
+  char here;
+  stackEnd = &here - 300000;  // a PC needs more of it for the same work
+  scripts::begin();
+  srand(5);
+  const std::string book = readFile(std::string(repo) + "/docs/SCRIPTING.md"), from = "```lua\n-- title: Tea timer";
+  const size_t tea = book.find(from);
+  std::map<std::string, std::string> good{{"tea", tea == std::string::npos ? "" : book.substr(tea + 7, book.find("```", tea + 7) - tea - 7)}};
+  for (const char* n : {"air", "focus", "barometer"}) good[n] = readFile(std::string(repo) + "/examples/" + n + ".lua");
+  for (auto& g : good) for (int sensor = 0; sensor < 2; sensor++) {
+    plugged = sensor;
+    openApp("room");
+    for (int i = 0; i < 300; i++) pass(Input(), 100);
+    std::string why = g.second.empty() ? "no such file" : trying(g.first.c_str(), g.second, 120);
+    if (sensor) save("lua-" + g.first);
+    for (int i = 0; i < 1500 && why.empty(); i++) {
+      Input in;
+      const int r = rand() % 100;
+      if (r < 30) in.turn = rand() % 9 - 4; else if (r < 45) in.click = true; else if (r < 50) in.hold = true;
+      if (rand() % 100 == 0) wall = wall ? 0 : 1798680600;
+      pass(in, rand() % 200);
+      why = cmd::stopped;
+    }
+    check(why.empty(), ("the Lua app " + g.first + (sensor ? " with sensors" : " without a sensor")).c_str());
+    if (why.size()) printf("     %s\n", why.c_str());
+  }
+  auto stops = [&](const char* source, const char* with, const char* what) {
+    const std::string why = trying("naughty", source);
+    check(why.find(with) != std::string::npos, what);
+    if (why.find(with) == std::string::npos) printf("     %s\n", why.c_str());
+    pass(Input());
+  };
+  stops("function loop() while true do end end", "too long", "a Lua app that never ends is stopped");
+  save("lua-stopped");
+  stops("function loop() while true do pcall(function() while true do end end) end end", "too long", "also when it catches errors");
+  stops("function loop() local t = {} for i = 1, 1e9 do t[i] = {i} end end", "", "or eats memory");
+  check(cmd::stopped.find("memory") != std::string::npos || cmd::stopped.find("too long") != std::string::npos, "and it says so");
+  stops("local function f() return f() + 1 end function loop() f() end", "", "or calls itself for ever");
+  stops("function loop() screen.clear() end", "inside draw", "drawing at the wrong moment");
+  stops("local s = string.rep('x', 1e9)", "memory", "a text of a billion letters");
+  stops("function loop() string.find(string.rep('a', 30000), string.rep('a?', 30000) .. 'b') end", "", "a search that takes for ever");
+  stops("x = setmetatable({}, {__gc = function() while true do end end}) function draw() screen.text('fine', 10, 30) end", "", "one that does not want to go");
+  // Every function with arguments that make no sense
+  const std::string wild = R"(
+local seed = 1
+local function rnd(n) seed = (seed * 75 + 74) % 65537; return seed % n + 1 end
+local VALUES = {0, 1, -1, 5, 40, 170, 320, 1e9, -1e9, 1e300, 0/0, 1/0, -1/0, 3.7, "", "text", "#12zz34", "#ffffff", "bad", "c4 e4", "x:9", "e\u{301}\u{1F600}\n", string.rep("long ", 400), true, false, {}, {1, 2, 3}, {1, "a", {}}, {a = "red", b = 5}, {"ab.", 7, "ba"}, function() end, math.maxinteger, math.mininteger, "100", "5e3"}
+local FROM = {screen = screen, led = led, sound = sound, store = store, json = json, http = {get = http.get, post = http.post}, string = string, table = table, utf8 = utf8, math = math}
+local LIST = {}
+for m, t in pairs(FROM) do for n, f in pairs(t) do if type(f) == "function" and n ~= "rep" then LIST[#LIST + 1] = {m .. "." .. n, f} end end end
+table.sort(LIST, function(a, b) return a[1] < b[1] end)
+count, good, bad = 0, 0, {}
+local function try(some)
+  for i = 1, some do
+    local f, a = LIST[rnd(#LIST)], {}
+    local n = rnd(9) - 1
+    for k = 1, n do a[k] = VALUES[rnd(#VALUES)] end
+    count = count + 1
+    local fine, why = pcall(f[2], table.unpack(a, 1, n))
+    if fine then good = good + 1 elseif #bad < 6 then bad[#bad + 1] = f[1] .. ": " .. tostring(why) end
+  end
+end
+function loop() try(40) end
+function draw() screen.clear() try(150) end
+function command() return {count, good, bad} end
+function event(e) last = e end
+)";
+  std::string why = trying("wild", wild, 1500);
+  ask(findApp("wild"), "count");
+  printf("     %s %s\n", answer.c_str(), why.substr(0, 300).c_str());
+  check(why.empty() || why.find("memory") != std::string::npos || why.find("too long") != std::string::npos, "every function, called with nonsense");
+  openApp("room");
+  for (const char* id : {"naughty", "wild", "tea", "air", "focus", "barometer"}) check(scripts::remove(id), "removed");
+  check(scripts::all().empty() && !disk.count("/apps/air.lua") && !disk.count("/apps/air.json"), "all of it is gone");
+  plugged = false;
+  ticking = false;
 }
 static void clockTests() {
   App* c = clockApp();
@@ -740,6 +855,7 @@ int main(int argc, char** argv) {
   openApp("room");
 
   listTests();
+  luaTests(argc > 0 && getenv("REPO") ? getenv("REPO") : ".");
   clockTests();
   peeksTest(argv[0], 12);
   peeksTest(argv[0], 110);
