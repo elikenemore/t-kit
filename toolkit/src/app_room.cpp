@@ -75,7 +75,7 @@ constexpr uint16_t WATER = rgb(96, 165, 250), SKY = rgb(167, 139, 250), LEAF = r
 
 struct RoomApp : App {
   RoomApp() : App("room", "Room", "Temperature, air and pressure here", Icon::Home, WARM), chips(wire) {}
-  enum Page : uint8_t { NOW, GRAPH, DAYS, USUAL, YEAR, NEWS, COMFORT, OUTLOOK, HEIGHT, PLUGS, PAGES, OPTIONS, EDIT, WIPE } page = NOW;
+  enum Page : uint8_t { NOW, GRAPH, DAYS, USUAL, YEAR, NEWS, NIGHT, COMFORT, OUTLOOK, HEIGHT, PLUGS, PAGES, OPTIONS, EDIT, WIPE } page = NOW;
   enum Opt : uint8_t { UNITS, TEMP_FIX, HUMID_FIX, HIGH_UP, FROM_CASE, NUDGE, CLEAR, TOO_WARM, TOO_COLD, TOO_DAMP, ASLEEP };  // editDraw has a list in this order
 
   I2c wire;
@@ -176,6 +176,7 @@ struct RoomApp : App {
     switch (p) {
       case YEAR: return Y() && Y()->newest;
       case USUAL: return net::timeValid();
+      case NIGHT: return net::timeValid() && (measured() || has(HUMID) || has(CO2));
       case COMFORT: return measured() && has(HUMID);
       case OUTLOOK: case HEIGHT: return has(PRESS);
       default: return p < PAGES;
@@ -518,7 +519,7 @@ struct RoomApp : App {
         case YEAR: yearSpan = (yearSpan + 1) % 3; sfx::tick(); break;
         case NEWS: newsWeek = !newsWeek; newsAt = 0; sfx::tick(); break;
         case DAYS: case USUAL: if (!*otherUnit()) break;  // fall through
-        case NOW: case COMFORT: metric = !metric; shown = NAN; saveOptions(); sfx::tick(); break;
+        case NOW: case NIGHT: case COMFORT: metric = !metric; shown = NAN; saveOptions(); sfx::tick(); break;
         case GRAPH: span = (span + 1) % 4; sfx::tick(); break;
         case HEIGHT: zero = quick.v; lift = 0; steps.clear(); sfx::ok(); break;
         case PLUGS: openOptions(); sfx::tick(); break;
@@ -1092,6 +1093,34 @@ struct RoomApp : App {
       ui::text(g, ui::fit(g, x.more, SCREEN_W - 30), 20, y + 13, col::dim);
     }
   }
+  static int secondsToday() {
+    const time_t now = time(nullptr);
+    struct tm m;
+    localtime_r(&now, &m);
+    return m.tm_hour * 3600 + m.tm_min * 60 + m.tm_sec;
+  }
+  void nightDraw(TFT_eSprite& g) {
+    static Night n;
+    static uint32_t at = 0;
+    if (at != (millis() / 3000 | 1) + demo * 1000000u) { at = (millis() / 3000 | 1) + demo * 1000000u; n = night(L()->day, secondsToday()); }
+    if (!n.known) { ui::message(g, "Nothing to say yet", "Leave it on beside your bed.\nIt says how the air was.", color); return; }
+    const uint16_t c = n.score >= 85 ? col::good : n.score >= 60 ? col::warn : col::bad;
+    ui::gauge(g, 58, 86, 48, 8, n.score / 100.0f, c, String(n.score), "of 100");
+    const int x = 120;
+    ui::text(g, n.head, x, 28, c, 2);
+    ui::text(g, n.soFar ? "so far" : clockTime(n.to, Day::S), SCREEN_W - 10, 29, col::dim, 1, ui::R);
+    if (!n.soFar) ui::text(g, "until", SCREEN_W - 14 - ui::textW(g, clockTime(n.to, Day::S)), 29, col::dim, 1, ui::R);
+    int y = 50;
+    for (Ch k : {TEMP, HUMID, CO2}) {
+      if (!n.word[k]) continue;
+      const Range& r = n.r[k];
+      auto brief = [&](float v) { return String(lroundf(conv(k, v))); };
+      ui::text(g, k == CO2 ? "up to " + brief(r.hi) + " ppm" : brief(r.lo) + " to " + brief(r.hi) + (k == HUMID ? "%" : " " + String(unit(k))), x, y, col::text);
+      ui::text(g, n.word[k], SCREEN_W - 10, y, n.mood[k] == FINE ? col::good : moodColor(n.mood[k]), 1, ui::R);
+      y += 20;
+    }
+    ui::text(g, n.advice, x, 118, col::dim);
+  }
   void outlookDraw(TFT_eSprite& g) {
     const Weather& w = weatherNow();
     const float level = sea(), p = isnan(level) ? val[PRESS] : level;
@@ -1218,7 +1247,7 @@ struct RoomApp : App {
   }
 
   void draw(TFT_eSprite& g) override {
-    static const char* const T[] = {"Room", "Room history", "Day by day", "", "", "What stands out", "Comfort", "Weather outlook", "Height", "Sensors plugged in", "", "Adjust", "Adjust", "Start again"};
+    static const char* const T[] = {"Room", "Room history", "Day by day", "", "", "What stands out", "Last night", "Comfort", "Weather outlook", "Height", "Sensors plugged in", "", "Adjust", "Adjust", "Start again"};
     ui::header(g, page == DAYS || page == USUAL ? String(nameOf(what)) + ", " + unit(what) : page == YEAR ? nameOf(what) : page == NEWS ? newsWeek ? "The last 7 days" : "The last 24 hours" : T[page], color);
     if (!L()) { ui::message(g, "Not enough memory", "Try Settings, Restart.", col::bad); ui::footer(g, "", ""); return; }
     const char* units = metric ? "Show F" : "Show C";
@@ -1235,6 +1264,7 @@ struct RoomApp : App {
       case USUAL: usualDraw(g); ui::footer(g, "Pages", otherUnit(), "Back", "Next one"); break;
       case YEAR: yearDraw(g); ui::footer(g, "Pages", yearName((yearSpan + 1) % 3), "Back", "Next one"); break;
       case NEWS: newsDraw(g); ui::footer(g, "Pages", newsWeek ? "24 hours" : "7 days", "Back", "Adjust"); break;
+      case NIGHT: nightDraw(g); ui::footer(g, "Pages", units, "Back", "Adjust"); break;
       case COMFORT: comfortDraw(g); ui::footer(g, "Pages", units, "Back", "Adjust"); break;
       case OUTLOOK: outlookDraw(g); ui::footer(g, "Pages", "", "Back", "Adjust"); break;
       case HEIGHT: heightDraw(g); ui::footer(g, "Pages", "Zero here", "Back", "Adjust"); break;
@@ -1249,7 +1279,7 @@ struct RoomApp : App {
 
   // ---------------------------------------------------------------- commands
   const char* help() override {
-    return "now | history <temp|humidity|pressure|co2|light|inside> <hours, 1 to 168> | sensors | units <c|f> | correct <temp|humidity> <real value now, in C or %, or off> | height <metres above the sea|off> | warn <warm|cold|damp> <C, or %, or off> | asleep <on|off> | zero | stream <seconds|off> | days <what> | page <1-10> | facts <day|week> | year <what> | clear yes";
+    return "now | history <temp|humidity|pressure|co2|light|inside> <hours, 1 to 168> | sensors | units <c|f> | correct <temp|humidity> <real value now, in C or %, or off> | height <metres above the sea|off> | warn <warm|cold|damp> <C, or %, or off> | asleep <on|off> | zero | stream <seconds|off> | days <what> | page <1-11> | night | facts <day|week> | year <what> | clear yes";
   }
   static void put(JsonDocument& d, const char* k, float v, int digits) { if (!isnan(v)) d[k] = serialized(String(v, digits)); }
   void nowJson(JsonDocument& d) {  // always in C, %, hPa, ppm and lux. What nobody measures is left out
@@ -1428,11 +1458,27 @@ struct RoomApp : App {
       d["every"] = stream;
     } else if (verb == "page") {
       const int n = args.toInt();
-      if (n < 1 || n > PAGES) { cmd::error("page 1 now, 2 history, 3 days, 4 a usual day, 5 year, 6 what stands out, 7 comfort, 8 outlook, 9 height, 10 sensors"); return true; }
+      if (n < 1 || n > PAGES) { cmd::error("page 1 now, 2 history, 3 days, 4 a usual day, 5 year, 6 what stands out, 7 last night, 8 comfort, 9 outlook, 10 height, 11 sensors"); return true; }
       if (!isOpen(this)) { cmd::error("open room first"); return true; }
       if (!can((Page)(n - 1))) { cmd::error("no sensor for that page is plugged in, or the clock is not set"); return true; }
       page = (Page)(n - 1);
       d["ok"] = true;
+    } else if (verb == "night") {
+      if (!net::timeValid()) { cmd::error("the clock is not set yet"); return true; }
+      const Night n = night(log->day, secondsToday());
+      if (!n.known) { cmd::error("nothing was measured last night"); return true; }
+      d["score"] = n.score;
+      d["what"] = n.head;
+      d["advice"] = n.advice;
+      d["from"] = (long)(time(nullptr) - n.from * Day::S);
+      d["to"] = (long)(time(nullptr) - n.to * Day::S);
+      if (n.soFar) d["soFar"] = true;
+      for (Ch k : {TEMP, HUMID, CO2}) {
+        if (!n.word[k]) continue;
+        JsonObject o = d[idOf(k)].to<JsonObject>();
+        o["low"] = serialized(String(n.r[k].lo, 1)), o["high"] = serialized(String(n.r[k].hi, 1)), o["mean"] = serialized(String(n.r[k].mean, 1));
+        o["what"] = n.word[k];
+      }
     } else if (verb == "clear") {
       if (args != "yes") { cmd::error("clear yes: forgets the whole history"); return true; }
       wipe();
@@ -1445,7 +1491,7 @@ struct RoomApp : App {
   // ---------------------------------------------------------------- invented data for pictures. The real history goes on afterwards
   struct Kept { float val[CHANNELS], shown, zero, lift, metres, humidFix, tempFix; bool metric, guess; Ch what; int span; } kept;
   bool demoPage(int n) {
-    constexpr int MAX = 21;
+    constexpr int MAX = 22;
     if (n < 1 || n > MAX) { cmd::error("demo 1 to " + String(MAX)); return true; }
     if (demo) endDemo();
     fakeLog = (Log*)heap_caps_malloc(sizeof(Log), MALLOC_CAP_SPIRAM);
@@ -1490,7 +1536,7 @@ struct RoomApp : App {
     span = n == 4 ? 3 : 2;
     steps.clear();
     lift = zero = NAN;
-    static const Page P[] = {NOW, NOW, GRAPH, GRAPH, COMFORT, OUTLOOK, HEIGHT, PLUGS, PLUGS, OPTIONS, EDIT, NOW, OUTLOOK, EDIT, DAYS, NEWS, NEWS, YEAR, YEAR, USUAL, USUAL};
+    static const Page P[] = {NOW, NOW, GRAPH, GRAPH, COMFORT, OUTLOOK, HEIGHT, PLUGS, PLUGS, OPTIONS, EDIT, NOW, OUTLOOK, EDIT, DAYS, NEWS, NEWS, YEAR, YEAR, USUAL, USUAL, NIGHT};
     page = P[n - 1];
     newsAt = 0;
     newsWeek = n == 17;

@@ -559,6 +559,64 @@ struct UsualDay {
 // Is that something to talk about? least: smaller differences never are
 inline bool strange(const Usual& u, float now, float least) { return u.days >= 3 && fabsf(now - u.mean) > fmaxf(least, 2 * u.spread); }
 
+// ================================================================ last night
+// From the dark hours when there is a light sensor, else from 10 PM to 7 AM. It is about the air, and says nothing about anybody's sleep
+struct Night {
+  int from = -1, to = -1;    // steps ago
+  bool known = false, soFar = false;
+  int score = 0;             // 100: all of it was good the whole night
+  Range r[CHANNELS];
+  Mood mood[CHANNELS] = {};
+  const char* word[CHANNELS] = {};
+  const char* head = "";
+  const char* advice = "";
+};
+// today: seconds since midnight
+template <class T>
+Night night(const T& t, int today) {
+  Night n;
+  n.from = (today + 2 * 3600) / T::S, n.to = today > 7 * 3600 ? (today - 7 * 3600) / T::S : 0;
+  n.soFar = today < 5 * 3600;
+  int start = -1, last = 0, best = 0;
+  const int early = (today + 5 * 3600) / T::S, late = today > 11 * 3600 ? (today - 11 * 3600) / T::S : 0;
+  for (int a = early < T::N ? early : T::N - 1; a >= late; a--) {  // the longest dark time between 7 PM and 11 AM. A few minutes of light in it do not matter
+    const float x = t.at(LIGHT, a);
+    if (isnan(x) || x >= 5) { if (start >= 0 && last - a > 900 / T::S) start = -1; continue; }
+    if (start < 0) start = a;
+    last = a;
+    if (start - last > best) best = start - last, n.from = start, n.to = last;
+  }
+  if (best && best < 3 * 3600 / T::S) n.from = (today + 2 * 3600) / T::S, n.to = today > 7 * 3600 ? (today - 7 * 3600) / T::S : 0;
+  if (n.from >= T::N) n.from = T::N - 1;
+  if (n.from - n.to < 3600 / T::S) return n;
+  struct Zone { float lo, hi, least, most; };  // good from lo to hi, bad below least and above most
+  static const Zone Z[] = {{15.5f, 20.5f, 14, 23.5f}, {35, 60, 27, 68}, {0, 0, 0, 0}, {0, 1000, 0, 1500}};
+  static const char* const WORD[][5] = {{"Too cold", "A bit cold", "Good", "A bit warm", "Too warm"}, {"Too dry", "A bit dry", "Good", "A bit damp", "Too damp"}, {}, {"", "", "Fresh", "A bit stuffy", "Stuffy"}};
+  static const char* const HELP[][2] = {{"A bit warmer is better", "Cooler is better to sleep in"}, {"Wet laundry in there helps", "Air the room before bed"}, {}, {"", "Leave a door or window ajar"}};
+  float lost = 0, worst = 4;
+  n.advice = "Keep it like that";
+  for (Ch c : {TEMP, HUMID, CO2}) {
+    n.r[c] = range(t, c, n.from + 1, n.to);
+    if (n.r[c].n < 1800 / T::S) continue;
+    int part[5] = {};
+    for (int a = n.to; a <= n.from; a++) {
+      const float x = t.at(c, a);
+      if (!isnan(x)) part[x < Z[c].least ? 0 : x < Z[c].lo ? 1 : x <= Z[c].hi ? 2 : x <= Z[c].most ? 3 : 4]++;
+    }
+    n.known = true;
+    const float all = n.r[c].n, bad = (part[0] + part[4]) / all, note = (part[1] + part[3]) / all, minus = 55 * bad + 25 * note;
+    n.mood[c] = bad > 0.25f ? BAD : bad + note > 0.33f ? NOTE : FINE;
+    const bool high = part[3] + part[4] > part[0] + part[1];
+    n.word[c] = WORD[c][n.mood[c] == FINE ? 2 : n.mood[c] == BAD ? high ? 4 : 0 : high ? 3 : 1];
+    lost += minus;
+    if (minus > worst) worst = minus, n.advice = HELP[c][high];
+  }
+  n.r[LIGHT] = range(t, LIGHT, n.from + 1, n.to);
+  n.score = lost > 100 ? 0 : (int)(100 - lost + 0.5f);
+  n.head = n.score >= 85 ? "Good air" : n.score >= 60 ? "Fair air" : "Poor air";
+  return n;
+}
+
 // ================================================================ is it dark here
 struct Dusk {
   bool dark = false;

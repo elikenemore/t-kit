@@ -353,6 +353,22 @@ int main() {
       int n = 0;
       for (int i = 0; i < 96; i++) n += u.before[i].n;
       check(!n, "nothing from times that nobody knows"); } }
+  puts("-- last night");
+  { auto d = std::make_unique<Day>(); const int now = 9 * 3600;  // 9 AM
+    auto fill = [&](std::function<void(float, float*)> f) { d->clear(86400 * 3); for (int a = 0; a < Day::N; a++) { float x[CHANNELS]; for (float& v : x) v = NAN; f(fmodf(9 - a * Day::S / 3600.0f + 48, 24), x); for (int c = 0; c < CHANNELS; c++) d->v[c][Day::N - 1 - a] = pack((Ch)c, x[c]); } };
+    fill([](float, float* x) { x[TEMP] = 18, x[HUMID] = 50, x[CO2] = 700; });
+    Night n = night(*d, now);
+    check(n.known && n.score == 100 && !n.soFar && near(n.from * Day::S / 3600.0, 11, 0.05) && near(n.to * Day::S / 3600.0, 2, 0.05) && !strcmp(n.advice, "Keep it like that"), "a good night, from 10 PM to 7 AM");
+    fill([](float h, float* x) { x[TEMP] = 18; x[CO2] = h > 12 ? 900 : 900 + h * 200; });
+    n = night(*d, now);
+    check(n.score < 75 && n.mood[CO2] == BAD && !strcmp(n.advice, "Leave a door or window ajar") && !n.word[HUMID], "it got stuffy after midnight");
+    fill([](float h, float* x) { x[TEMP] = h > 3 && h < 12 ? 25 : 19; x[LIGHT] = h >= 23.5f || h < 6 ? (h > 2 && h < 2.1f ? 40 : 0) : 120; });
+    n = night(*d, now);
+    check(near(n.from * Day::S / 3600.0, 9.5, 0.1) && near(n.to * Day::S / 3600.0, 3, 0.1) && n.mood[TEMP] == BAD && !strcmp(n.word[TEMP], "Too warm"), "with a light sensor: the dark hours, although somebody got up");
+    n = night(*d, 1 * 3600);
+    check(n.soFar && n.to == 0, "at 1 AM: so far");
+    d->clear(86400 * 3);
+    check(!night(*d, now).known && !night(*d, 0).known && !night(*d, 86399).known, "nothing measured: nothing to say"); }
   puts("-- what it means");
   check(near(dewPoint(20, 50), 9.26, 0.05) && near(dewPoint(25, 100), 25, 0.05), "dew point");
   check(near(waterGrams(20, 50), 8.65, 0.08), "water in the air");

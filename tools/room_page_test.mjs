@@ -55,6 +55,8 @@ const shot = (p, n, full = true) => p.screenshot({ path: path.join(out, n + '.pn
   check(p.seen.filter(l => l.startsWith('room history')).length === 12 && p.seen.filter(l => l.startsWith('room year')).length === 6, 'asks for a day, a week and a year of each value')
   await p.waitForTimeout(5500)
   check(p.seen.includes('ping'), 'stays in touch')
+  const nt = await p.locator('#facts li').first().innerText()
+  check(/^(Last night|Tonight so far)\n(Good|Fair|Poor) air, \d+ of 100, from \d+:\d\d [AP]M to \d+:\d\d [AP]M: \d+ to \d+ °F, \d+ to \d+%\. [A-Z]/.test(nt), 'last night: ' + nt.replace('\n', ' '))
   const cards = await p.locator('#charts .card h3').allInnerTexts()
   check(cards.join() === 'Temperature,Humidity,Air pressure,Inside the case,Battery', 'a graph for everything that is measured: ' + cards)
   const r = await p.evaluate(() => { const l = log.points('tempC', Date.now() - DAY, Date.now()); return { n: l.length, live: log.live.length, t: now.tempC, first: l[0].v, lo: Math.min(...l.map(x => x.v)), hi: Math.max(...l.map(x => x.v)), seaming: Math.max(...l.slice(1).map((x, i) => x.t - l[i].t)) } })

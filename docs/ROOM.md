@@ -41,6 +41,7 @@ When two sensors measure the same thing, the more exact one is shown.
 | **A usual day** | From midnight to midnight: the band is what the last six days had at that time, the line in it is their mean, and the white line is today. It needs the clock to be set |
 | **30 days, 90 days, a year** | One column for every day, from its lowest to its highest, with the mean as a line. It needs the clock to be set |
 | **The last 24 hours** | What stood out, in words: how long it was stuffy, damp or dry, when somebody aired, whether it is warmer than usual at this time, how long it was dark. Click for the last 7 days |
+| **Last night** | How the air was while it was dark, or from 10 PM to 7 AM without a light sensor: temperature, humidity and CO2, a score out of 100, and what would make it better. It is about the air, not about your sleep |
 | **Comfort** | Where you are between too cold, too hot, too dry and too damp, and where you came from in the last six hours |
 | **Weather outlook** | What the air pressure of the last three hours usually means. A hint, not a forecast |
 | **Height** | Press where you start, then climb: feet or metres, and floors |

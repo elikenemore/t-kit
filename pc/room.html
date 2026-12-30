@@ -277,6 +277,12 @@ function hourly(log, key, to, days) {
   while (rows.length > 1 && rows[rows.length - 1].v.every(v => v == null)) rows.pop()
   return { rows, usual: usual.map(u => u[1] > 2 ? u[0] : null) }  // three days make it usual
 }
+// The answer to "room night", in words
+function nightWords(n, f) {
+  const r = (o, k) => o ? `${num(shown(k, o.low, f), 0)} to ${num(shown(k, o.high, f), 0)}${k.unit === '%' ? '%' : ' ' + unitOf(k, f)}` : '', at = t => new Date(t * 1000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+  const l = [r(n.temp, KINDS[0]), r(n.humidity, KINDS[1]), n.co2 ? `CO2 up to ${num(n.co2.high, 0)} ppm` : ''].filter(Boolean).join(', ')
+  return { name: n.soFar ? 'Tonight so far' : 'Last night', text: `${n.what}, ${n.score} of 100, from ${at(n.from)} to ${at(n.to)}: ${l}. ${n.advice}.` }
+}
 const hourName = h => `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`
 // Apps: what the T-Embed takes as the name of one, the same rules as in toolkit/src/scripts.cpp. The names of its own apps only it knows
 const TAKEN = new Set('ping help info shot shotd home restart sleep apps open key say beep light time type wifi link set i2c files file script ask answer'.split(' '))
@@ -474,7 +480,7 @@ const $ = s => document.querySelector(s), el = (tag, text, cls) => { const e = d
 const NS = 'http://www.w3.org/2000/svg', sv = (tag, at, text) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); if (text != null) e.textContent = text; return e }
 const RANGES = [['5 min', 5 * MIN], ['1 hour', HOUR], ['6 hours', 6 * HOUR], ['24 hours', DAY], ['7 days', 7 * DAY], ['30 days', 30 * DAY], ['1 year', 365 * DAY]]
 const store = { get(k) { try { return JSON.parse(localStorage.getItem('tkit-room-' + k)) } catch { return null } }, set(k, v) { try { localStorage.setItem('tkit-room-' + k, JSON.stringify(v)); return true } catch { return false } } }
-let log = new Log(), usb = null, now = null, nowAt = 0, range = store.get('range') ?? DAY, f = store.get('f') ?? /US|LR|MM/.test(navigator.language), end = 0, invented = false, table = false, compare = false, hover = null, timers = [], unkept = false, batt = null
+let log = new Log(), usb = null, now = null, nowAt = 0, range = store.get('range') ?? DAY, f = store.get('f') ?? /US|LR|MM/.test(navigator.language), end = 0, invented = false, table = false, compare = false, hover = null, timers = [], unkept = false, batt = null, lastNight = null
 if (!RANGES.some(r => r[1] === range)) range = DAY
 
 const setState = (text, cls = '') => { $('#state').className = cls; $('#state span').textContent = text }
@@ -531,7 +537,7 @@ async function history() {
   draw()
   keep()
 }
-async function battery() { const r = await usb?.ask('battery status'); batt = r && !r.error && typeof r.percent === 'number' ? { ...r, at: Date.now() } : null }
+async function battery() { const r = await usb?.ask('battery status'); batt = r && !r.error && typeof r.percent === 'number' ? { ...r, at: Date.now() } : null; const n = await usb?.ask('room night'); lastNight = n && typeof n.score === 'number' ? n : null }
 function heard(d) {
   if (d.event !== 'room') return
   if (d.warning) return tell(`${KINDS.find(k => k.ask === d.warning)?.name || 'A value'} is past the limit you set on the T-Embed.`, true)
@@ -715,7 +721,7 @@ function paint() {
     if (k.key === 'battery' && !end) o.sum.append(...batteryMore(now?.battery_ || batt))
   }
   hours24()
-  $('#facts').replaceChildren(...facts(log, from, to, fresh ? now : null, f).map(x => { const l = el('li'); l.append(el('b', x.name), x.text); return l }))
+  $('#facts').replaceChildren(...[...(usb && !end && range >= HOUR && lastNight ? [nightWords(lastNight, f)] : []), ...facts(log, from, to, fresh ? now : null, f)].map(x => { const l = el('li'); l.append(el('b', x.name), x.text); return l }))
   const old = log.oldest()
   $('#foot').textContent = invented ? 'These readings are invented. Connect a T-Embed to see real ones.' : (end ? 'From a saved table. ' : 'This browser keeps what it saw here for a year, and sends nothing anywhere. ') + (isFinite(old) ? `The oldest value is from ${new Date(old).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}.` : '')
   if (table) list(from, to)
