@@ -7,7 +7,7 @@
 #include "apps.h"
 #include "core_internal.h"
 
-namespace cable {
+namespace cabled {
 bool isNumber(const String& s) {
   for (char c : s) if (!isdigit((uint8_t)c)) return false;
   return s.length();
@@ -174,4 +174,4 @@ void takeBack() {
     if (!isWhole(k, from) || !LittleFS.rename(from.c_str(), to.c_str())) LittleFS.remove(from);
   }
 }
-}  // namespace cable
+}  // namespace cabled

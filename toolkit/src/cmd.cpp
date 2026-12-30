@@ -13,7 +13,7 @@ namespace cmd {
 static std::vector<Client*> clients;
 static Client* asker = nullptr;
 static Client* wired = nullptr;  // the computer on the USB cable
-using cable::isNumber;
+using cabled::isNumber;
 
 void add(Client* c) { clients.push_back(c); }
 void remove(Client* c) {
@@ -202,7 +202,7 @@ static void listFiles(JsonObject o, const String& dir) {
   }
 }
 static void fileCommand(const String& args) {
-  if (args == "restore" || args.startsWith("restore ")) return asker == wired ? cable::restore(args.substring(8)) : error(ONLY_USB);
+  if (args == "restore" || args.startsWith("restore ")) return asker == wired ? cabled::restore(args.substring(8)) : error(ONLY_USB);
   int a = args.indexOf(' '), b = args.indexOf(' ', a + 1);
   String what = args.substring(0, a), path = args.substring(a + 1, b < 0 ? args.length() : b).c_str(), rest = b < 0 ? String() : args.substring(b + 1);
   // c_str(): for the files a zero byte ends the name, so it has to end it here too
@@ -223,7 +223,7 @@ static void fileCommand(const String& args) {
     size_t at = rest.toInt(), n = 0;
     static uint8_t buf[3072];
     if (!isNumber(c < 0 ? rest : rest.substring(0, c))) return error("file write </path> <offset> <base64>");  // without this it would start the file again
-    if (!cable::from64(c < 0 ? String() : rest.substring(c + 1), buf, sizeof buf, n)) return error("that is not base64");
+    if (!cabled::from64(c < 0 ? String() : rest.substring(c + 1), buf, sizeof buf, n)) return error("that is not base64");
     if (LittleFS.totalBytes() - LittleFS.usedBytes() < n + 65536) return error("the storage is full");
     if (at) {  // look first: opening it to write would make an empty file
       File old = LittleFS.exists(path) ? LittleFS.open(path, "r") : File();
@@ -405,7 +405,7 @@ static void handle(String line) {
     return reply(d);
   }
   if (verb == "file") return fileCommand(args);
-  if (verb == "update") return asker == wired ? cable::update(args) : error(ONLY_USB);  // not from the phone, a script or Bluetooth
+  if (verb == "update") return asker == wired ? cabled::update(args) : error(ONLY_USB);  // not from the phone, a script or Bluetooth
   if (verb == "script") {
     int s2 = args.indexOf(' ');
     String what = args.substring(0, s2), rest = s2 < 0 ? String() : args.substring(s2 + 1);
@@ -494,7 +494,7 @@ struct UsbClient : cmd::Client {
 void usbPoll() {
   static bool added = false;
   if (!added) { added = true; cmd::add(&usbClient); cmd::wired = &usbClient; }
-  cable::poll();
+  cabled::poll();
   // A message that fills the last 64-byte USB packet is only delivered once an empty packet follows it.
   static uint32_t flushedAt = 0;
   if (usbClient.here() && millis() - flushedAt >= 20) {

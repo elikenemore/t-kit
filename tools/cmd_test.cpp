@@ -665,7 +665,7 @@ static bool sendAll(const std::string& s, size_t from = 0, size_t to = SIZE_MAX)
 static void updateTests() {
   const std::string s = image(900001), t = image(300000, 5);
   power.ok = power.usb = true, power.percent = 80;
-  const auto idle = [] { return cable::updating() == -1 && !Update.isRunning(); };
+  const auto idle = [] { return cabled::updating() == -1 && !Update.isRunning(); };
   // who may, and when
   Talk page;
   cmd::add(&page);
@@ -716,7 +716,7 @@ static void updateTests() {
   // one that goes well, with everything that can happen on the way
   const int before = restarts, shut = closed;
   expect(beginLine(s), ">{\"size\":0");
-  check(cable::updating() == 0, "0 percent");
+  check(cabled::updating() == 0, "0 percent");
   expect(pieceLine(s, 2880), ERR + "next piece starts at 0");
   expect(pieceLine(s, 0), sizeIs(2880));
   expect(pieceLine(s, 0), sizeIs(2880));  // the answer got lost
@@ -730,15 +730,15 @@ static void updateTests() {
   expect("file restore room.bin", ERR + "an update is running");
   expect("update end", ERR + "next piece starts at 2880");
   check(sendAll(s, 2880, 450000), "half of it arrived");
-  check(cable::updating() == 50, "50 percent, it says " + std::to_string(cable::updating()));
+  check(cabled::updating() == 50, "50 percent, it says " + std::to_string(cabled::updating()));
   expect("ping", OK);
   ms += 29000;
   expect("info", ">{");
-  check(cable::updating() == 50, "29 seconds of silence are not too long");
+  check(cabled::updating() == 50, "29 seconds of silence are not too long");
   check(sendAll(s, 452160), "the rest");
   expect(pieceLine(s, 900001 - 900001 % 2880), sizeIs(900001));
   expect("update 900001 QUJD", ERR + "that is more than");
-  check(cable::updating() == 100 && Update.boot.empty(), "100 percent, and the old version is still the one that would start");
+  check(cabled::updating() == 100 && Update.boot.empty(), "100 percent, and the old version is still the one that would start");
   usbOut.clear();
   send("update end\n");
   check(off && answers() == std::vector<std::string>{OK} && restarts == before + 1 && closed == shut + 1, "at the end it answers, closes the apps and restarts");
@@ -758,7 +758,7 @@ static void updateTests() {
   expect(loud, ">{\"size\":0");
   sendAll(t, 0, 100000);
   expect(beginLine(s), ">{\"size\":0");  // the page was opened again
-  check(cable::updating() == 0, "a new one begins at 0");
+  check(cabled::updating() == 0, "a new one begins at 0");
   check(sendAll(s, 0, 30000), "and goes on");
   ms += 30100;
   usbPoll();
@@ -816,11 +816,11 @@ static void restoreTests() {
   check(disk["/clock.json"] == "{\"face\":0}" && disk["/clock.json.back"] == clock, "until the restart the old file stays");
   put("/room.bin", "what the app saved while it closed");
   upload("/light.json.new", "{\"fx\":7}");  // never asked for
-  cable::takeBack();
+  cabled::takeBack();
   check(disk["/clock.json"] == clock && disk["/room.bin"] == room && disk["/light.json"] == "{\"fx\":3}" && !left(), "the next start takes them");
   put("/clock.json.back", "{\"face\":");
   put("/room.bin.back", broken);
-  cable::takeBack();
+  cabled::takeBack();
   check(disk["/clock.json"] == clock && disk["/room.bin"] == room && !left(), "and looks at them once more");
   drop("/clock.json"), drop("/light.json");
 }

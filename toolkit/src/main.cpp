@@ -54,7 +54,7 @@ static void bootScreen(float part) {
 void setup() {
   const bool good = peekBoot();
   coreBegin();
-  cable::takeBack();
+  cabled::takeBack();
   shelve(SIGNALS, {rfApp(), sensorsApp(), wifiApp(), bleApp(), irApp(), nfcApp()});
   shelve(CONNECT, {guestApp(), extenderApp(), claudeApp(), linkApp(), smartApp(), createApp(), knobApp()});
   shelve(TOOLS, {roomApp(), soundApp(), clockApp(), batteryApp(), settingsApp()});
@@ -112,7 +112,7 @@ void loop() {
     return;
   }
   static int drawn = -1;
-  const int part = cable::updating();
+  const int part = cabled::updating();
   if (part < 0) drawn = -1;
   else {  // the same over the cable. Each picture takes the time of a piece, so there is only one for each percent
     noteActivity();
