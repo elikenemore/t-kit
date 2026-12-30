@@ -214,8 +214,15 @@ int List::handle(const Input& in) {
   int n = items.size();
   if (!n) return -1;
   if (in.turn) {
+    // In a long list a knob that spins on goes faster and faster. One slow click is always one row
+    const uint32_t t = millis();
+    if (n < 20 || t - turnAt_ > 90 || (run_ > 0) != (in.turn > 0)) run_ = 0;
+    run_ = constrain(run_ + in.turn, -40, 40);
+    turnAt_ = t;
+    const int far = abs(run_), by = far < 6 ? 1 : far < 14 ? 2 : far < 24 ? 4 : max(4, n / 40);
+    if (by > 1) quickAt_ = t ? t : 1;
     int was = sel;
-    sel = constrain(sel + in.turn, 0, n - 1);
+    sel = constrain(sel + in.turn * by, 0, n - 1);
     if (sel != was) sfx::tick();
   }
   return in.click ? sel : -1;
@@ -255,6 +262,13 @@ void List::draw(TFT_eSprite& g, uint16_t accent, int y, int h) {
     g.fillRoundRect(SCREEN_W - 7, y, 3, h, 1, col::panel);
     g.fillRoundRect(SCREEN_W - 7, y + (h - th) * top_ / (n - rows), 3, th, 1, accent);
   }
+  if (quickAt_ && millis() - quickAt_ < 700) {  // where you are, while the rows fly past
+    const String s = String(sel + 1) + " of " + String(n);
+    const int bw = textW(g, s) + 20, by = y + h / 2 - 12;
+    g.fillRoundRect((SCREEN_W - bw) / 2, by, bw, 24, 7, col::panel2);
+    g.drawRoundRect((SCREEN_W - bw) / 2, by, bw, 24, 7, accent);
+    text(g, s, SCREEN_W / 2, by + 4, col::text, 1, C);
+  } else quickAt_ = 0;
 }
 
 TextEntry* TextEntry::live_ = nullptr;

@@ -139,7 +139,8 @@ class List {
   int handle(const Input& in);
   void draw(TFT_eSprite& g, uint16_t accent, int y = TOP, int h = BOTTOM - TOP);
  private:
-  int top_ = 0;
+  int top_ = 0, run_ = 0;                // run_: clicks in one go, + is down
+  uint32_t turnAt_ = 0, quickAt_ = 0;
 };
 
 // Type text with the knob. Call handle() first in loop() and draw() last while active().

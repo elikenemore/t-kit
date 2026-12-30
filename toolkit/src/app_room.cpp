@@ -107,6 +107,7 @@ struct RoomApp : App {
   std::vector<uint8_t> optIds;
   Opt editing = UNITS;
   float editV = 0;
+  uint32_t editAt = 0;     // the last turn of the knob there
   int stream = 0;         // seconds, 0 = off
   int demo = 0;
   uint32_t demoAt = 0;
@@ -529,7 +530,13 @@ struct RoomApp : App {
       return;
     }
     // EDIT
-    if (in.turn) { editV += in.turn * editStep(); clampEdit(); sfx::tick(); }
+    if (in.turn) {
+      const bool fast = editing == HIGH_UP && millis() - editAt < 70;  // spin it to climb a mountain
+      editAt = millis();
+      editV += in.turn * editStep() * (fast ? 5 : 1);
+      clampEdit();
+      sfx::tick();
+    }
     if (in.back) { sfx::tick(); openOptions(); }
     else if (in.hold) { forgetEdit(); sfx::ok(); openOptions(); }
     else if (in.click) { keepEdit(); sfx::ok(); openOptions(); }

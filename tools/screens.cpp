@@ -225,6 +225,36 @@ static int clockWoke(uint32_t at, uint32_t slept) {
   if (slept == 60) return !(says("\"left\":239") && says("\"running\":true") && says("[2000,5000]") && says("\"ms\":719") && !rang);
   return !(rang && says("\"ms\":3129"));
 }
+static void listTests() {
+  ui::List l;
+  for (int i = 0; i < 300; i++) l.add("Song number " + String(i + 1), String(i % 5 + 2) + ":" + String(i % 50 + 10));
+  Input in;
+  in.turn = 1;
+  for (int i = 0; i < 12; i++) { ms += 200; l.handle(in); }
+  check(l.sel == 12, "slowly, one click is one row");
+  int clicks = 0;
+  for (; l.sel < 299 && clicks < 300; clicks++) { ms += 40; l.handle(in); }
+  check(clicks > 30 && clicks < 75, "a knob that spins gets through 300 rows quickly");
+  printf("     %d clicks\n", clicks);
+  in.turn = -1;
+  ms += 40;
+  l.handle(in);
+  check(l.sel == 298, "back by one: exactly one");
+  for (int i = 0; i < 20; i++) { ms += 40; l.handle(in); }
+  canvas.fillSprite(col::bg);
+  ui::header(canvas, "A long list", col::good);
+  l.draw(canvas, col::good);
+  save("list-spinning");
+  ms += 1000;
+  const int at = l.sel;
+  l.handle(in);
+  check(l.sel == at - 1, "after a rest it is slow again");
+  ui::List s;
+  for (int i = 0; i < 12; i++) s.add("Row");
+  in.turn = 1;
+  for (int i = 0; i < 9; i++) { ms += 20; s.handle(in); }
+  check(s.sel == 9, "a short list never jumps");
+}
 static void clockTests() {
   App* c = clockApp();
   settings.ssid = "Home";
@@ -708,6 +738,7 @@ int main(int argc, char** argv) {
   check(answer.find("\"id\":\"room\"") < answer.find("\"id\":\"battery\"") && answer.find("\"ma\":90") != std::string::npos, "it knows which app took how much");
   openApp("room");
 
+  listTests();
   clockTests();
   peeksTest(argv[0], 12);
   peeksTest(argv[0], 110);
