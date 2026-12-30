@@ -710,6 +710,14 @@ static void updateTests() {
   power.percent = 80, otaTrial = true;
   expect(beginLine(s), ERR + "it started a moment ago");
   otaTrial = false;
+  ask("home"), ask("room listen on");
+  for (int i = 0; i < 400 && !fakeMic.on; i++) pass(50);
+  check(fakeMic.on && mic::borrowed(), "Room listens right now");
+  expect(beginLine(s), ">{\"size\":0");
+  check(!fakeMic.on, "- and the microphone does not stay on while a new version comes");
+  ask("update stop"), pass(50);
+  ask("room listen off");
+  check(!fakeMic.on && !fakeMic.wrong, "nobody switches it off twice");
 
   // files that are something else
   for (int kind = 0; kind < 5; kind++) {
@@ -838,6 +846,10 @@ static void restoreTests() {
     restarts--;
   }
   upload("/clock.json.new", clock);
+  otaTrial = true;
+  expect("file restore clock.json", ERR + "it started a moment ago");
+  check(restarts == before, "no restart while a new version is on trial: the old one would come back");
+  otaTrial = false;
   upload("/room.bin.new", room);
   usbOut.clear();
   send("file restore room.bin clock.json room.bin\n");

@@ -50,6 +50,12 @@ static bool isMd5(const String& s) {
   for (char c : s) if (!isxdigit((uint8_t)c)) return false;
   return s.length() == 32;
 }
+// The version that runs came a moment ago and may still go back by itself: a restart now would bring the old one, and it is all there is to go back to
+static bool onTrial() {
+  esp_ota_img_states_t state;
+  return esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK && state == ESP_OTA_IMG_PENDING_VERIFY;
+}
+static const char* const TRIAL = "it started a moment ago and still tries out the version it has. Wait 20 seconds";
 static void begin(const String& args) {
   const int sp = args.indexOf(' ');
   const String size = sp < 0 ? args : args.substring(0, sp);
@@ -59,9 +65,7 @@ static void begin(const String& args) {
   drop();  // it begins again: the page was opened anew, or the answer got lost
   if (remote::updating() >= 0 || Update.isRunning()) return cmd::error("another update is running already");
   if (power.ok && !power.usb && power.percent < 20) return cmd::error("the battery is too low, charge it to 20% first");
-  esp_ota_img_states_t state;
-  if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK && state == ESP_OTA_IMG_PENDING_VERIFY)
-    return cmd::error("it started a moment ago and still tries out the version it has. Wait 20 seconds");  // the other half is what saves it now
+  if (onTrial()) return cmd::error(TRIAL);
   const size_t n = size.toInt();
   const esp_partition_t* to = esp_ota_get_next_update_partition(nullptr);
   if (n < LEAST) return cmd::error("that is not a firmware file for this device");
@@ -71,6 +75,7 @@ static void begin(const String& args) {
   total = n;
   heardAt = millis();
   sfx::stop();
+  mic::giveBack();  // the apps stand still until it is done, so nobody would switch it off
   sizeReply();
 }
 // The first bytes: a program for the ESP32-S3, with the description that only an app has. A file for a new device (tkit-full.bin) begins
@@ -156,6 +161,7 @@ void restore(const String& names) {
   }
   if (list.empty()) return cmd::error("file restore <name> ...");
   if (total) return cmd::error("an update is running");
+  if (onTrial()) return cmd::error(TRIAL);
   for (const char* k : list) {
     if (isWhole(k, String("/") + k + ".new")) continue;
     forget(".new");
