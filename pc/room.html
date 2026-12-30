@@ -1,0 +1,575 @@
+<!doctype html>
+<!-- The Room app of a T-Embed on a computer: live graphs, the past seven days, and a memory that goes back further.
+     Open this file in Chrome or Edge, plug the T-Embed in and press Connect. Nothing leaves the computer. No other files are needed. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>T-Embed Room</title>
+<style>
+:root{color-scheme:light;--plane:#f9f9f9;--surface:#fff;--ink:#191919;--ink2:#666;--grid:#e7e7e7;--axis:#c2c2c2;--edge:rgba(11,11,11,.1);--line:#257de0;--wash:rgba(37,125,224,.13);--good:#0aac23;--warn:#fbb315;--bad:#dc3c3d}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--plane:#0b0b0b;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;--grid:#303030;--axis:#474747;--edge:rgba(255,255,255,.1);--line:#338ced;--wash:rgba(51,140,237,.16)}}
+*{box-sizing:border-box;margin:0}
+[hidden]{display:none!important}
+body{background:var(--plane);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;padding:20px clamp(12px,3vw,36px) 48px;max-width:1500px;margin:auto}
+button,select{font:inherit;color:inherit;background:var(--surface);border:1px solid var(--edge);border-radius:8px;padding:7px 13px;cursor:pointer}
+button:hover{border-color:var(--axis)}
+button:disabled{opacity:.5;cursor:default}
+button.main{background:var(--line);border-color:var(--line);color:#fff;font-weight:600}
+:focus-visible{outline:2px solid var(--line);outline-offset:2px}
+header{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;margin-bottom:16px}
+h1{font-size:1.35rem;font-weight:650;margin-right:auto}
+#state{color:var(--ink2);display:flex;align-items:center;gap:7px}
+#state i{width:9px;height:9px;border-radius:50%;background:var(--axis)}
+#state.on i{background:var(--good)}
+#state.wait i{background:var(--warn)}
+.say{border:1px solid var(--edge);border-left:4px solid var(--warn);background:var(--surface);border-radius:8px;padding:10px 14px;margin-bottom:14px}
+.say.bad{border-left-color:var(--bad)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:16px}
+.seg{display:flex;border:1px solid var(--edge);border-radius:8px;overflow:hidden;background:var(--surface)}
+.seg button{border:0;border-radius:0;padding:7px 12px}
+.seg button[aria-pressed=true]{background:var(--line);color:#fff;font-weight:600}
+.gap{flex:1}
+#start{background:var(--surface);border:1px solid var(--edge);border-radius:12px;padding:26px;max-width:640px;margin:6vh auto}
+#start h2{font-size:1.15rem;margin-bottom:8px}
+#start ol{padding-left:20px;margin:10px 0 18px;color:var(--ink2)}
+#facts{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:10px;margin-bottom:16px}
+#facts li{background:var(--surface);border:1px solid var(--edge);border-radius:10px;padding:10px 14px}
+#facts b{display:block;font-size:.8rem;color:var(--ink2);font-weight:500}
+#charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,430px),1fr));gap:14px}
+#charts.old{opacity:.55}
+.card{background:var(--surface);border:1px solid var(--edge);border-radius:12px;padding:14px 16px 10px;min-width:0}
+.card h3{font-size:.92rem;font-weight:550;color:var(--ink2)}
+.card .now{display:flex;align-items:baseline;gap:6px;margin:1px 0 4px}
+.card .now b{font-size:1.9rem;font-weight:650;line-height:1.2}
+.card .now span{color:var(--ink2)}
+.card .now em{font-style:normal;margin-left:auto;text-align:right;color:var(--ink2)}
+.card .sum{color:var(--ink2);font-size:.86rem}
+svg{display:block;width:100%;height:190px;touch-action:pan-y;outline-offset:-2px}
+svg text{fill:var(--ink2);paint-order:stroke;stroke:var(--surface);stroke-width:4px;stroke-linejoin:round;font-size:11.5px;font-variant-numeric:tabular-nums}
+.g{stroke:var(--grid)}.a{stroke:var(--axis)}.l{stroke:var(--line);stroke-width:2;fill:none;stroke-linejoin:round;stroke-linecap:round}
+.w{fill:var(--wash)}.dot{fill:var(--line);stroke:var(--surface);stroke-width:2}.h{stroke:var(--ink2);stroke-width:1}
+.ref{stroke:var(--ink2);stroke-width:1.5;stroke-dasharray:6 4}
+#tip{position:fixed;z-index:5;pointer-events:none;background:var(--surface);border:1px solid var(--edge);border-radius:8px;padding:8px 11px;box-shadow:0 4px 18px rgba(0,0,0,.22);font-size:.88rem;white-space:nowrap}
+#tip div{display:flex;gap:9px;align-items:baseline}
+#tip b{min-width:66px}
+#tip span,#tip p{color:var(--ink2)}
+.scroll{overflow:auto;max-height:480px;background:var(--surface);border:1px solid var(--edge);border-radius:12px;margin-top:16px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:5px 14px;border-bottom:1px solid var(--grid);white-space:nowrap}
+th{position:sticky;top:0;background:var(--surface);font-weight:600}
+th:first-child,td:first-child{text-align:left}
+footer{color:var(--ink2);font-size:.86rem;margin-top:18px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Room</h1>
+  <div id="state" role="status"><i></i><span>Not connected</span></div>
+  <button id="connect" class="main">Connect</button>
+</header>
+<div id="say" class="say" role="alert" hidden></div>
+<section id="start">
+  <h2>What your T-Embed measures, as graphs</h2>
+  <p>Temperature, humidity, air pressure, CO2 and light from the sensors plugged into it, and how warm its case is.</p>
+  <ol><li>Plug the T-Embed into this computer with USB.</li><li>Press Connect and pick it in the list.</li><li>Leave this page open to see new values every two seconds.</li></ol>
+  <div class="row" style="margin:0"><button id="connect2" class="main">Connect</button><button id="open">Open a saved table</button><button id="demo">Look around with invented readings</button></div>
+</section>
+<main id="room" hidden>
+  <div class="row">
+    <div class="seg" id="ranges" role="group" aria-label="How far back"></div>
+    <span class="gap"></span>
+    <div class="seg" id="units" role="group" aria-label="Units"><button data-u="f">&deg;F, inHg</button><button data-u="c">&deg;C, hPa</button></div>
+    <button id="table" aria-pressed="false">Show as table</button>
+    <button id="save">Save as CSV</button>
+    <button id="open2">Open CSV</button>
+  </div>
+  <ul id="facts" aria-label="What stands out"></ul>
+  <div id="charts"></div>
+  <div id="list" class="scroll" hidden tabindex="0"></div>
+  <footer id="foot"></footer>
+</main>
+<div id="tip" hidden></div>
+<input type="file" id="file" accept=".csv,text/csv" hidden>
+<script>
+'use strict'
+// ================================================================ what is known: pure functions, used by the test too
+const MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR
+// key: the name in "room now" and in the tables of tools/room_log.py. ask: the name in "room history". span: a graph never shows less than this much
+const KINDS = [
+  { key: 'tempC', ask: 'temp', name: 'Temperature', digits: 1, span: 2 },
+  { key: 'humidity', ask: 'humidity', name: 'Humidity', unit: '%', digits: 0, span: 6 },
+  { key: 'hPa', ask: 'pressure', name: 'Air pressure', digits: 1, span: 3 },
+  { key: 'co2', ask: 'co2', name: 'CO2', unit: 'ppm', digits: 0, span: 200, mark: [1200, 'Time to air: 1,200'] },
+  { key: 'lux', ask: 'light', name: 'Light', unit: 'lux', digits: 0, span: 20, zero: true },
+  { key: 'caseC', ask: 'inside', name: 'Inside the case', digits: 1, span: 4 },
+]
+const isTemp = k => k.key === 'tempC' || k.key === 'caseC'
+const unitOf = (k, f) => isTemp(k) ? (f ? '°F' : '°C') : k.key === 'hPa' ? (f ? 'inHg' : 'hPa') : k.unit
+const shown = (k, v, f) => !f ? v : isTemp(k) ? v * 1.8 + 32 : k.key === 'hPa' ? v / 33.8639 : v
+const digitsOf = (k, f) => k.key === 'hPa' && f ? 2 : k.digits
+const num = (v, d) => v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d })
+const say = (k, v, f) => num(shown(k, v, f), digitsOf(k, f)) + (k.unit === '%' ? '%' : ' ' + unitOf(k, f))
+
+// All values: fine has one per 2 minutes and is what the last day is drawn from, coarse one per 15 minutes for everything older.
+class Log {
+  constructor() { this.fine = {}; this.coarse = {}; this.live = []; for (const k of KINDS) { this.fine[k.key] = new Map(); this.coarse[k.key] = new Map() } }
+  // A list from the device: the last value is now
+  take(key, everyMinutes, values, now) {
+    const step = everyMinutes * MIN, to = step >= 15 * MIN ? this.coarse[key] : this.fine[key], last = Math.round(now / step)
+    values.forEach((v, i) => { if (typeof v === 'number' && isFinite(v)) to.set(last - (values.length - 1 - i), [v, 1, v, v]) })
+  }
+  // One reading
+  add(now, d) {
+    const p = { t: now }
+    for (const k of KINDS) {
+      const v = d[k.key]
+      if (typeof v !== 'number' || !isFinite(v)) continue
+      p[k.key] = v
+      this.put(this.fine[k.key], Math.round(now / (2 * MIN)), v)
+      this.put(this.coarse[k.key], Math.round(now / (15 * MIN)), v)
+    }
+    this.live.push(p)
+    if (this.live.length > 1000) this.live.splice(0, 200)
+  }
+  put(map, slot, v) { const o = map.get(slot); if (!o) map.set(slot, [v, 1, v, v]); else { o[0] += (v - o[0]) / ++o[1]; o[2] = Math.min(o[2], v); o[3] = Math.max(o[3], v) } }
+  // Points {t, v, lo, hi} for a graph, oldest first, at most about 400
+  points(key, from, to) {
+    const width = to - from
+    if (width <= 20 * MIN) return this.live.filter(p => p.t >= from && p.t <= to && key in p).map(p => ({ t: p.t, v: p[key], lo: p[key], hi: p[key] }))
+    const fine = width <= DAY + HOUR, map = fine ? this.fine[key] : this.coarse[key], step = fine ? 2 * MIN : 15 * MIN
+    const big = Math.max(1, Math.ceil(width / step / 400)), out = new Map()
+    for (const [slot, o] of map) {
+      const t = slot * step
+      if (t < from || t > to + step / 2) continue
+      const b = Math.floor(slot / big), x = out.get(b)
+      if (!x) out.set(b, { t, n: 1, v: o[0], lo: o[2], hi: o[3], sumT: t }); else { x.n++; x.v += (o[0] - x.v) / x.n; x.lo = Math.min(x.lo, o[2]); x.hi = Math.max(x.hi, o[3]); x.sumT += t }
+    }
+    return [...out.values()].map(x => ({ t: x.sumT / x.n, v: x.v, lo: x.lo, hi: x.hi })).sort((a, b) => a.t - b.t)
+  }
+  gap(from, to) { const w = to - from; return w <= 20 * MIN ? 15000 : w <= DAY + HOUR ? 7 * MIN : Math.max(40 * MIN, w / 150) }  // more than this between two points: nobody measured
+  oldest() { let t = Infinity; for (const k of KINDS) for (const s of this.coarse[k.key].keys()) t = Math.min(t, s * 15 * MIN); return t }
+  keep() { const o = {}; for (const k of KINDS) if (this.coarse[k.key].size) o[k.key] = [...this.coarse[k.key]].sort((a, b) => a[0] - b[0]).flatMap(([s, v]) => [s, +v[0].toFixed(2)]); return o }
+  back(o) { for (const k of KINDS) { const l = o?.[k.key]; if (Array.isArray(l)) for (let i = 0; i + 1 < l.length; i += 2) if (Number.isInteger(l[i]) && isFinite(l[i + 1])) this.coarse[k.key].set(l[i], [l[i + 1], 1, l[i + 1], l[i + 1]]) } }
+  // As a table, in the same form as tools/room_log.py: always C, %, hPa, ppm and lux
+  rows(from, to) {
+    const cols = KINDS.map(k => [k, this.points(k.key, from, to)]).filter(c => c[1].length), at = new Map()
+    cols.forEach(([, l], i) => l.forEach(p => { const t = Math.round(p.t / 1000) * 1000; if (!at.has(t)) at.set(t, Array(cols.length).fill(null)); at.get(t)[i] = p.v }))
+    return { kinds: cols.map(c => c[0]), rows: [...at].sort((a, b) => a[0] - b[0]) }
+  }
+}
+const two = n => String(n).padStart(2, '0')
+const stamp = t => { const d = new Date(t); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}` }
+const csvOf = r => [['time', ...r.kinds.map(k => k.key)], ...r.rows.map(([t, v]) => [stamp(t), ...v.map(x => x == null ? '' : +x.toFixed(2))])].map(l => l.join(',')).join('\r\n') + '\r\n'
+function readCsv(text, log) {  // how many rows were good
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).filter(Boolean), head = (lines.shift() || '').split(',').map(s => s.trim())
+  const kinds = head.map(h => KINDS.find(k => k.key === h))
+  if (head[0] !== 'time' || !kinds.some(Boolean)) return 0
+  let n = 0
+  for (const l of lines) {
+    const c = l.split(','), m = c[0].match(/^(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d)(?::(\d\d))?/)
+    if (!m) continue
+    const t = +new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)), d = {}
+    kinds.forEach((k, i) => { if (k && c[i]?.trim() && isFinite(c[i])) d[k.key] = +c[i] })
+    if (!isFinite(t) || !Object.keys(d).length) continue
+    log.add(t, d)
+    n++
+  }
+  return n
+}
+
+// Water in a cubic metre of air, in grams
+const water = (t, h) => 216.7 * (h / 100 * 6.112 * Math.exp(17.62 * t / (243.12 + t))) / (273.15 + t)
+const mean = l => l.reduce((a, p) => a + p.v, 0) / l.length
+const hours = ms => ms < 90 * MIN ? `${Math.max(1, Math.round(ms / MIN))} minutes` : ms < 10 * HOUR ? `${num(ms / HOUR, 1).replace('.0', '')} hours` : `${Math.round(ms / HOUR)} hours`
+function when(t, now) {
+  const d = new Date(t), time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }), days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / DAY)
+  return days === 0 ? time : days === 1 ? `yesterday ${time}` : days < 7 ? `${d.toLocaleDateString('en-US', { weekday: 'long' })} ${time}` : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+}
+// For how long a rule held. A point counts until the next one, but not over a gap
+function lasting(l, gap, rule) { let sum = 0, all = 0; for (let i = 1; i < l.length; i++) { const d = l[i].t - l[i - 1].t; if (d > gap) continue; all += d; if (rule(l[i - 1].v)) sum += d } return [sum, all] }
+// Somebody opened a window: CO2 falls by a third of what is above fresh air, and by 200 at least, within half an hour.
+// How fast it falls tells how often an hour the air is replaced.
+function airings(l) {
+  const out = []
+  for (let i = 0; i < l.length; i++) {
+    let j = i, low = i
+    while (j + 1 < l.length && l[j + 1].t - l[j].t < 7 * MIN && l[j + 1].v <= l[low].v + 15 && l[j + 1].t - l[i].t < 3 * HOUR) { j++; if (l[j].v < l[low].v) low = j }
+    const half = l.findIndex((p, n) => n > i && p.t >= l[i].t + 30 * MIN), at = half < 0 || half > low ? low : half
+    if (low > i && l[i].v - l[at].v >= 200 && l[i].v - l[at].v >= (l[i].v - 420) / 3) {
+      const took = (l[at].t - l[i].t) / HOUR, a = l[i].v - 420, b = Math.max(20, l[at].v - 420)
+      out.push({ from: l[i].t, to: l[low].t, high: l[i].v, low: l[low].v, perHour: Math.log(a / b) / took })
+      i = low
+    }
+  }
+  return out
+}
+// What stands out, in sentences. now: the last reading, with the words of the device. Only what the values really show.
+function facts(log, from, to, now, f) {
+  const out = [], P = {}, gap = log.gap(from, to), add = (name, text) => out.push({ name, text }), K = k => KINDS.find(x => x.key === k)
+  for (const k of KINDS) P[k.key] = log.points(k.key, from, to)
+  const long = l => l.length > 10 && l[l.length - 1].t - l[0].t > 2 * HOUR
+  const t = P.tempC, h = P.humidity, p = P.hPa, c = P.co2, x = P.lux
+  if (long(t)) {
+    const lo = t.reduce((a, b) => b.lo < a.lo ? b : a), hi = t.reduce((a, b) => b.hi > a.hi ? b : a)
+    let s = `Between ${say(K('tempC'), lo.lo, f)} (${when(lo.t, to)}) and ${say(K('tempC'), hi.hi, f)} (${when(hi.t, to)}).`
+    if (to - from > 2 * DAY) {
+      const at = (a, b) => t.filter(q => { const o = new Date(q.t).getHours(); return o >= a && o < b }), night = at(1, 6), noon = at(13, 18)
+      if (night.length > 8 && noon.length > 8) { const d = mean(noon) - mean(night); if (Math.abs(d) >= 0.7) s += ` Nights are ${num(Math.abs(d) * (f ? 1.8 : 1), 1)} degrees ${d > 0 ? 'cooler' : 'warmer'} than afternoons.` }
+    }
+    add('Temperature', s)
+  }
+  if (long(h)) {
+    const [damp, all] = lasting(h, gap, v => v > 60), [wet] = lasting(h, gap, v => v > 70), [dry] = lasting(h, gap, v => v < 30)
+    if (wet > all / 4 && wet > 6 * HOUR) add('Humidity', `Over 70% for ${hours(wet)} of ${hours(all)}. When it stays like that for days, mold can grow: heat or air more.`)
+    else if (damp > all / 5) add('Humidity', `Over 60% for ${hours(damp)} of ${hours(all)}. That is damp. Below 60% is better for walls and dust mites hate it.`)
+    else if (dry > all / 5) add('Humidity', `Under 30% for ${hours(dry)} of ${hours(all)}. That is dry for skin and throat.`)
+    else if (all > 2 * HOUR) add('Humidity', all - damp - dry > all * 0.97 ? 'Fine: between 30 and 60% the whole time.' : `Fine: between 30 and 60% for ${hours(all - damp - dry)} of ${hours(all)}.`)
+  }
+  if (long(t) && long(h)) {
+    const near = (l, at) => l.reduce((a, b) => Math.abs(b.t - at) < Math.abs(a.t - at) ? b : a), end = Math.min(t[t.length - 1].t, h[h.length - 1].t)
+    const g = at => { const a = near(t, at), b = near(h, at); return Math.abs(a.t - at) < 40 * MIN && Math.abs(b.t - at) < 40 * MIN ? water(a.v, b.v) : NaN }, one = g(end), was = g(end - 2 * HOUR)
+    if (isFinite(one) && isFinite(was)) add('Water in the air', `${num(one, 1)} g in every cubic meter, ` + (one - was > 0.7 ? `${num(one - was, 1)} g more than two hours ago. Cooking, a shower, drying clothes or people breathing do that.` : was - one > 0.7 ? `${num(was - one, 1)} g less than two hours ago. Drier air came in.` : 'about the same as two hours ago.'))
+  }
+  if (long(p)) {
+    const last = p[p.length - 1], then = p.filter(q => Math.abs(q.t - last.t + 3 * HOUR) < 25 * MIN), d = then.length ? last.v - mean(then) : NaN
+    if (isFinite(d)) add('Weather', `The pressure ${Math.abs(d) < 0.5 ? 'hardly changed' : `${d > 0 ? 'rose' : 'fell'} by ${say(K('hPa'), Math.abs(d), f)}`} in three hours.` + (now?.outlook ? ` The T-Embed says: ${now.outlook}.` : ''))
+  }
+  if (long(c)) {
+    const [bad, all] = lasting(c, gap, v => v > 1200), l = to - from <= DAY + HOUR ? airings(c) : []
+    let s = bad > 5 * MIN ? `Over 1,200 ppm for ${hours(bad)} of ${hours(all)}.` : `Never stuffy for long: below 1,200 ppm nearly all the time.`
+    if (l.length) { const a = l[l.length - 1]; s += ` Fresh air came in ${l.length === 1 ? 'once' : l.length === 2 ? 'twice' : l.length + ' times'}, last ${new Date(a.from).toDateString() === new Date(to).toDateString() ? 'at ' : ''}${when(a.from, to)}: from ${num(a.high, 0)} to ${num(a.low, 0)} ppm in ${hours(a.to - a.from)}, as if the air was replaced ${num(a.perHour, 1)} times an hour.` }
+    else if (bad > 5 * MIN) s += ' Open a window for ten minutes when it gets there.'
+    add('Fresh air', s)
+  }
+  if (long(x) && to - from <= 2 * DAY) {
+    let best = null, a = null
+    for (let i = 0; i < x.length; i++) {
+      if (x[i].v < 2 && (!a || x[i].t - x[i - 1].t < gap)) { a = a || { from: x[i].t }; a.to = x[i].t; if (!best || a.to - a.from > best.to - best.from) best = a } else a = x[i].v < 2 ? { from: x[i].t, to: x[i].t } : null
+    }
+    if (best && best.to - best.from > 2 * HOUR) add('Light', `Dark for ${hours(best.to - best.from)}, from ${when(best.from, to)} to ${when(best.to, to)}.`)
+  }
+  return out
+}
+// Round steps for an axis, about n of them
+function ticks(lo, hi, n) {
+  const raw = (hi - lo) / n, p = 10 ** Math.floor(Math.log10(raw)), s = [1, 2, 2.5, 5, 10].find(m => m * p >= raw * 0.999) * p, out = []
+  for (let v = Math.ceil(lo / s - 1e-9) * s; v <= hi + s * 1e-6; v += s) out.push(+v.toFixed(6))
+  return [out, Math.max(0, -Math.floor(Math.log10(s) + 1e-9) + (String(+(s / 10 ** Math.floor(Math.log10(s) + 1e-9)).toFixed(3)).includes('.') ? 1 : 0))]
+}
+
+// ================================================================ the cable
+const enc = new TextEncoder()
+class Usb {
+  constructor(port, hear, gone) { this.port = port; this.hear = hear; this.gone = gone; this.wait = null; this.owed = 0; this.last = Promise.resolve(); this.shut = false }
+  async open() {
+    await this.port.open({ baudRate: 115200, bufferSize: 65536 })
+    this.w = this.port.writable.getWriter()
+    this.read()
+  }
+  async read() {
+    const dec = new TextDecoder()
+    let s = ''
+    while (this.port.readable && !this.shut) {  // a noisy line ends one reader, not the connection
+      const r = this.r = this.port.readable.getReader()
+      try { for (;;) { const { value, done } = await r.read(); if (done) break; const l = (s += dec.decode(value, { stream: true })).split('\n'); s = l.pop().slice(-200000); for (const x of l) this.line(x.replace(/\r$/, '')) } } catch {}
+      r.releaseLock()
+    }
+    if (!this.shut) { this.shut = true; this.answer({ error: 'The cable was pulled out' }); this.gone() }
+  }
+  line(l) {
+    if (l[0] === '!') { let d; try { d = JSON.parse(l.slice(1)) } catch { return } this.hear(d) }
+    if (l[0] !== '>' && l[0] !== '#') return
+    if (this.owed) { this.owed--; return }  // it answers something nobody waits for any more
+    let d; try { d = JSON.parse(l.slice(1)) } catch { d = { error: 'The answer arrived damaged' } }
+    this.answer(d)
+  }
+  answer(d) { const w = this.wait; if (!w) return; this.wait = null; clearTimeout(w.timer); w.ok(d) }
+  // One command after the other. The answer is an object, with .error when it went wrong
+  ask(line, ms = 8000) {
+    const run = () => new Promise(ok => {
+      if (this.shut) return ok({ error: 'Not connected' })
+      this.wait = { ok, timer: setTimeout(() => { this.owed++; this.answer({ error: 'The T-Embed does not answer' }) }, ms) }
+      this.w.write(enc.encode(line + '\n')).catch(() => this.answer({ error: 'The cable was pulled out' }))
+    })
+    return this.last = this.last.then(run)
+  }
+  async close() {
+    this.shut = true
+    try { await this.w.write(enc.encode('room stream off\n')) } catch {}
+    try { this.w.releaseLock(); await this.r.cancel() } catch {}
+    try { await this.port.close() } catch {}
+  }
+}
+
+// ================================================================ the page
+const $ = s => document.querySelector(s), el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e }
+const NS = 'http://www.w3.org/2000/svg', sv = (tag, at, text) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); if (text != null) e.textContent = text; return e }
+const RANGES = [['5 min', 5 * MIN], ['1 hour', HOUR], ['6 hours', 6 * HOUR], ['24 hours', DAY], ['7 days', 7 * DAY], ['30 days', 30 * DAY], ['1 year', 365 * DAY]]
+const store = { get(k) { try { return JSON.parse(localStorage.getItem('tkit-room-' + k)) } catch { return null } }, set(k, v) { try { localStorage.setItem('tkit-room-' + k, JSON.stringify(v)); return true } catch { return false } } }
+let log = new Log(), usb = null, now = null, nowAt = 0, range = store.get('range') ?? DAY, f = store.get('f') ?? /US|LR|MM/.test(navigator.language), end = 0, invented = false, table = false, hover = null, timers = [], unkept = false
+if (!RANGES.some(r => r[1] === range)) range = DAY
+
+const setState = (text, cls = '') => { $('#state').className = cls; $('#state span').textContent = text }
+function tell(text, bad) { $('#say').hidden = !text; $('#say').textContent = text || ''; $('#say').className = 'say' + (bad ? ' bad' : '') }
+const ending = () => end || Date.now()
+
+async function connect() {
+  if (usb) return leave()
+  if (!navigator.serial) return tell('This browser can\'t reach USB devices. Open this page in Chrome or Edge on a computer. A saved table opens in any browser.', true)
+  let port
+  try { port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x303a }] }) } catch { return }
+  begin(port)
+}
+async function begin(port) {
+  tell('')
+  const mine = new Usb(port, heard, () => { if (usb === mine) { usb = null; stopTimers(); setState('The cable was pulled out'); buttons() } })
+  setState('Connecting', 'wait')
+  try { await mine.open() } catch { setState('Not connected'); return tell('The T-Embed is busy. Close other programs or pages that use it, then press Connect again.', true) }
+  if (invented || end) { log = new Log(); log.back(store.get('past')); invented = false; end = 0 }
+  usb = mine
+  buttons()
+  const first = await mine.ask('room now', 5000)
+  if (usb !== mine) return
+  if (first.error) {
+    await leave()
+    return tell(/unknown/i.test(first.error) ? 'This T-Embed has an older version without the Room app. Install the new firmware first.' : first.error + '. Unplug it, plug it in again and press Connect.', true)
+  }
+  got(first)
+  $('#start').hidden = true
+  $('#room').hidden = false
+  draw()
+  setState('Reading its memory', 'wait')
+  await history()
+  if (usb !== mine) return
+  const s = await mine.ask('room stream 2')
+  if (usb !== mine) return
+  setState(s.error ? 'Connected' : 'Live', 'on')
+  timers = [setInterval(() => mine.ask('ping'), 5000), setInterval(history, 10 * MIN), setInterval(() => { if (usb && Date.now() - nowAt > 12000) mine.ask('room stream 2') }, 6000)]  // it stops sending when it was restarted or nobody spoke to it
+}
+async function leave() { const u = usb; usb = null; stopTimers(); keep(); if (u) await u.close(); setState('Not connected'); buttons() }
+function stopTimers() { timers.forEach(clearInterval); timers = [] }
+async function history() {
+  const u = usb
+  for (const hours of [24, 168]) for (const k of KINDS) {
+    if (!u || usb !== u) return
+    const r = await u.ask(`room history ${k.ask} ${hours}`, 15000)
+    if (Array.isArray(r.values) && r.everyMinutes > 0) log.take(k.key, r.everyMinutes, r.values, Date.now())
+    draw()
+  }
+  keep()
+}
+function heard(d) {
+  if (d.event !== 'room') return
+  if (d.warning) return tell(`${KINDS.find(k => k.ask === d.warning)?.name || 'A value'} is past the limit you set on the T-Embed.`, true)
+  got(d)
+  draw()
+}
+function got(d) { now = d; nowAt = Date.now(); log.add(nowAt, d); unkept = true }
+// The seven days that the device remembers stay in this browser, so over time it is a year
+function keep() {
+  if (invented || end || !unkept) return
+  const old = Math.floor((Date.now() - 366 * DAY) / (15 * MIN))
+  for (const k of KINDS) for (const s of log.coarse[k.key].keys()) if (s < old) log.coarse[k.key].delete(s)
+  if (store.set('past', log.keep())) unkept = false
+}
+
+function buttons() { for (const b of [$('#connect'), $('#connect2')]) b.textContent = usb ? 'Disconnect' : 'Connect'; $('#connect').hidden = !usb && !$('#start').hidden }
+function pick() {
+  const old = ending() - log.oldest()
+  $('#ranges').replaceChildren(...RANGES.filter(r => r[1] <= 7 * DAY || old > r[1] / 4).filter(r => !(end && r[1] < HOUR)).map(([name, ms]) => { const b = el('button', name); b.setAttribute('aria-pressed', ms === range); b.onclick = () => { range = ms; store.set('range', ms); pick(); draw() }; return b }))
+  for (const b of $('#units').children) b.setAttribute('aria-pressed', (b.dataset.u === 'f') === f)
+}
+
+// ---------------------------------------------------------------- graphs
+const W0 = 560, H0 = 190, L = 46, R = 12, T = 10, B = 24
+function axisTimes(from, to, w) {
+  const span = to - from, steps = [MIN, 5 * MIN, 10 * MIN, 15 * MIN, 30 * MIN, HOUR, 2 * HOUR, 3 * HOUR, 6 * HOUR, 12 * HOUR, DAY, 2 * DAY, 7 * DAY, 30.4 * DAY, 61 * DAY], s = steps.find(x => span / x * 62 <= w) || 91 * DAY, out = []
+  if (s >= DAY) { const d = new Date(from); d.setHours(0, 0, 0, 0); const n = Math.round(s / DAY); for (d.setDate(d.getDate() + 1); +d <= to; d.setDate(d.getDate() + n)) out.push([+d, span > 60 * DAY || n >= 7 ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : d.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' })]); return out }
+  const day0 = new Date(from).setHours(0, 0, 0, 0)
+  for (let t = day0 + Math.ceil((from - day0) / s) * s; t <= to; t += s) out.push([t, new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: s < HOUR ? '2-digit' : undefined })])
+  return out
+}
+function card(k) {
+  const c = el('section', null, 'card'), head = el('h3', k.name), n = el('div', null, 'now'), v = el('b'), u = el('span', unitOf(k, f)), w = el('em'), sum = el('p', null, 'sum'), g = sv('svg', { role: 'img', tabindex: 0 })
+  n.append(v, u, w)
+  c.append(head, n, g, sum)
+  const o = { k, el: c, v, u, w, g, sum, pts: [] }
+  g.addEventListener('pointermove', e => point(o, e.clientX, e.clientY))
+  g.addEventListener('pointerleave', () => unpoint())
+  g.addEventListener('keydown', e => {
+    if (e.key === 'Escape') return unpoint()
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' || !o.pts.length) return
+    e.preventDefault()
+    const i = hover == null ? o.pts.length - 1 : nearest(o.pts, hover) + (e.key === 'ArrowLeft' ? -1 : 1), p = o.pts[Math.max(0, Math.min(o.pts.length - 1, i))], b = g.getBoundingClientRect()
+    showAt(p.t, b.left + o.X(p.t), b.top + 30)
+  })
+  g.addEventListener('blur', unpoint)
+  return o
+}
+const nearest = (l, t) => { let a = 0, b = l.length - 1; while (b - a > 1) { const m = a + b >> 1; l[m].t < t ? a = m : b = m } return !l.length ? -1 : Math.abs(l[a].t - t) < Math.abs(l[b].t - t) ? a : b }
+const cards = new Map()
+function graph(o, from, to) {
+  const { k, g } = o, w = Math.max(240, g.clientWidth || W0), pts = o.pts = log.points(k.key, from, to), gap = log.gap(from, to)
+  g.setAttribute('viewBox', `0 0 ${w} ${H0}`)
+  const kids = []
+  o.X = t => L + (w - L - R) * (t - from) / (to - from)
+  for (const [t, name] of axisTimes(from, to, w - L - R)) { const x = o.X(t); if (x > L + 12 && x < w - R - 12) kids.push(sv('text', { x, y: H0 - 6, 'text-anchor': 'middle' }, name)) }
+  if (!pts.length) { kids.push(sv('line', { class: 'a', x1: L, x2: w - R, y1: H0 - B, y2: H0 - B }), sv('text', { x: w / 2, y: H0 / 2, 'text-anchor': 'middle' }, range <= 20 * MIN && !usb ? 'Live values show here while it is connected' : 'Nothing measured in this time')); g.replaceChildren(...kids); g.setAttribute('aria-label', k.name + ': nothing measured'); return }
+  let lo = Infinity, hi = -Infinity
+  for (const p of pts) { lo = Math.min(lo, p.lo); hi = Math.max(hi, p.hi) }
+  o.sum.textContent = `Low ${say(k, lo, f)}, average ${say(k, mean(pts), f)}, high ${say(k, hi, f)}`
+  if (hi - lo < k.span) { const m = (lo + hi) / 2; lo = m - k.span / 2; hi = m + k.span / 2 }
+  const pad = (hi - lo) * 0.06
+  lo = k.zero ? 0 : k.unit === '%' ? Math.max(0, lo - pad) : lo - pad
+  hi = k.unit === '%' ? Math.min(100, hi + pad) : hi + pad
+  const mark = k.mark && k.mark[0] > lo && k.mark[0] < hi ? k.mark : null, a = shown(k, lo, f), b = shown(k, hi, f)
+  o.Y = v => H0 - B - (H0 - B - T) * (v - lo) / (hi - lo)
+  const Yu = u => H0 - B - (H0 - B - T) * (u - a) / (b - a), [ts, dg] = ticks(a, b, 4)
+  for (const v of ts) { const y = Yu(v); kids.push(sv('line', { class: 'g', x1: L, x2: w - R, y1: y, y2: y }), sv('text', { x: L - 7, y: y + 4, 'text-anchor': 'end' }, num(v, dg))) }
+  kids.push(sv('line', { class: 'a', x1: L, x2: w - R, y1: H0 - B, y2: H0 - B }))
+  if (mark) { const y = o.Y(mark[0]); kids.push(sv('line', { class: 'ref', x1: L, x2: w - R, y1: y, y2: y })) }
+  let line = '', up = [], down = []
+  const flush = () => { if (up.length > 1) kids.push(sv('path', { class: 'w', d: 'M' + up.join('L') + 'L' + down.reverse().join('L') + 'Z' })); up = []; down = [] }
+  pts.forEach((p, i) => {
+    const x = o.X(p.t).toFixed(1), fresh = !i || p.t - pts[i - 1].t > gap
+    if (fresh) flush()
+    line += (fresh ? 'M' : 'L') + x + ' ' + o.Y(p.v).toFixed(1)
+    if (fresh && (i + 1 === pts.length || pts[i + 1].t - p.t > gap)) line += 'h.1'  // alone between two gaps: still a dot
+    up.push(x + ' ' + o.Y(p.hi).toFixed(1))
+    down.push(x + ' ' + o.Y(p.lo).toFixed(1))
+  })
+  flush()
+  kids.push(sv('path', { class: 'l', d: line }))
+  const last = pts[pts.length - 1]
+  if (to - last.t < gap) kids.push(sv('circle', { class: 'dot', cx: o.X(last.t), cy: o.Y(last.v), r: 4.5 }))
+  if (mark) kids.push(sv('text', { x: L + 4, y: o.Y(mark[0]) - 5 }, mark[1]))
+  o.hair = sv('line', { class: 'h', y1: T, y2: H0 - B, visibility: 'hidden' })
+  o.dot = sv('circle', { class: 'dot', r: 4.5, visibility: 'hidden' })
+  kids.push(o.hair, o.dot)
+  g.replaceChildren(...kids)
+  g.setAttribute('aria-label', `${k.name}. ${o.sum.textContent}. Use the arrow keys for single values.`)
+}
+let asked = 0
+function draw() { if (!asked) asked = requestAnimationFrame(() => { asked = 0; paint() }) }
+function paint() {
+  if ($('#room').hidden) return
+  pick()
+  const to = ending(), from = to - range, fresh = now && Date.now() - nowAt < 60000 || invented
+  const known = KINDS.filter(k => log.coarse[k.key].size || log.fine[k.key].size || log.live.some(p => k.key in p))
+  if (known.length !== cards.size || known.some(k => !cards.has(k.key))) { cards.clear(); known.forEach(k => cards.set(k.key, card(k))); $('#charts').replaceChildren(...[...cards.values()].map(c => c.el)) }
+  for (const o of cards.values()) {
+    const { k } = o, v = fresh && !end ? now?.[k.key] : undefined
+    o.u.textContent = v == null ? '' : unitOf(k, f)
+    o.v.textContent = v == null ? '' : num(shown(k, v, f), digitsOf(k, f))
+    o.w.textContent = v == null ? (end ? '' : 'no reading right now') : k.key === 'tempC' ? now.tempGuessed ? 'guessed from the case' : now.comfort || '' : k.key === 'co2' ? now.air || '' : k.key === 'hPa' ? now.outlook || '' : k.key === 'humidity' && now.dewC != null ? `dew point ${say(KINDS[0], now.dewC, f)}` : ''
+    o.sum.textContent = ''
+    graph(o, from, to)
+  }
+  $('#facts').replaceChildren(...facts(log, from, to, fresh ? now : null, f).map(x => { const l = el('li'); l.append(el('b', x.name), x.text); return l }))
+  const old = log.oldest()
+  $('#foot').textContent = invented ? 'These readings are invented. Connect a T-Embed to see real ones.' : (end ? 'From a saved table. ' : 'This browser keeps what it saw here for a year, and sends nothing anywhere. ') + (isFinite(old) ? `The oldest value is from ${new Date(old).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}.` : '')
+  if (table) list(from, to)
+  if (hover != null) showAt(hover)
+}
+function list(from, to) {
+  const r = log.rows(from, to), t = el('table'), h = el('tr')
+  h.append(el('th', 'Time'), ...r.kinds.map(k => el('th', `${k.name} (${unitOf(k, f)})`)))
+  t.append(h, ...r.rows.slice(-500).reverse().map(([at, v]) => { const l = el('tr'); l.append(el('td', stamp(at).slice(0, 16)), ...v.map((x, i) => el('td', x == null ? '' : num(shown(r.kinds[i], x, f), digitsOf(r.kinds[i], f))))); return l }))
+  const s = $('#list').scrollTop
+  $('#list').replaceChildren(t)
+  $('#list').scrollTop = s
+}
+function point(o, x, y) { const b = o.g.getBoundingClientRect(), i = nearest(o.pts, ending() - range + range * (x - b.left - L) / (b.width - L - R)); if (i >= 0) showAt(o.pts[i].t, x, y) }
+function showAt(t, x, y) {
+  hover = t
+  const gap = log.gap(ending() - range, ending()), rows = []
+  for (const o of cards.values()) {
+    const p = o.pts[nearest(o.pts, t)], on = p && Math.abs(p.t - t) <= gap
+    for (const e of [o.hair, o.dot]) e?.setAttribute('visibility', on ? 'visible' : 'hidden')
+    if (!on || !o.hair) continue
+    o.hair.setAttribute('x1', o.X(p.t)); o.hair.setAttribute('x2', o.X(p.t)); o.dot.setAttribute('cx', o.X(p.t)); o.dot.setAttribute('cy', o.Y(p.v))
+    const r = el('div'); r.append(el('b', say(o.k, p.v, f)), el('span', o.k.name)); rows.push(r)
+  }
+  const tip = $('#tip')
+  tip.replaceChildren(el('p', new Date(t).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: range <= 20 * MIN ? '2-digit' : undefined })), ...rows)
+  tip.hidden = false
+  if (x == null) return
+  tip.style.left = Math.max(6, x + 16 + tip.offsetWidth > innerWidth ? x - 16 - tip.offsetWidth : x + 16) + 'px'
+  tip.style.top = Math.max(6, Math.min(innerHeight - tip.offsetHeight - 6, y + 14)) + 'px'
+}
+function unpoint() { hover = null; $('#tip').hidden = true; for (const o of cards.values()) for (const e of [o.hair, o.dot]) e?.setAttribute('visibility', 'hidden') }
+
+// ---------------------------------------------------------------- tables, and a look around without a T-Embed
+function save() {
+  const to = ending(), r = log.rows(to - range, to)
+  if (!r.rows.length) return tell('There is nothing to save in this time.')
+  const a = el('a')
+  a.href = URL.createObjectURL(new Blob([csvOf(r)], { type: 'text/csv' }))
+  a.download = `room ${stamp(to).slice(0, 16).replace(':', '.')}.csv`
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
+async function openFile(file) {
+  const l = new Log(), n = readCsv(await file.text(), l)
+  if (!n) return tell('That file is not a table saved here or by tools/room_log.py.', true)
+  await leave()
+  log = l
+  invented = false
+  now = null
+  end = Math.max(...KINDS.flatMap(k => [...l.fine[k.key].keys()])) * 2 * MIN + MIN
+  range = (RANGES.find(r => r[1] >= Math.max(HOUR, end - l.oldest() - 16 * MIN)) || RANGES[RANGES.length - 1])[1]
+  $('#start').hidden = true
+  $('#room').hidden = false
+  setState('Table: ' + file.name)
+  tell('')
+  buttons()
+  draw()
+}
+function invent() {
+  log = new Log()
+  invented = true
+  end = 0
+  const t1 = Date.now(), wave = (t, h) => Math.sin((t / HOUR - new Date(t).getTimezoneOffset() / 60 - h) * Math.PI / 12)
+  let co2 = 600, seed = 7
+  const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647 - 0.5
+  const at = t => {
+    const o = new Date(t).getHours() + new Date(t).getMinutes() / 60, home = o < 8 || o > 17, airing = Math.abs(o - 7.4) < 0.25 || Math.abs(o - 18.3) < 0.25
+    co2 += ((airing ? 430 : home ? 1700 : 450) - co2) * (airing ? 0.14 : 0.009)
+    return { tempC: 21.4 + 1.3 * wave(t, 9) + rnd() * 0.12 - (airing ? 1 : 0), humidity: 46 - 5 * wave(t, 9) + rnd(), hPa: 1013 + 7 * Math.sin(t / HOUR / 21) + rnd() * 0.1, co2: co2 + rnd() * 18, lux: Math.max(0, o > 7 && o < 17 ? 420 * Math.sin((o - 7) * Math.PI / 10) + rnd() * 60 : o >= 17 && o < 23 ? 140 + rnd() * 8 : rnd()), caseC: 27.5 + 1.6 * wave(t, 9) + rnd() * 0.2 }
+  }
+  for (let t = t1 - 8 * DAY; t < t1 - 6 * MIN; t += 2 * MIN) log.add(t, at(t))
+  log.live = []
+  const next = () => { const v = at(Date.now()); now = { ...v, comfort: 'Comfortable', air: v.co2 > 1200 ? 'Stuffy' : 'Okay', outlook: 'No big change', dewC: 9.6 } }
+  for (let t = t1 - 5 * MIN; t < t1; t += 2000) log.add(t, at(t))
+  next()
+  $('#start').hidden = true
+  $('#room').hidden = false
+  setState('Invented readings')
+  tell('These readings are invented, to show what the page looks like.')
+  timers = [setInterval(() => { next(); log.add(Date.now(), now); draw() }, 2000)]
+  buttons()
+  draw()
+}
+
+$('#connect').onclick = $('#connect2').onclick = async () => { if (invented) stopTimers(); await connect() }
+$('#demo').onclick = invent
+$('#open').onclick = $('#open2').onclick = () => $('#file').click()
+$('#file').onchange = e => { if (e.target.files[0]) openFile(e.target.files[0]); e.target.value = '' }
+$('#save').onclick = save
+$('#table').onclick = e => { table = !table; e.target.setAttribute('aria-pressed', table); e.target.textContent = table ? 'Hide the table' : 'Show as table'; $('#list').hidden = !table; draw() }
+$('#units').onclick = e => { if (e.target.dataset.u) { f = e.target.dataset.u === 'f'; store.set('f', f); draw() } }
+addEventListener('resize', draw)
+addEventListener('pagehide', keep)
+document.addEventListener('dragover', e => e.preventDefault())
+document.addEventListener('drop', e => { e.preventDefault(); if (e.dataTransfer.files[0]) openFile(e.dataTransfer.files[0]) })
+setInterval(() => { if (!end) draw() }, 30000)
+buttons()
+log.back(store.get('past'))
+if (isFinite(log.oldest())) { $('#start').hidden = true; $('#room').hidden = false; $('#connect').hidden = false; draw() }
+// Picked before: no need to ask again
+navigator.serial?.getPorts().then(l => { if (l.length === 1 && !usb && !invented && !end) begin(l[0]) }).catch(() => {})
+</script>
+</body>
+</html>

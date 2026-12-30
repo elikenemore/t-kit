@@ -42,7 +42,7 @@ Hold the knob for **Adjust**: units, corrections, and the height of your place. 
 
 **Warnings.** Under Adjust you can set a temperature that is too warm or too cold, and a humidity that is too damp. Then it beeps, blinks and says so, and again every five minutes. For that it has to stay awake, so keep it on USB. CO2 has its own reminder to open a window, which is on from the start.
 
-With a sensor plugged in, the home screen shows temperature and humidity at the top.
+With a sensor plugged in, the home screen shows temperature and humidity at the top, and the clock shows the temperature under the time.
 
 **Guess the room** (only without a sensor) learns once how much warmer the case is than the room. It is rough, and it pauses while charging.
 
@@ -52,6 +52,19 @@ With a sensor plugged in, the home screen shows temperature and humidity at the 
 - While the T-Embed sleeps, nothing is measured.
 - Room uses no radio. It pauses while the NFC app is open, because the tag reader is on the same wires.
 - A CO2 sensor uses a lot of power. Room stops it when the T-Embed goes to sleep. High up in the mountains it reads too little unless it knows the air pressure, so add a pressure sensor or set the height of your place.
+
+## Live graphs on a computer
+
+Download [`pc/room.html`](../pc/room.html) (the arrow at the top right of that page), open it in Chrome or Edge, plug the T-Embed in and press **Connect**. Close other programs that use it first, like the T-Kit window on the computer.
+
+<img src="room/computer.png" width="640" alt="Temperature, humidity, air pressure, CO2, light and warmth in the case as graphs in a browser">
+
+<sub>Invented readings, from the button "Look around with invented readings".</sub>
+
+- Five minutes to seven days, and new values every two seconds. The browser keeps what it saw for a year, so 30 days and one year show up when there is enough.
+- It says what stands out: when it was coldest and warmest, how long it was damp or stuffy, whether somebody aired the room and how fast the air was replaced, how much water is in the air, and how long it was dark.
+- Point at a graph, or use the arrow keys, to see all values at that time. **Save as CSV** makes a table for a spreadsheet, and **Open CSV** shows one again, also on a computer without the T-Embed.
+- Nothing leaves the computer. The page loads nothing from the internet and works without it.
 
 ## As a table on a computer
 

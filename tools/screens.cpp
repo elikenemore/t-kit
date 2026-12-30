@@ -82,10 +82,11 @@ static void answerNow() { if (waiting) { Answer w = waiting; waiting = nullptr; 
 }
 extern "C" time_t time(time_t* t) noexcept { const time_t v = wall ? wall + ms / 1000 : ms / 1000; if (t) *t = v; return v; }
 namespace cmd {
-void reply(const JsonDocument& d) { answer.clear(); d.n->print(answer); }
-void event(const JsonDocument& d) { reply(d); }
-void error(const String& s) { answer = "error: " + s.s; }
-void ok() { answer = "ok"; }
+static bool aloud = false;  // the "talk" mode
+void reply(const JsonDocument& d) { answer.clear(); d.n->print(answer); if (aloud) printf(">%s\n", answer.c_str()); }
+void event(const JsonDocument& d) { answer.clear(); d.n->print(answer); if (aloud) printf("!%s\n", answer.c_str()); }
+void error(const String& s) { answer = "error: " + s.s; if (aloud) printf(">{\"error\":\"%s\"}\n", s.c_str()); }
+void ok() { answer = "ok"; if (aloud) puts(">{\"ok\":true}"); }
 bool listening() { return true; }
 }
 namespace guest { bool on() { return false; } int phones() { return 0; } }
@@ -370,7 +371,33 @@ static int later(bool broken) {
   return bad;
 }
 
+// "./screens talk": the Room app with two sensors and a day of history, as if it was on the cable. Commands on the input, one a line;
+// "wait <ms>" lets time pass. tools/room_page_test.mjs puts pc/room.html in front of it.
+static int talk() {
+  canvas.setColorDepth(16);
+  canvas.createSprite(SCREEN_W, SCREEN_H);
+  apps = {roomApp()};
+  power.ok = true, power.percent = 72, power.tempC = 31;
+  wall = time(nullptr) ? 1798680600 : 0;
+  plugIn();
+  plugged = true;
+  openApp("room");
+  for (int i = 0; i < 26 * 3600; i++) { airC = 21 + 2 * sinf(i / 14000.0f); airH = 48 - 6 * sinf(i / 14000.0f); ms += 1000; roomApp()->background(); if (i % 8 == 0) roomApp()->loop(Input()); }
+  cmd::aloud = true;
+  char l[300];
+  while (fgets(l, sizeof l, stdin)) {
+    l[strcspn(l, "\r\n")] = 0;
+    if (!strncmp(l, "wait ", 5)) { for (int n = atoi(l + 5) / 100; n > 0; n--) pass(Input(), 100); puts("."); }
+    else if (!strcmp(l, "ping")) cmd::ok();
+    else if (strncmp(l, "room ", 5)) cmd::error("unknown command, try help");
+    else { const std::string s = l + 5; const size_t sp = s.find(' '); if (!roomApp()->command(s.substr(0, sp), sp == std::string::npos ? String() : String(s.substr(sp + 1)))) cmd::error("unknown room command"); }
+    fflush(stdout);
+  }
+  return 0;
+}
+
 int main(int argc, char** argv) {
+  if (argc > 1 && !strcmp(argv[1], "talk")) return talk();
   if (argc > 2 && !strcmp(argv[1], "woke")) return woke(strtoul(argv[2], nullptr, 10), argc > 3);
   if (argc > 3 && !strcmp(argv[1], "clock")) return clockWoke(atol(argv[2]), atol(argv[3]));
   if (argc > 1) return later(argc > 2);
