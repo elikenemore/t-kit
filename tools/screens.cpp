@@ -105,7 +105,8 @@ bool connected() { return joined; }
 void off() { joined = false; }
 void syncTime() {}
 void forgetAll() { settings.ssid = ""; }
-bool fetch(const Request&, Answer done, const void*) { waiting = done; return true; }
+static int asks = 0;
+bool fetch(const Request&, Answer done, const void*) { waiting = done; asks++; return true; }
 void cancel(const void*) { waiting = nullptr; }
 static void answerNow() { if (waiting) { Answer w = waiting; waiting = nullptr; w(netStatus, netBody); } }
 }
@@ -221,12 +222,12 @@ static void ask(App* a, const std::string& line) {
   if (!a->command(line.substr(0, sp), sp == std::string::npos ? String() : String(line.substr(sp + 1)))) answer = "unknown";
 }
 static void wait(int seconds, int step = 500) { for (int i = 0; i < seconds * 1000 / step; i++) pass(Input(), step); }
-static void nap(uint32_t seconds) {
-  for (App* a : apps) a->sleeping();
+static void nap(uint32_t seconds) {  // 0: no sleep, it crashes right now
+  if (seconds) for (App* a : apps) a->sleeping();
   FILE* f = fopen("out/rtc.bin", "wb");
   fwrite(__start_rtcmem, 1, __stop_rtcmem - __start_rtcmem, f);
   fclose(f);
-  check(!system(("./screens clock " + std::to_string(ms / 1000 + rtc0 + seconds) + " " + std::to_string(seconds)).c_str()), "the clock after a nap");
+  check(!system(("./screens clock " + std::to_string(ms / 1000 + rtc0 + seconds) + " " + std::to_string(seconds)).c_str()), seconds ? "the clock after a nap" : "a crash while the timer rings: it does not ring and crash for ever");
 }
 static int clockWoke(uint32_t at, uint32_t slept) {
   FILE* f = fopen("out/rtc.bin", "rb");
@@ -242,6 +243,8 @@ static int clockWoke(uint32_t at, uint32_t slept) {
   ask(clockApp(), "status");
   printf("     %s\n", answer.c_str());
   if (slept == 60) return !(says("\"left\":239") && says("\"running\":true") && says("[2000,5000]") && says("\"ms\":719") && !rang);
+  if (!slept) return rang || !says("\"running\":false,\"left\":2}");
+  if (slept > 3600000) return !says("\"stopwatch\":{\"running\":false,\"ms\":3599999999");
   return !(rang && says("\"ms\":3129"));
 }
 static void listTests() {
@@ -418,6 +421,11 @@ static void clockTests() {
   ask(c, "timer 300");
   nap(60);
   nap(301);
+  nap(1001 * 3600);
+  ask(c, "timer 2");
+  for (answer.clear(); !says("\"ringing\":\"timer\"");) pass(Input(), 500);
+  nap(0);
+  ask(c, "stop");
   for (const char* cmd : {"timer stop", "stopwatch reset"}) ask(c, cmd);
   // what the weather service might say
   const std::string good = R"({"current":{"temperature_2m":5.2,"apparent_temperature":2,"weather_code":2,"is_day":1,"wind_speed_10m":14},"hourly":{"time":["2026-12-30T19:00"],"temperature_2m":[5,4,3,2],"precipitation_probability":[0,10,90,null]},"daily":{"time":["2026-12-30","2026-12-31"],"weather_code":[61,3],"temperature_2m_max":[9,7],"temperature_2m_min":[-1,2],"precipitation_probability_max":[20,80]}})";
@@ -450,6 +458,20 @@ static void clockTests() {
   net::netStatus = 200;
   net::netBody = good;
   check(true, "4000 broken weather answers");
+  bool fresh = true, once = true;
+  for (int t : {11, 12}) {  // seen as a number with a sign, 25 days are in the past at one of these times
+    net::netBody = std::string(good).replace(good.find("5.2"), 3, std::to_string(t));
+    ms = (ms + 25 * 86400000u) & ~1u;
+    net::asks = 0;
+    for (int j = 0; j < 100; j++) pass(Input(), 100);
+    ask(c, "weather");
+    fresh &= says(("\"temp\":" + std::to_string(t)).c_str());
+    once &= net::asks == 1;
+    openApp("clock");
+  }
+  check(fresh, "it still asks for the weather after 25 days");
+  check(once, "and one answer is enough");
+  net::netBody = good;
   space = 100;
   ask(c, "face 2");
   space = 1 << 20;
@@ -781,6 +803,9 @@ static int wrap() {
   ask(clockApp(), "stop");
   ask(clockApp(), "status");
   check(says(("\"ms\":" + std::to_string(ms - t0)).c_str()), "the stopwatch too");
+  for (int i = 0; i < 1200; i++) pass(Input(), 3600000);
+  ask(clockApp(), "status");
+  check(says("\"stopwatch\":{\"running\":false,\"ms\":3599999999"), "after 1000 hours it stops, and does not begin again");
   ask(roomApp(), "now");
   check(says("\"tempC\":22") || says("\"tempC\":21.9"), "and so does Room");
   return bad;

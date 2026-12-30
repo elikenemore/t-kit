@@ -9,6 +9,7 @@
 namespace {
 const char* const PATH = "/clock.json";
 constexpr int MAX_ALARMS = 8, MAX_TIMER = 6 * 3600;
+constexpr uint32_t MAX_WATCH = 1000 * 3600000u - 1;  // 999:59:59.99. After 1193 hours millis() begins at zero again
 constexpr uint16_t SKY = rgb(125, 200, 255), SUN = rgb(255, 200, 60), CLOUD = rgb(170, 182, 206);
 
 struct Alarm { uint8_t h = 7, m = 0, days = 0; bool on = true; };  // days: bit 0 is Sunday, 0 = once
@@ -262,7 +263,7 @@ struct ClockApp : App {
   ui::TextEntry entry;
   String query, netError;
   bool asking = false, up = false, firstTown = false;
-  uint32_t upAt = 0, tryAt = 0;
+  uint32_t upAt = 0, failedAt = 0, restMs = 0;  // restMs: ms to wait after it failed
   Page asker = WEATHER;  // where the town was asked for
   // sun and moon, worked out once a minute
   struct Heavens {
@@ -298,7 +299,7 @@ struct ClockApp : App {
       else { running = true; endAt = millis() + max<int64_t>(0, l); }
     }
     laps.assign(kept.laps, kept.laps + min<int>(kept.nLaps, 99));
-    swHeld = kept.watch + (kept.swOn ? slept : 0);
+    swHeld = min<int64_t>(kept.watch + (kept.swOn ? slept : 0), MAX_WATCH);
     swStart = millis();
     swOn = kept.swOn;
     fPart = kept.part % 8;
@@ -478,8 +479,10 @@ struct ClockApp : App {
     if (running && !demo && (int32_t)(millis() - endAt) >= 0) {
       running = false;
       leftMs = setSec * 1000UL;
+      keep();  // before anything that could crash, or it would ring and crash again after every start
       ring_(TIMER_RING);
     }
+    if (swOn && !demo && watch() >= MAX_WATCH) { swHeld = MAX_WATCH; swOn = false; }
     if (fOn && !demo && (int32_t)(millis() - fEnd) >= 0) {
       fPart = (fPart + 1) % 8;
       fEnd = millis() + fMs(fPart);
@@ -529,7 +532,7 @@ struct ClockApp : App {
   void online() {
     if (demo) return;
     bool want = query.length() || stale() || !net::timeValid() || resync;
-    if (!want || !settings.ssid.length() || (int32_t)(millis() - tryAt) < 0) {
+    if (!want || !settings.ssid.length() || millis() - failedAt < restMs) {
       if (up && !asking && millis() - upAt > 6000) { net::off(); up = false; }
       return;
     }
@@ -556,7 +559,7 @@ struct ClockApp : App {
     townFailed();
     query = "";
     resync = false;
-    tryAt = millis() + 60000;
+    failedAt = millis(), restMs = 60000;
     if (up) { net::off(); up = false; }
   }
   void findTown() {
@@ -594,7 +597,7 @@ struct ClockApp : App {
     place = towns[i];
     towns.clear();
     wx.at = 0;
-    tryAt = 0;
+    restMs = 0;
     page = asker;
     save();
   }
@@ -609,7 +612,7 @@ struct ClockApp : App {
       JsonDocument d;
       if (status != 200 || deserializeJson(d, body) || !d["current"].is<JsonObject>()) {
         netError = "The weather service did not answer";
-        tryAt = millis() + 120000;
+        failedAt = millis(), restMs = 120000;
         return;
       }
       readWeather(d);
@@ -644,7 +647,7 @@ struct ClockApp : App {
       mktime(&m);
       w.d[i] = {(uint8_t)(m.tm_wday % 7), (uint8_t)(q["weather_code"][i] | 0), (uint8_t)constrain(q["precipitation_probability_max"][i] | 0, 0, 100), deg(q["temperature_2m_max"][i]), deg(q["temperature_2m_min"][i])};
     }
-    w.at = millis() | 1;
+    w.at = max<uint32_t>(1, millis());  // not | 1: one from the next millisecond would be the oldest there is, and it would ask again
     wx = w;
   }
   int temp(float c) const { return lroundf(place.f ? c * 1.8f + 32 : c); }
@@ -665,7 +668,7 @@ struct ClockApp : App {
     load();
     touched = millis();
     netError = "";
-    tryAt = 0;
+    restMs = 0;
     lapTop = 0;
     if (!ringing && !demo) page = want >= 0 ? (Page)want : running ? TIMER : swOn ? WATCH : fOn ? FOCUS : FACE;
     want = -1;
@@ -763,7 +766,7 @@ struct ClockApp : App {
     firstTown = takeFirst;
     asker = WEATHER;
     netError = "";
-    tryAt = 0;
+    restMs = 0;
     towns.clear();
     townList.clear();
     page = TOWNS;
