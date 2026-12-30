@@ -13,6 +13,9 @@ App* clockApp();     // app_clock.cpp
 App* batteryApp();   // app_battery.cpp
 App* roomApp();      // app_room.cpp: temperature, humidity, pressure from plugged-in sensors
 String roomGlance(bool brief = false); // the same: "71 F  48%" for the home screen, "" without a sensor. brief: only the temperature
+uint32_t roomPeekEvery();              // app_room.cpp, while it sleeps: seconds between two looks at the sensors, 0 = never
+void roomPeek();                       // one such look. Nothing else runs then, not even the storage
+void roomPeekFailed();
 float roomLux();                       // and the light it measures, NAN without a light sensor
 App* gameApp();      // app_game.cpp
 App* settingsApp();  // app_settings.cpp

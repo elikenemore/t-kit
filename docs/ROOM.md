@@ -52,7 +52,7 @@ With a sensor plugged in, the home screen shows temperature and humidity at the 
 ## Good to know
 
 - The history has a value every 2 minutes for a day and every 15 minutes for a week. Of every day it keeps the lowest, highest and mean for a year. It is written to the flash every 20 minutes while the home screen or a calm app like Clock or Settings is open, when you leave Room, and before sleep or a restart.
-- While the T-Embed sleeps, nothing is measured.
+- While the T-Embed sleeps, nothing is measured, unless you turn on **Adjust > Measure while it sleeps**. Then it wakes every 15 minutes for one or two seconds with a dark screen, reads the sensors and sleeps again. CO2 is left out, as that takes too long. It stops at 5 % battery. This is new and has only run on a PC so far. If it ever goes wrong, the T-Embed starts normally and turns it off by itself.
 - Room uses no radio. It pauses while the NFC app is open, because the tag reader is on the same wires.
 - A CO2 sensor uses a lot of power. Room stops it when the T-Embed goes to sleep. High up in the mountains it reads too little unless it knows the air pressure, so add a pressure sensor or set the height of your place.
 
@@ -112,6 +112,7 @@ room stream 5
 - `days <what>` has the lowest, highest and mean of each of the last seven days, today first.
 - `year <what>` has the lowest, highest and mean of every day, oldest first, up to `lastDay`.
 - `facts <day|week>` has what stood out, in words.
+- `asleep <on|off>`: measure every 15 minutes while it sleeps.
 - `stream <seconds>` sends an event that often until `room stream off`.
 - `warn <warm|cold|damp> <C, or %, or off>` sets a warning. It arrives as `!{"event":"room","warning":"temp", ...}`.
 - `sensors` lists the boards with their addresses and uncorrected readings.

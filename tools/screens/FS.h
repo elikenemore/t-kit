@@ -17,6 +17,8 @@ struct File {
 };
 }  // namespace fs
 struct Files {  // in memory
+  bool begin(bool = false, const char* = "", int = 0, const char* = "");  // brings the history from the run before
+  void end() {}
   bool exists(const char* p);
   bool exists(const String& p) { return exists(p.c_str()); }
   fs::File open(const char* p, const char* mode = "r");

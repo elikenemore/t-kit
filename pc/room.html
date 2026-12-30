@@ -177,7 +177,7 @@ class Log {
     const w = to - from, a = this.points(key, from - w, from), l = a.length > 20 || w > DAY + HOUR ? a : this.points(key, from - w, from, true)
     return l.map(p => ({ ...p, t: p.t + w }))
   }
-  gap(from, to) { const w = to - from; return w <= 20 * MIN ? 15000 : w <= DAY + HOUR ? 7 * MIN : w <= 8 * DAY ? 80 * MIN : 1.6 * DAY }  // more than this between two points: nobody measured
+  gap(from, to) { const w = to - from; return w <= 20 * MIN ? 15000 : w <= DAY + HOUR ? 17 * MIN : w <= 8 * DAY ? 80 * MIN : 1.6 * DAY }  // more than this between two points: nobody measured
   oldest() { let t = Infinity; for (const k of KINDS) for (const s of this.coarse[k.key].keys()) t = Math.min(t, s * 15 * MIN); for (const k of KINDS) for (const s of this.days[k.key].keys()) t = Math.min(t, s); return t }
   keep() { const o = {}; for (const k of KINDS) if (this.coarse[k.key].size) o[k.key] = [...this.coarse[k.key]].sort((a, b) => a[0] - b[0]).flatMap(([s, v]) => [s, +v[0].toFixed(2)]); return o }
   keepDays() { const o = {}; for (const k of KINDS) if (this.days[k.key].size) o[k.key] = [...this.days[k.key]].map(([t, v]) => [t, v[0], v[2], v[3]]); return o }

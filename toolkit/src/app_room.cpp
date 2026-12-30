@@ -46,12 +46,24 @@ constexpr uint32_t MAGIC = 0x526F6F31;
 RTC_NOINIT_ATTR uint32_t session, sessionNot;  // survives sleep and restarts, not a power cut. That is how to tell whether the clock kept going
 uint32_t rtcS() { return esp_clk_rtc_time() / 1000000; }
 
+// What it measured while it slept, until the next real start writes it into the history. The corrections are here too, as the storage
+// is not even opened for such a look
+struct Peeks {
+  static constexpr int N = 96;  // a day
+  float tempFix, humidFix, caseFix, metres;
+  uint16_t n;
+  uint32_t s[N];  // on the clock that goes on while it sleeps
+  int16_t v[N][CHANNELS];
+};
+RTC_DATA_ATTR Peeks peeks = {};
+constexpr int PEEK_S = 900;
+
 constexpr uint16_t WATER = rgb(96, 165, 250), SKY = rgb(167, 139, 250), LEAF = rgb(52, 211, 153), SUN = rgb(250, 204, 21), WARM = rgb(251, 146, 120);
 
 struct RoomApp : App {
   RoomApp() : App("room", "Room", "Temperature, air and pressure here", Icon::Home, WARM), chips(wire) {}
   enum Page : uint8_t { NOW, GRAPH, DAYS, YEAR, NEWS, COMFORT, OUTLOOK, HEIGHT, PLUGS, PAGES, OPTIONS, EDIT, WIPE } page = NOW;
-  enum Opt : uint8_t { UNITS, TEMP_FIX, HUMID_FIX, HIGH_UP, FROM_CASE, NUDGE, CLEAR, TOO_WARM, TOO_COLD, TOO_DAMP };
+  enum Opt : uint8_t { UNITS, TEMP_FIX, HUMID_FIX, HIGH_UP, FROM_CASE, NUDGE, CLEAR, TOO_WARM, TOO_COLD, TOO_DAMP, ASLEEP };  // editDraw has a list in this order
 
   I2c wire;
   Chips chips;
@@ -73,7 +85,7 @@ struct RoomApp : App {
   int64_t offSince = 0;  // -1: nobody will ever know, because the clock was not set before either
   uint32_t bootS = 0;
   // kept
-  bool metric = false, nudge = true;
+  bool metric = false, nudge = true, asleep = false;  // asleep: also measures then
   float tempFix = 0, humidFix = 0, metres = NAN, caseFix = NAN;
   Watch warm, damp;       // warnings for the temperature and the humidity, kept too
   uint32_t blinkAt = 0;
@@ -178,6 +190,7 @@ struct RoomApp : App {
     if (!store::load("/room.json", j)) return;
     metric = j["metric"] | false;
     nudge = j["nudge"] | true;
+    asleep = j["asleep"] | false;
     tempFix = constrain(j["temp"] | 0.0f, -15.0f, 15.0f);
     humidFix = constrain(j["humidity"] | 0.0f, -30.0f, 30.0f);
     metres = j["metres"] | NAN;
@@ -191,6 +204,7 @@ struct RoomApp : App {
     JsonDocument j;
     j["metric"] = metric;
     j["nudge"] = nudge;
+    j["asleep"] = asleep;
     j["temp"] = tempFix;
     j["humidity"] = humidFix;
     if (!isnan(metres)) j["metres"] = metres;
@@ -221,6 +235,7 @@ struct RoomApp : App {
     if (log->session == session && now >= log->rtcS) { // it slept, or started again: the clock went on, so everything is still in its place
       offSince = log->offSince;
       bootS = log->bootS;
+      takePeeks();
       log->day.advance(now);
       log->week.advance(now);
       return true;
@@ -233,6 +248,53 @@ struct RoomApp : App {
     log->day.begin(now / Day::S);
     log->week.begin(now / Week::S);
     return true;
+  }
+  void takePeeks() {
+    for (int i = 0; i < peeks.n && i < Peeks::N; i++) {
+      if (peeks.s[i] / Day::S <= log->day.slot || peeks.s[i] > rtcS()) continue;
+      float x[CHANNELS];
+      for (int c = 0; c < CHANNELS; c++) x[c] = unpack((Ch)c, peeks.v[i][c]);
+      log->day.add(peeks.s[i], x);
+      log->week.add(peeks.s[i], x);
+      dirty = true;
+    }
+    peeks.n = 0;
+  }
+  // The timer woke it from deep sleep just for this. Two seconds, then it sleeps again
+  void peek() {
+    tempFix = peeks.tempFix, humidFix = peeks.humidFix, caseFix = peeks.caseFix, metres = peeks.metres;
+    auto done = [&] {
+      if (!chips.looked) return false;
+      for (auto& c : chips.chip) if (c.kind != NO_CHIP && c.kind != SCD4X && !c.goodAt) return false;  // CO2 takes too long and too much
+      return true;
+    };
+    for (const uint32_t t = millis(); millis() - t < 3500 && !done(); delay(5)) chips.poll(millis());
+    chips.sleep();
+    read(millis());
+    if (peeks.n >= Peeks::N) {  // a whole day asleep: once a day it opens the storage
+      if (!LittleFS.begin(false, "/littlefs", 10, "spiffs")) return;
+      float x[CHANNELS];
+      memcpy(x, val, sizeof x);
+      if (ready()) {
+        log->day.add(rtcS(), x);
+        log->week.add(rtcS(), x);
+        dirty = true;
+        save();
+      }
+      peeks.n = 0;
+      LittleFS.end();
+      return;
+    }
+    peeks.s[peeks.n] = rtcS();
+    for (int c = 0; c < CHANNELS; c++) peeks.v[peeks.n][c] = pack((Ch)c, val[c]);
+    peeks.n++;
+  }
+  uint32_t peekEvery() const { return asleep && log && !unsaved ? PEEK_S : 0; }
+  void peekFailed() {
+    if (!ready()) return;
+    asleep = false;
+    saveOptions();
+    ui::toast("Measuring while asleep went wrong, so it is off now", col::warn, 6000);
   }
   void placeOld() {  // the clock is set now: what was measured before the power cut moves to where it belongs
     if (offSince <= 0 || !net::timeValid()) return;
@@ -277,7 +339,13 @@ struct RoomApp : App {
     const App* a = currentApp();
     return !a || !strcmp(a->id, "room") || !strcmp(a->id, "battery") || !strcmp(a->id, "settings") || !strcmp(a->id, "clock") || !strcmp(a->id, "lamp");
   }
-  void sleeping() override { chips.sleep(); save(); if (yearNew && millis() - yearSaved > 1800000) saveYear(); }
+  void sleeping() override {
+    chips.sleep();
+    peeks.n = 0;
+    peeks.tempFix = tempFix, peeks.humidFix = humidFix, peeks.caseFix = caseFix, peeks.metres = metres;
+    save();
+    if (yearNew && millis() - yearSaved > 1800000) saveYear();
+  }
 
   // The week gives every day its lowest, highest and mean. As it remembers seven days, nothing is lost when this is not saved for a while
   static constexpr uint32_t YEAR_MAGIC = 0x52594541;
@@ -496,6 +564,7 @@ struct RoomApp : App {
     }
     if (has(HUMID)) add(TOO_DAMP, "Warn when it is damper than", isnan(damp.hi) ? String("off") : num(HUMID, damp.hi) + " %");
     if (has(CO2)) add(NUDGE, "Say when it is stuffy", nudge ? "on" : "off");
+    add(ASLEEP, "Measure while it sleeps", asleep ? "on" : "off");
     add(CLEAR, "Start the history again", "");
     opts.sel = constrain(keep, 0, (int)optIds.size() - 1);
   }
@@ -504,6 +573,7 @@ struct RoomApp : App {
     sfx::tick();
     if (o == UNITS) { metric = !metric; saveOptions(); openOptions(); return; }
     if (o == NUDGE) { nudge = !nudge; saveOptions(); openOptions(); return; }
+    if (o == ASLEEP) { asleep = !asleep; saveOptions(); openOptions(); if (asleep) ui::toast("Every 15 minutes, with a dark screen", color, 3000); return; }
     if (o == CLEAR) { page = WIPE; return; }
     editing = o;
     editV = o == TOO_WARM ? conv(TEMP, isnan(warm.hi) ? val[TEMP] + 3 : warm.hi) : o == TOO_COLD ? conv(TEMP, isnan(warm.lo) ? val[TEMP] - 3 : warm.lo) : o == TOO_DAMP ? isnan(damp.hi) ? 65 : damp.hi
@@ -1082,7 +1152,7 @@ struct RoomApp : App {
 
   // ---------------------------------------------------------------- commands
   const char* help() override {
-    return "now | history <temp|humidity|pressure|co2|light|inside> <hours, 1 to 168> | sensors | units <c|f> | correct <temp|humidity> <real value now, in C or %, or off> | height <metres above the sea|off> | warn <warm|cold|damp> <C, or %, or off> | zero | stream <seconds|off> | days <what> | page <1-9> | facts <day|week> | year <what> | clear yes";
+    return "now | history <temp|humidity|pressure|co2|light|inside> <hours, 1 to 168> | sensors | units <c|f> | correct <temp|humidity> <real value now, in C or %, or off> | height <metres above the sea|off> | warn <warm|cold|damp> <C, or %, or off> | asleep <on|off> | zero | stream <seconds|off> | days <what> | page <1-9> | facts <day|week> | year <what> | clear yes";
   }
   static void put(JsonDocument& d, const char* k, float v, int digits) { if (!isnan(v)) d[k] = serialized(String(v, digits)); }
   void nowJson(JsonDocument& d) {  // always in C, %, hPa, ppm and lux. What nobody measures is left out
@@ -1228,6 +1298,10 @@ struct RoomApp : App {
       saveOptions();
       d["ok"] = true;
       d["added"] = serialized(String(t ? tempFix : humidFix, 1));
+    } else if (verb == "asleep" && (args == "on" || args == "off")) {
+      asleep = args == "on";
+      saveOptions();
+      d["ok"] = true;
     } else if (verb == "height" && args.length()) {
       if (args != "off" && (args.toFloat() < -430 || args.toFloat() > 8900)) { cmd::error("height <metres above the sea>, or off"); return true; }
       metres = args == "off" ? NAN : args.toFloat();
@@ -1380,4 +1454,7 @@ String roomGlance(bool brief) {
   if (a.demo || !a.measured()) return "";
   return String(lroundf(a.conv(TEMP, a.val[TEMP]))) + " " + a.unit(TEMP) + (!brief && a.has(HUMID) ? "  " + String(lroundf(a.val[HUMID])) + "%" : String());
 }
+uint32_t roomPeekEvery() { return theRoom().peekEvery(); }
+void roomPeek() { theRoom().peek(); }
+void roomPeekFailed() { theRoom().peekFailed(); }
 float roomLux() { return theRoom().lux(); }

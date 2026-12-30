@@ -5,6 +5,7 @@ extern TFT_eSPI tft;
 extern TFT_eSprite canvas;
 extern std::vector<App*> apps;  // the built-in ones, in home screen order. Scripts are in scripts::all()
 void coreBegin();
+bool peekBoot();
 void setBacklight(uint8_t level);
 Input readInput(bool& backHeld);
 void swallowPress();       // a button that is down right now does nothing when it comes up

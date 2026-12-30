@@ -7,11 +7,13 @@
 #include <WiFi.h>
 #include <driver/i2s.h>
 #include <driver/rtc_io.h>
+#include <esp_private/esp_clk.h>
 #include <esp_sleep.h>
 #include <esp_task_wdt.h>
 #include <time.h>
 #define XPOWERS_CHIP_BQ25896
 #include <XPowersLib.h>
+#include "apps.h"
 #include "core_internal.h"
 
 TFT_eSPI tft;
@@ -397,6 +399,13 @@ void closeApps() {
   for (App* a : apps) a->sleeping();
 }
 
+// In deep sleep it can wake for a moment, with a dark screen, only to let Room read its sensors (see peekBoot)
+RTC_DATA_ATTR static uint32_t wakeAt = 0, peekS = 0;  // when it really has to wake, on the clock that goes on, and every how many seconds it peeks. 0 = not
+RTC_NOINIT_ATTR static uint32_t peekMark;             // still set after a restart: the peek did not end well
+constexpr uint32_t PEEKING = 0x5065656B;
+static uint32_t sleepClockS() { return esp_clk_rtc_time() / 1000000; }
+static void down();
+
 static uint32_t wakeS = 0;
 void wakeWithin(uint32_t s) {
   wakeS = s;
@@ -407,12 +416,20 @@ void sleepNow(uint32_t wakeAfterS) {
   radiosOff();
   quiet();
   while (digitalRead(PIN_SIDE_KEY) == LOW) { delay(10); esp_task_wdt_reset(); }  // or it wakes at once. Something may lean on it for hours
+  const uint32_t first = !wakeS || (wakeAfterS && wakeAfterS < wakeS) ? wakeAfterS : wakeS;
+  wakeAt = first ? sleepClockS() + first : 0;
+  peekS = power.ok && power.percent <= 5 && !power.usb ? 0 : roomPeekEvery();
+  down();
+}
+static void down() {
   digitalWrite(PIN_POWER_EN, LOW);
   esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);  // or the pull-up is lost and the pin floats
   rtc_gpio_pullup_en((gpio_num_t)PIN_SIDE_KEY);
   rtc_gpio_pulldown_dis((gpio_num_t)PIN_SIDE_KEY);
   esp_sleep_enable_ext1_wakeup(1ULL << PIN_SIDE_KEY, ESP_EXT1_WAKEUP_ANY_LOW);
-  if (wakeAfterS && (!wakeS || wakeAfterS < wakeS)) esp_sleep_enable_timer_wakeup(wakeAfterS * 1000000ULL);
+  uint32_t s = wakeAt ? max<int32_t>(1, wakeAt - sleepClockS()) : 0;
+  if (peekS && (!s || peekS < s)) s = peekS;
+  if (s) esp_sleep_enable_timer_wakeup(s * 1000000ULL); else esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
   delay(50);
   esp_deep_sleep_start();
 }
@@ -427,6 +444,37 @@ void powerOff() {
 }
 
 // ================================================================ start-up
+// The first thing after a start. When the timer woke it only to look at the sensors, it does that and sleeps again: nothing below
+// happens, the screen stays dark. A press on the side button goes on as usual.
+bool peekBoot() {  // false: a peek went wrong and started everything again
+  if (peekMark == PEEKING) { peekMark = 0; return false; }
+  if (esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_TIMER || !peekS || (wakeAt && (int32_t)(wakeAt - sleepClockS()) < 4)) return true;
+  peekMark = PEEKING;
+  esp_task_wdt_init(15, true);
+  esp_task_wdt_add(nullptr);
+  pinMode(PIN_LCD_BL, OUTPUT);
+  digitalWrite(PIN_LCD_BL, LOW);
+  pinMode(PIN_POWER_EN, OUTPUT);
+  digitalWrite(PIN_POWER_EN, HIGH);
+  for (int p : {PIN_LCD_CS, PIN_SD_CS, PIN_CC_CS}) { pinMode(p, OUTPUT); digitalWrite(p, HIGH); }
+  pinMode(PIN_NFC_RST, OUTPUT);
+  digitalWrite(PIN_NFC_RST, LOW);
+  rtc_gpio_deinit((gpio_num_t)PIN_SIDE_KEY);
+  pinMode(PIN_SIDE_KEY, INPUT_PULLUP);
+  Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, 100000);
+  Wire.setTimeOut(20);
+  powerBegin();
+  powerPoll();
+  roomPeek();
+  if (power.ok && power.percent <= 5 && !power.usb) peekS = 0;  // the rest is for whoever wakes it
+  Wire.end();
+  esp_task_wdt_delete(nullptr);
+  peekMark = 0;
+  if (digitalRead(PIN_SIDE_KEY) == LOW) return true;
+  down();
+  return true;
+}
+
 void coreBegin() {
   pinMode(PIN_POWER_EN, OUTPUT);
   digitalWrite(PIN_POWER_EN, HIGH);

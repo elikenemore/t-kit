@@ -104,7 +104,7 @@ void chart(TFT_eSprite& g, int x, int y, int w, int h, int n, const std::functio
   for (int c = 0; c < w; c++) {
     if (isnan(v[c])) continue;
     const int cy = py(v[c]);
-    if (px >= 0 && c - px <= wide * 2) {
+    if (px >= 0 && c - px <= max(wide * 2, 4)) {
       for (int q = px + 1; q <= c; q++) {
         const int ly = qy + (cy - qy) * (q - px) / (c - px);
         g.drawFastVLine(x + q, ly, y + h - ly, under);
@@ -117,7 +117,7 @@ void chart(TFT_eSprite& g, int x, int y, int w, int h, int n, const std::functio
     px = c;
     qy = cy;
   }
-  if (px >= w - 1 - wide * 2) g.fillSmoothCircle(x + px, qy, 3, col::text, col::bg);
+  if (px >= w - 1 - max(wide * 2, 4)) g.fillSmoothCircle(x + px, qy, 3, col::text, col::bg);
 }
 
 void bars(TFT_eSprite& g, int x, int y, float dbm, uint16_t color) {

@@ -50,7 +50,7 @@ typedef uint8_t byte;
 typedef bool boolean;
 uint32_t millis();
 inline uint32_t micros() { return millis() * 1000; }
-inline void delay(int) {}
+void delay(int ms);  // time passes
 inline void yield() {}
 inline void delayMicroseconds(int) {}
 inline void pinMode(int, int) {}
