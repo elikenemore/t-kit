@@ -16,7 +16,7 @@ String roomGlance(bool brief = false); // the same: "71 F  48%" for the home scr
 uint32_t roomPeekEvery();              // app_room.cpp, while it sleeps: seconds between two looks at the sensors, 0 = never
 void roomPeek();                       // one such look. Nothing else runs then, not even the storage
 void roomPeekFailed();
-bool roomFileGood(const char* path, bool year);  // is this really a history of Room, or a year of it, from this version?
+bool roomFileGood(const char* path, bool year);  // is this really a history of Room, or a year of it, from this version or the one before?
 float roomLux();                       // and the light it measures, NAN without a light sensor
 App* gameApp();      // app_game.cpp
 App* settingsApp();  // app_settings.cpp

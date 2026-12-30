@@ -1,6 +1,6 @@
 # Room: sensors you plug in
 
-**Tools > Room** shows what the air around you is like. The T-Embed has no thermometer for the room and no barometer inside, so plug in a small sensor board. Without one, Room still shows and records how warm it is inside the case.
+**Tools > Room** shows what the air around you is like. The T-Embed has no thermometer for the room and no barometer inside, so plug in a small sensor board. Without one, Room still shows and records how warm it is inside the case, and it can [listen how loud it is](#how-loud-it-is) with the microphone that is built in.
 
 <img src="room/now.png" width="420" alt="Temperature, humidity, CO2, pressure and light on one page"> <img src="room/history.png" width="420" alt="Temperature over 24 hours">
 <img src="room/days.png" width="420" alt="The lowest and highest of each day"> <img src="room/facts.png" width="420" alt="What stood out in the last 24 hours">
@@ -60,6 +60,26 @@ Hold the knob for **Adjust**: units, corrections, and the height of your place. 
 - **The last 24 hours** also says from when to when a window was open, if the CO2 or humidity sensor agrees.
 - Turn it off with **Adjust > Ask when a window stays open**. The rules were tried on a PC with made-up rooms, not with real windows yet.
 
+## How loud it is
+
+This needs no sensor. Turn it on with **Adjust > Listen how loud it is**. It is off until you do.
+
+- Every 15 seconds the microphone is on for about one second. The T-Embed works out one number from it, about how loud it was in dB, and forgets the sound at once. It never records or keeps sound, and never sends it anywhere. Only the number goes into the history.
+- While it is on, a small microphone beside the title shows it on every page of Room. It is brighter in the second when it listens.
+- Everything else goes first. It does not listen while the T-Embed plays something, while another app uses the microphone, while you turn the knob, and in apps that need the T-Embed for themselves. It listens with the home screen, Room, Clock, Battery, Settings or Lights open. When an app wants the microphone, it gets it at once.
+- It does not listen while the T-Embed sleeps, also not with **Measure while it sleeps**. For a whole night keep it on USB: then only the screen goes dark.
+
+<img src="room/loud.png" width="420" alt="How loud it was in the last 24 hours"> <img src="room/loudnight.png" width="420" alt="How quiet the night was, without any sensor">
+
+It shows up like every other value: in the history, day by day, a usual day, the year, what stood out and last night. Good to know about the numbers:
+
+- They are rough. The microphone was never compared with a real sound level meter, so it can be off by some dB, and it hisses a little itself, so a very quiet room may read too high. What you can trust is whether it got quieter or louder. The scale is the one of the Sound app, but low tones count less, as they do for our ears (A-weighting).
+- Each value stands for 2 or 15 minutes. It is the mean of the sound's power, as in a sound level meter, not of the dB. So a short loud noise shows and does not get lost between quiet ones. The lowest value of a day is when it was quiet for a while.
+- It hears less than half a second of every 15. A single bang in between is missed.
+- **Last night** says how quiet it was. The WHO suggests less than about 30 dB in a bedroom, and single noises below 45. As the microphone is rough, the T-Embed calls it quiet up to 35, some noise up to 45, and loud above. The score is about the air only.
+
+## On the other screens
+
 With a sensor plugged in, the home screen shows temperature and humidity at the top, and the clock shows the temperature under the time.
 
 **Guess the room** (only without a sensor) learns once how much warmer the case is than the room. It is rough, and it pauses while charging.
@@ -92,7 +112,7 @@ Download [`pc/room.html`](../pc/room.html) (the arrow at the top right of that p
 
   | In the backup | Left out |
   |---|---|
-  | The history of Room: seven days and the year. Up to 20 minutes can be missing, as it is written that often | Everything that can hold a password, a code or a key: Wi-Fi, the phone link, guests, Bluetooth, radio, infrared, NFC, smart home |
+  | The history of Room: seven days and the year. One from the version before this fits too. Up to 20 minutes can be missing, as it is written that often | Everything that can hold a password, a code or a key: Wi-Fi, the phone link, guests, Bluetooth, radio, infrared, NFC, smart home |
   | The settings of Room, the alarms and the town of the clock, the lamp, the records of the games | Timers that are running |
   | Brightness, lights, volume, sleep, screen direction, clicks, time zone | |
   | Your Lua apps and what they saved. If you typed a password into one of them, it is in the file | |
@@ -129,7 +149,7 @@ uv run --with pyserial,pillow python tools/tk.py "open room" "room page 2" "wait
 
 [`examples/air.lua`](../examples/air.lua) is a small app on top of Room: one gauge and a score for the air.
 
-The commands work over USB and the phone page, like those of every app. Answers are always in C, %, hPa, ppm and lux, and what nobody measures is left out.
+The commands work over USB and the phone page, like those of every app. Answers are always in C, %, hPa, ppm, lux and dB, and what nobody measures is left out.
 
 ```
 room now
@@ -142,11 +162,12 @@ room stream 5
 !{"event":"room","time":1798680605,"tempC":21.54, ...}
 ```
 
-- `history <temp|humidity|pressure|co2|light|inside> <hours>`: oldest first, the last one is now. Above 24 hours there is one value every 15 minutes.
+- `history <temp|humidity|pressure|co2|light|inside|loud> <hours>`: oldest first, the last one is now. Above 24 hours there is one value every 15 minutes.
 - `days <what>` has the lowest, highest and mean of each of the last seven days, today first.
 - `year <what>` has the lowest, highest and mean of every day, oldest first, up to `lastDay`.
 - `facts <day|week>` has what stood out, in words.
 - `asleep <on|off>`: measure every 15 minutes while it sleeps.
+- `listen <on|off>`: every 15 seconds, how loud it is. `now` then has `loudDb` and `"listening":true`. Without a word it says whether it is on, how often it listened since the start, and how long the microphone takes to start.
 - `stream <seconds>` sends an event that often until `room stream off`.
 - `warn <warm|cold|damp> <C, or %, or off>` sets a warning. It arrives as `!{"event":"room","warning":"temp", ...}`.
 - Over USB only: `file restore room.bin` takes over a file that was put beside the real one as `/room.bin.new`, and restarts. `update` takes a new version in pieces. [`cable.cpp`](../toolkit/src/cable.cpp) has the rules for both.

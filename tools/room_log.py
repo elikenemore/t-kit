@@ -9,11 +9,11 @@
   uv run tools/room_log.py --live 5              a new row every 5 seconds until Ctrl+C, added to the file
   uv run tools/room_log.py -p PORT -o FILE       another port, another file
 
-Always in C, %, hPa, ppm and lux. A field is empty where nobody measured. The times are this computer's."""
+Always in C, %, hPa, ppm, lux and dB. A field is empty where nobody measured. The times are this computer's."""
 import argparse, csv, datetime, json, pathlib, sys, time
 
-HISTORY = {"temp": "tempC", "humidity": "humidity", "pressure": "hPa", "co2": "co2", "light": "lux", "inside": "caseC"}
-LIVE = ["tempC", "humidity", "hPa", "seaHpa", "co2", "lux", "caseC", "dewC", "climbedM"]
+HISTORY = {"temp": "tempC", "humidity": "humidity", "pressure": "hPa", "co2": "co2", "light": "lux", "inside": "caseC", "loud": "loudDb"}
+LIVE = ["tempC", "humidity", "hPa", "seaHpa", "co2", "lux", "caseC", "dewC", "climbedM", "loudDb"]
 
 
 def stamp(t):
@@ -25,6 +25,8 @@ def history(t, hours, now=None):
     now, columns, every = now or time.time(), {}, 0
     for what, name in HISTORY.items():
         r = t.send(f"room history {what} {hours}", 20)
+        if what == "loud" and isinstance(r, dict) and "error" in r:
+            continue    # a version from before that
         if not isinstance(r, dict) or "values" not in r:
             raise RuntimeError(f"no history of {what}: {r}")
         every = r["everyMinutes"] * 60
@@ -39,7 +41,7 @@ def history(t, hours, now=None):
     return rows
 
 
-def live(t, every, write, stop=lambda: False):
+def live(t, every, write, stop=lambda: False, names=LIVE):
     if not isinstance(r := t.send(f"room stream {every}"), dict) or not r.get("ok"):
         raise RuntimeError(f"it does not send: {r}")
     try:
@@ -56,7 +58,7 @@ def live(t, every, write, stop=lambda: False):
                 except ValueError:
                     continue
                 if e.get("event") == "room" and "warning" not in e:
-                    write([stamp(time.time()), *(e.get(k, "") for k in LIVE)])
+                    write([stamp(time.time()), *(e.get(k, "") for k in names)])
     finally:
         t.send("room stream off")
 
@@ -78,6 +80,11 @@ def main():
         print(f"{len(rows) - 1} rows in {a.out}")
         return
     new = not a.out.exists() or not a.out.stat().st_size
+    names = LIVE
+    if not new:     # an older table goes on with the columns it has
+        with open(a.out, newline="", encoding="utf-8") as f:
+            head = next(csv.reader(f), [])
+        names = head[1:] if head[:1] == ["time"] else LIVE
     with open(a.out, "a", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         if new:
@@ -88,7 +95,7 @@ def main():
             f.flush()
             print(*row, sep="  ", flush=True)
         try:
-            live(t, a.live, write)
+            live(t, a.live, write, names=names)
         except KeyboardInterrupt:
             print("Stopped. Saved in", a.out)
 
