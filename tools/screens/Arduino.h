@@ -16,7 +16,7 @@ using std::isnan; using std::max; using std::min; using std::abs;
 #define DEG_TO_RAD 0.017453292519943295769236907684886
 #define constrain(v, lo, hi) ((v) < (lo) ? (lo) : (v) > (hi) ? (hi) : (v))
 #define PROGMEM
-#define RTC_NOINIT_ATTR
+#define RTC_NOINIT_ATTR __attribute__((section("rtcmem")))  // screens.cpp keeps this part when it pretends to sleep
 #define F(s) s
 #define HIGH 1
 #define LOW 0

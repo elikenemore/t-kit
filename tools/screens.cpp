@@ -120,7 +120,63 @@ static void plugIn() {
 
 static int bad = 0;
 static void check(bool ok, const char* what) { printf("%s  %s\n", ok ? "ok  " : "FAIL", what); bad += !ok; }
-static void copyOut() { FILE* f = fopen("out/room.bin", "wb"); fwrite(disk["/room.bin"].data(), 1, disk["/room.bin"].size(), f); fclose(f); }
+extern char __start_rtcmem[], __stop_rtcmem[];  // the memory that survives sleep
+static void copyOut() {
+  FILE* f = fopen("out/room.bin", "wb");
+  fwrite(disk["/room.bin"].data(), 1, disk["/room.bin"].size(), f);
+  fclose(f);
+  f = fopen("out/rtc.bin", "wb");
+  fwrite(__start_rtcmem, 1, __stop_rtcmem - __start_rtcmem, f);
+  fclose(f);
+}
+
+// Slept for this many minutes and woke up: the memory for that and its clock went on. Awake for 10 minutes each time
+static int slept(int minutes, int times) {
+  const uint32_t was = rtc0;
+  for (int k = 0; k < times; k++) check(!system(("./screens woke " + std::to_string(ms / 1000 + rtc0 + (k + 1) * minutes * 60 + k * 600) + (k + 1 == times ? " last" : "")).c_str()), "sleep and wake");
+  rtc0 = was;
+  return 0;
+}
+static int woke(uint32_t at, bool last) {
+  static char b[65536];
+  FILE* f = fopen("out/room.bin", "rb");
+  disk["/room.bin"].assign(b, fread(b, 1, sizeof b, f));
+  fclose(f);
+  f = fopen("out/rtc.bin", "rb");
+  if (fread(__start_rtcmem, 1, __stop_rtcmem - __start_rtcmem, f) != size_t(__stop_rtcmem - __start_rtcmem)) return 1;
+  fclose(f);
+  ms = 0;
+  rtc0 = at;
+  canvas.setColorDepth(16);
+  canvas.createSprite(SCREEN_W, SCREEN_H);
+  apps = {roomApp(), batteryApp()};
+  power.ok = true;
+  power.tempC = 24;
+  power.percent = 50;
+  for (int i = 0; i < 1200; i++) pass(Input(), 500);
+  roomApp()->sleeping();
+  copyOut();
+  if (!last) return 0;
+  // Ten naps of 7 minutes and ten times 10 minutes awake: the curve from before has to begin 170 minutes ago, 85 steps
+  roomApp()->command("history", "inside 6");
+  std::vector<float> v;
+  for (const char* p = strchr(answer.c_str(), '[') + 1; *p && *p != ']'; p = *p == ',' ? p + 1 : p) { v.push_back(*p == 'n' ? NAN : atof(p)); while (*p && *p != ',' && *p != ']') p++; }
+  int step = 0;
+  while (step < 180 && !(v[179 - step] > 26)) step++;
+  printf("the old curve begins %d steps ago\n", step);
+  if (step < 84 || step > 86) return 1;
+  roomApp()->command("history", "inside 48");
+  v.clear();
+  for (const char* p = strchr(answer.c_str(), '[') + 1; *p && *p != ']'; p = *p == ',' ? p + 1 : p) { v.push_back(*p == 'n' ? NAN : atof(p)); while (*p && *p != ',' && *p != ']') p++; }
+  step = 0;
+  while (step < 100 && !(v[v.size() - 1 - step] > 26)) step++;
+  printf("and in the week %d steps ago\n", step);
+  batteryApp()->command("history", "6");
+  int known = 0;
+  for (const char* p = strstr(answer.c_str(), "50"); p; p = strstr(p + 2, "50")) known++;
+  printf("the battery wrote down %d values\n", known);
+  return step < 10 || step > 12 || known < 25;
+}
 
 // Started again after a power cut: the clocks begin at zero, and only ten minutes later the real time is known
 static int later(bool broken) {
@@ -159,6 +215,7 @@ static int later(bool broken) {
 }
 
 int main(int argc, char** argv) {
+  if (argc > 2 && !strcmp(argv[1], "woke")) return woke(strtoul(argv[2], nullptr, 10), argc > 3);
   if (argc > 1) return later(argc > 2);
   canvas.setColorDepth(16);
   canvas.createSprite(SCREEN_W, SCREEN_H);
@@ -209,6 +266,8 @@ int main(int argc, char** argv) {
   check(disk.count("/room.bin") && !disk.count("/room.tmp"), "going to sleep saves it");
   copyOut();
   check(!system((std::string(argv[0]) + " later").c_str()), "a new start reads it");
+  copyOut();
+  slept(7, 10);
   printf("the file has %d bytes\n", (int)disk["/room.bin"].size());
   check(!room->command("bad", ""), "an unknown command is not answered");
   for (const char* c : {"history", "history x 3", "history temp 900", "correct temp 20", "correct temp", "height 99999", "page 6", "page 99", "zero", "clear", "days", "days x"}) {
