@@ -12,6 +12,7 @@
 #include <map>
 #include <set>
 #include "../toolkit/src/apps.h"
+#include "../toolkit/src/battery_core.h"
 #include "../toolkit/src/core_internal.h"
 #include "../toolkit/src/extender.h"
 #include "../toolkit/src/guest.h"
@@ -102,6 +103,7 @@ void injectInput(const Input& in) { injected.turn += in.turn, injected.click |= 
 static uint32_t sleptFor = 0;
 void sleepNow(uint32_t s) { sleptFor = s; off = true; }
 void powerOff() { off = true; }
+bool switchingOff() { return false; }
 static int closed = 0;  // how often it closed the apps, as it does before a restart
 void closeApps() { closed++; for (App* a : apps) a->sleeping(); }
 void wakeWithin(uint32_t) {}
@@ -807,6 +809,26 @@ static void restoreTests() {
   for (const std::string& w : {std::string(""), std::string("[1]"), std::string("{\"face\":"), std::string("null"), "{\"x\":\"" + std::string(17000, 'x') + "\"}"}) { upload("/clock.json.new", w); expect("file restore clock.json", ERR + "clock.json is damaged"); }
   upload("/year.bin.new", room);
   expect("file restore year.bin", ERR + "year.bin is damaged");
+  upload("/battery.bin.new", std::string(5460, 'x'));
+  expect("file restore battery.bin", ERR + "battery.bin is damaged");
+  upload("/battery.bin.new", room);
+  upload("/clock.json.new", clock);
+  expect("file restore clock.json battery.bin", ERR + "battery.bin is damaged");
+  {
+    cell::Book* b = (cell::Book*)calloc(1, sizeof(cell::Book));
+    b->make(20817).full = 1230, b->seal();
+    const std::string good((const char*)b, sizeof *b);
+    free(b);
+    upload("/battery.bin.new", good);
+    expect("file restore battery.bin", OK);
+    off = false;
+    check(disk["/battery.bin.back"] == good, "the record of the battery waits for the next start");
+    cabled::takeBack();
+    check(disk["/battery.bin"] == good && !left(), "and is there then");
+    expect("battery days", ">{");
+    drop("/battery.bin");
+    restarts--;
+  }
   upload("/clock.json.new", clock);
   upload("/room.bin.new", room);
   usbOut.clear();

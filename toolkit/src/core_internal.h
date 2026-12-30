@@ -11,6 +11,7 @@ Input readInput(bool& backHeld);
 void swallowPress();       // a button that is down right now does nothing when it comes up
 bool screenDark();         // switched off because nobody touched it for a while. Then a ring that is only decoration stays off too
 void closeApps();          // before a restart or sleep: the open app closes, all may save. Only once
+bool switchingOff();       // powerOff() is under way: the memory that outlives sleep will not outlive this
 void injectInput(const Input& in);
 uint32_t idleMs();
 void powerPoll();
