@@ -11,7 +11,7 @@ struct TwoWire {  // write and read are filled in by tools/screens.cpp, which pr
   void beginTransmission(int a) { to = a; out.clear(); }
   size_t write(const uint8_t* b, size_t n) { out.insert(out.end(), b, b + n); return n; }
   size_t write(int b) { out.push_back(b); return 1; }
-  uint8_t endTransmission() { return onWrite && onWrite(to, out) ? 0 : 2; }
+  uint8_t endTransmission(bool stop = true) { return onWrite && onWrite(to, out) ? 0 : 2; }
   int requestFrom(int a, int n) { in = onRead ? onRead(a, n) : std::vector<uint8_t>(); at = 0; return in.size(); }
   int read() { return at < in.size() ? in[at++] : -1; }
 };

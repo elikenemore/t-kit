@@ -14,6 +14,13 @@ struct Wires {
     for (int i = 0; i < 3; i++) if (write(a, &r, 1) && read(a, b, n)) return true;
     return false;
   }
+  // Some chips forget the question when the wires come to rest before the answer
+  virtual bool ask(uint8_t a, uint8_t r, uint8_t* b, int n) { return write(a, &r, 1) && read(a, b, n); }
+  bool askSure(uint8_t a, uint8_t r, uint16_t* v) {  // two bytes, the low one first
+    uint8_t b[2], c[2];
+    for (int i = 0; i < 4; i++) if (ask(a, r, b, 2) && ask(a, r, c, 2) && b[0] == c[0] && b[1] == c[1]) { *v = le16(b); return true; }
+    return false;
+  }
   // For chips that send no check bytes: only what arrives twice the same is believed. n up to 24
   bool sure(uint8_t a, uint8_t r, uint8_t* b, int n) {
     uint8_t c[24];
@@ -27,20 +34,29 @@ struct Wires {
   }
 };
 
-enum Kind : uint8_t { NO_CHIP, BME280, BMP280, BMP390, SHT4X, SHT3X, AHT20, SCD4X, BH1750, LPS22, KINDS };
+enum Kind : uint8_t { NO_CHIP, BME280, BMP280, BMP390, SHT4X, SHT3X, AHT20, SCD4X, BH1750, LPS22, BMP180, BME680, BMP58X, DPS310, SHTC3, SHT2X, TMP117, SCD30, VEML7700, KINDS };
 struct About { const char* name; const char* what; uint8_t tempRank, humidRank, pressRank; };  // rank: the best one is believed. 0 = does not measure it
 inline const About& about(Kind k) {
   static const About A[] = {
       {"", "", 0, 0, 0},
-      {"BME280", "Temperature, humidity, pressure", 5, 4, 2},
-      {"BMP280", "Pressure, temperature", 2, 0, 1},
-      {"BMP390", "Fine pressure, temperature", 3, 0, 4},
-      {"SHT4x", "Temperature, humidity", 8, 8, 0},
-      {"SHT3x", "Temperature, humidity", 7, 7, 0},
-      {"AHT20", "Temperature, humidity", 6, 6, 0},
-      {"SCD4x", "CO2, temperature, humidity", 4, 3, 0},
+      {"BME280", "Temperature, humidity, pressure", 9, 4, 3},
+      {"BMP280", "Pressure, temperature", 3, 0, 2},
+      {"BMP390", "Fine pressure, temperature", 5, 0, 7},
+      {"SHT4x", "Temperature, humidity", 14, 9, 0},
+      {"SHT3x", "Temperature, humidity", 13, 8, 0},
+      {"AHT20", "Temperature, humidity", 10, 5, 0},
+      {"SCD4x", "CO2, temperature, humidity", 7, 2, 0},
       {"BH1750", "Light", 0, 0, 0},
-      {"LPS22", "Pressure, temperature", 1, 0, 3},
+      {"LPS22", "Pressure, temperature", 1, 0, 5},
+      {"BMP180", "Pressure, temperature", 2, 0, 1},
+      {"BME680", "Temperature, humidity, pressure", 8, 3, 4},
+      {"BMP58x", "Fine pressure, temperature", 6, 0, 8},
+      {"DPS310", "Fine pressure, temperature", 4, 0, 6},
+      {"SHTC3", "Temperature, humidity", 12, 7, 0},
+      {"HTU21", "Temperature, humidity", 11, 6, 0},
+      {"TMP117", "Exact temperature", 15, 0, 0},
+      {"SCD30", "CO2, temperature, humidity", 6, 1, 0},
+      {"VEML7700", "Light", 0, 0, 0},
   };
   return A[k];
 }
@@ -53,8 +69,15 @@ struct Chip {
   float v[CHANNELS];
   uint8_t mark[8];           // the start of its calibration: tells whether it is still the same board
   uint16_t told = 0;         // the air pressure a CO2 sensor was told
-  Bosch280 c280;
-  Bosch390 c390;
+  uint32_t raw = 0;          // the first half of a measurement that comes in two
+  union {
+    Bosch280 c280;
+    Bosch390 c390;
+    Bosch180 c180;
+    Bosch680 c680;
+    Infineon310 c310;
+  };
+  Chip() : c390() {}
   void none() { for (float& x : v) x = NAN; }
 };
 
@@ -64,6 +87,7 @@ class Chips {
   Chip chip[MAX];
   bool looked = false;       // went through all addresses once
   uint32_t every = 2000;     // ms between two readings
+  bool hurry = false;        // leave out what takes long: the CO2 sensors
   float ambient = NAN;       // hPa. In thin air a CO2 sensor reads too little unless it knows
 
   explicit Chips(Wires& w) : w(w) {}
@@ -73,10 +97,10 @@ class Chips {
 
   // One small step for each call: at most one new address and one chip. True when there is a new reading
   bool poll(uint32_t now) {
-    if (now - searchAt >= (looked ? 700u : 40u)) { searchAt = now; search(now); }
+    if (now - searchAt >= (looked ? 450u : 25u)) { searchAt = now; search(now); }
     for (int i = 0; i < MAX; i++) {
       Chip& c = chip[turn = (turn + 1) % MAX];
-      if (c.kind == NO_CHIP || (int32_t)(now - c.at) < 0) continue;
+      if (c.kind == NO_CHIP || (int32_t)(now - c.at) < 0 || (hurry && slow(c.kind))) continue;
       const uint32_t was = c.goodAt;
       if (!work(c, now)) {
         c.step = c.tries = 0;
@@ -103,7 +127,15 @@ class Chips {
     }
   }
   // Before the T-Embed sleeps: a CO2 sensor would go on measuring and take as much power as all the rest
-  void sleep() { for (auto& c : chip) if (c.kind == SCD4X) { w.cmd(c.addr, {0x3F, 0x86}); c.step = 0; c.at = 0; } }
+  void sleep() {
+    for (auto& c : chip) {
+      if (c.kind == SCD4X) w.cmd(c.addr, {0x3F, 0x86});
+      else if (c.kind == SCD30 && c.told) w.cmd(c.addr, {0x01, 0x04});  // only if it was started here: it writes this to its own memory
+      else continue;
+      c.step = 0, c.at = 0, c.told = 0;
+    }
+  }
+  static bool slow(Kind k) { return k == SCD4X || k == SCD30; }
 
  private:
   Wires& w;
@@ -112,7 +144,7 @@ class Chips {
 
   // Not here: 0x24, 0x55 and 0x6B are inside the T-Embed
   void search(uint32_t now) {
-    static const uint8_t ADDR[] = {0x76, 0x77, 0x44, 0x45, 0x38, 0x62, 0x5C, 0x5D, 0x23};
+    static const uint8_t ADDR[] = {0x76, 0x77, 0x44, 0x45, 0x38, 0x62, 0x5C, 0x5D, 0x23, 0x40, 0x46, 0x47, 0x48, 0x61, 0x70, 0x10};
     constexpr int N = sizeof ADDR;
     const uint8_t a = ADDR[next];
     next = (next + 1) % N;
@@ -122,7 +154,7 @@ class Chips {
       if (c.kind != NO_CHIP && c.addr == a) return;
       if (c.kind == NO_CHIP && !spare) spare = &c;
     }
-    if (!spare || !w.write(a, nullptr, 0)) return;
+    if (!spare || !(a == 0x70 ? w.cmd(a, {0x35, 0x17}) : w.write(a, nullptr, 0))) return;  // the SHTC3 at 0x70 sleeps: that wakes it
     Chip c;
     c.none();
     c.addr = a;
@@ -145,6 +177,25 @@ class Chips {
           c.c280.readHumid(h1, b);
           return BME280;
         }
+        if (id == 0x55) {
+          if (!w.sure(a, 0xAA, b, 22)) return NO_CHIP;
+          c.c180.read(b);
+          memcpy(c.mark, b, 8);
+          return c.c180.a4 && c.c180.a5 && c.c180.md ? BMP180 : NO_CHIP;
+        }
+        if (id == 0x61) {
+          uint8_t e[14];
+          if (!w.sure(a, 0x8A, b, 23) || !w.sure(a, 0xE1, e, 14)) return NO_CHIP;
+          c.c680.read(b, e);
+          memcpy(c.mark, b, 8);
+          return c.c680.T1 && c.c680.P1 ? BME680 : NO_CHIP;
+        }
+        // Its number is at another place, where a BMP390 may have the same by chance. The calibration cannot be mistaken
+        if (w.reg(a, 0x0D, &id, 1) && id == 0x10 && w.reg(a, 0x08, &id, 1) && (id & 0xC0) == 0xC0 && w.sure(a, 0x10, b, 18)) {
+          c.c310.read(b);
+          memcpy(c.mark, b, 8);
+          if (c.c310.c00 > 10000 && c.c310.c10 < 0) return DPS310;
+        }
         if (w.reg(a, 0x00, &id, 1) && (id == 0x50 || id == 0x60)) {
           if (!w.sure(a, 0x31, b, 21)) return NO_CHIP;
           c.c390.read(b);
@@ -152,6 +203,9 @@ class Chips {
           return BMP390;
         }
         return NO_CHIP;
+      case 0x46: case 0x47:
+        if (w.reg(a, 0x01, &id, 1) && (id == 0x50 || id == 0x51)) return BMP58X;
+        // fall through: an SHT4x can be here too
       case 0x44: case 0x45:
         if (w.cmd(a, {0x89})) {  // its number
           w.rest(2);
@@ -168,6 +222,23 @@ class Chips {
         if (w.reg(a, 0x0F, &id, 1) && (id == 0xB1 || id == 0xB3)) return LPS22;
         return a == 0x5C ? BH1750 : NO_CHIP;
       case 0x23: return BH1750;
+      case 0x40: return w.reg(a, 0xE7, &id, 1) && (id & 0x87) == 0x02 ? SHT2X : NO_CHIP;  // how it is set. Each reading has a check byte
+      case 0x48: return w.sure(a, 0x0F, b, 2) && (be16(b) & 0xFFF) == 0x117 ? TMP117 : NO_CHIP;
+      case 0x61:
+        if (!w.cmd(a, {0xD1, 0x00})) return NO_CHIP;  // its version
+        w.rest(4);
+        return w.read(a, b, 3) && words(b, 1) ? SCD30 : NO_CHIP;
+      case 0x70:
+        w.rest(1);
+        if (!w.cmd(a, {0xEF, 0xC8})) return NO_CHIP;  // its number
+        w.rest(1);
+        return w.read(a, b, 3) && words(b, 1) && (be16(b) & 0x83F) == 0x807 ? SHTC3 : NO_CHIP;
+      case 0x10: {
+        uint16_t v;
+        if (w.askSure(a, 0x0C, &v) && (v & 255) == 0x26) return NO_CHIP;  // a VEML6075, for ultraviolet
+        if (w.askSure(a, 0x07, &v) && (v & 255) == 0x81) return VEML7700;
+        return w.cmd(a, {0x00, 0x01, 0x10}) && w.askSure(a, 0x00, &v) && v == 0x1001 ? VEML7700 : NO_CHIP;  // older ones have no number
+      }
     }
     return NO_CHIP;
   }
@@ -199,7 +270,7 @@ class Chips {
 
   // One step: ask for a measurement, or fetch it. False = that went wrong, so it starts from the beginning
   bool work(Chip& c, uint32_t now) {
-    uint8_t b[9];
+    uint8_t b[18];
     const uint8_t a = c.addr;
     switch (c.kind) {
       case BME280: case BMP280:
@@ -233,13 +304,14 @@ class Chips {
       case AHT20:
         if (c.step == 0) {
           if (!w.read(a, b, 1)) return false;
-          if (!(b[0] & 8)) return w.cmd(a, {0xBE, 0x08, 0x00}) && wait(c, now, 15);
+          if (!(b[0] & 8)) return w.cmd(a, {(uint8_t)(c.misses & 1 ? 0xE1 : 0xBE), 0x08, 0x00}) && wait(c, now, 15);  // the older AHT10 wants the other one
           c.step = 1;
         }
         if (c.step == 1) return w.cmd(a, {0xAC, 0x33, 0x00}) && wait(c, now, 85);
         if (!w.read(a, b, 7)) return false;
         if (b[0] & 0x80) return again(c, now);
-        return crc8(b, 6) == b[6] && done(c, now, ahtTemp(b), ahtHumid(b), NAN, NAN, NAN, 1);
+        if (crc8(b, 6) != b[6] && !(b[6] == 0xFF && w.read(a, b + 7, 7) && !memcmp(b, b + 7, 7))) return false;  // an AHT10 has no check byte: twice the same
+        return done(c, now, ahtTemp(b), ahtHumid(b), NAN, NAN, NAN, 1);
       case SCD4X:
         if (c.step == 0) { c.told = 0; w.cmd(a, {0x3F, 0x86}); return wait(c, now, 520); }      // it may still be running from before: stop
         if (c.step == 1) return w.cmd(a, {0x21, 0xB1}) && wait(c, now, 5200);        // measure every 5 s
@@ -278,6 +350,116 @@ class Chips {
           const int32_t p = (int32_t)b[2] << 16 | b[1] << 8 | b[0];
           return p && done(c, now, (int16_t)le16(b + 3) / 100.0f, NAN, p / 4096.0f);
         }
+      case BMP180:
+        if (c.step == 0) return same(c, 0xAA) && w.cmd(a, {0xF4, 0x2E}) && wait(c, now, 6);
+        if (c.step == 1) {
+          if (!w.sure(a, 0xF6, b, 2)) return false;
+          c.raw = be16(b);
+          return w.cmd(a, {0xF4, 0x34 | 3 << 6}) && wait(c, now, 28);
+        }
+        {
+          if (!w.sure(a, 0xF6, b, 3)) return false;
+          const int32_t f = c.c180.fine(c.raw);
+          return f && done(c, now, c.c180.temp(f), NAN, c.c180.hPa(((int32_t)b[0] << 16 | b[1] << 8 | b[2]) >> 5, f, 3));
+        }
+      case BME680:  // the gas sensor stays off: it would warm the thermometer beside it
+        if (c.step == 0) return same(c, 0x8A) && w.cmd(a, {0x71, 0}) && w.cmd(a, {0x72, 1}) && w.cmd(a, {0x74, 2 << 5 | 5 << 2 | 1}) && wait(c, now, 60);
+        {
+          uint8_t s;
+          if (!w.reg(a, 0x1D, &s, 1)) return false;
+          if (!(s & 0x80)) return again(c, now);
+          if (!w.sure(a, 0x1F, b, 8)) return false;
+          const int32_t p = (int32_t)b[0] << 12 | b[1] << 4 | b[2] >> 4, t = (int32_t)b[3] << 12 | b[4] << 4 | b[5] >> 4;
+          if (t == 0x80000) return false;
+          const double f = c.c680.fine(t);
+          return done(c, now, f / 5120, c.c680.humid(be16(b + 6), f), p == 0x80000 ? NAN : c.c680.hPa(p, f));
+        }
+      case BMP58X:
+        if (c.step == 0) return w.cmd(a, {0x15, 1}) && w.cmd(a, {0x36, 0x40 | 4 << 3 | 1}) && w.cmd(a, {0x37, 0x80 | 0x1C << 2 | 2}) && wait(c, now, 45);
+        {
+          uint8_t s;
+          if (!w.reg(a, 0x27, &s, 1)) return false;
+          if (!(s & 1)) return again(c, now);
+          if (!w.sure(a, 0x1D, b, 6)) return false;
+          return done(c, now, Infineon310::low((int32_t)b[2] << 16 | b[1] << 8 | b[0], 24) / 65536.0f, NAN, ((int32_t)b[5] << 16 | b[4] << 8 | b[3]) / 6400.0f);
+        }
+      case DPS310:
+        if (c.step == 0) {
+          uint8_t s, from;
+          if (!same(c, 0x10) || !w.reg(a, 0x32, &s, 1) || !w.sure(a, 0x28, &from, 1)) return false;
+          static const uint8_t FIX[][2] = {{0x0E, 0xA5}, {0x0F, 0x96}, {0x62, 0x02}, {0x0E, 0}, {0x0F, 0}};  // some say 60 C at 20 C without this
+          if (!(s & 2)) for (auto& x : FIX) if (!w.cmd(a, {x[0], x[1]})) return false;
+          return w.cmd(a, {0x06, 4}) && w.cmd(a, {0x07, (uint8_t)((from & 0x80) | 4)}) && w.cmd(a, {0x09, 0x0C}) && w.cmd(a, {0x08, 2}) && wait(c, now, 35);
+        }
+        {
+          uint8_t s;
+          if (!w.reg(a, 0x08, &s, 1)) return false;
+          if (!(s & (c.step == 1 ? 0x20 : 0x10))) return again(c, now);
+          if (!w.sure(a, c.step == 1 ? 3 : 0, b, 3)) return false;
+          if (c.step == 1) {
+            c.raw = (uint32_t)b[0] << 16 | b[1] << 8 | b[2];
+            return w.cmd(a, {0x08, 1}) && wait(c, now, 35);
+          }
+          const uint8_t r[3] = {(uint8_t)(c.raw >> 16), (uint8_t)(c.raw >> 8), (uint8_t)c.raw};
+          const double t = Infineon310::part(r);
+          return done(c, now, c.c310.temp(t), NAN, c.c310.hPa(Infineon310::part(b), t));
+        }
+      case SHTC3:
+        if (c.step == 0) return w.cmd(a, {0x35, 0x17}) && wait(c, now, 2);
+        if (c.step == 1) return w.cmd(a, {0x78, 0x66}) && wait(c, now, 16);
+        if (!w.read(a, b, 6) || !words(b, 2)) return false;
+        w.cmd(a, {0xB0, 0x98});  // sleep
+        return done(c, now, shtTemp(be16(b)), sht3Humid(be16(b + 3)), NAN);
+      case SHT2X:
+        if (c.step == 0) return w.cmd(a, {0xF3}) && wait(c, now, 90);
+        if (!w.read(a, b, 3) || crc8(b, 2, 0) != b[2]) return false;
+        if (c.step == 1) {
+          c.raw = be16(b) & 0xFFFC;
+          return w.cmd(a, {0xF5}) && wait(c, now, 32);
+        }
+        return done(c, now, sht2Temp(c.raw), sht2Humid(be16(b) & 0xFFFC), NAN);
+      case TMP117:  // measures by itself, once a second
+        return w.sure(a, 0x00, b, 2) && done(c, now, (int16_t)be16(b) / 128.0f, NAN, NAN);
+      case SCD30: {
+        const uint16_t p = ambient >= 700 && ambient <= 1200 ? lroundf(ambient) : 0;
+        if (c.step == 0) {
+          // It writes this to its own memory, so not more often than needed
+          if (!c.told || (p && abs(p - c.told) > 10)) {
+            const uint8_t q[2] = {(uint8_t)(p >> 8), (uint8_t)p};
+            if (!w.cmd(a, {0x00, 0x10, q[0], q[1], crc8(q, 2)})) return false;
+            c.told = p ? p : 1;
+          }
+          return wait(c, now, 100);
+        }
+        if (c.step == 1) return w.cmd(a, {0x02, 0x02}) && wait(c, now, 6);  // anything new?
+        if (c.step == 2) {
+          if (!w.read(a, b, 3) || !words(b, 1)) return false;
+          if (!be16(b)) {
+            c.step = 1;
+            c.at = now + 500;
+            if (++c.tries < 40) return true;
+            c.told = 0;  // perhaps it lost its power: start it again
+            return false;
+          }
+          return w.cmd(a, {0x03, 0x00}) && wait(c, now, 6);
+        }
+        if (!w.read(a, b, 18) || !words(b, 6)) return false;
+        float x[3];
+        for (int i = 0; i < 3; i++) {
+          const uint32_t u = (uint32_t)be16(b + i * 6) << 16 | be16(b + i * 6 + 3);
+          memcpy(&x[i], &u, 4);
+        }
+        return done(c, now, x[1], x[2], NAN, x[0]);
+      }
+      case VEML7700: {  // first as if the sun shone, then again for the dark
+        const uint8_t dark = c.step > 1, lo = dark ? 0x80 : 0, hi = dark ? 0x08 : 0x10;
+        uint16_t set, raw;
+        if (c.step == 0) return w.cmd(a, {0x00, 1, hi}) && w.cmd(a, {0x00, 0, hi}) && wait(c, now, 135);
+        if (!w.askSure(a, 0x00, &set) || set != (hi << 8 | lo) || !w.askSure(a, 0x04, &raw)) return false;
+        if (!dark && raw <= 100) return w.cmd(a, {0x00, 1, 0x08}) && w.cmd(a, {0x00, 0x80, 0x08}) && wait(c, now, 500);
+        w.cmd(a, {0x00, 1, 0x10});  // off
+        return done(c, now, NAN, NAN, NAN, NAN, dark ? raw * 0.0072f : fminf(vemlBright(raw), 100000));
+      }
       default: return false;
     }
   }

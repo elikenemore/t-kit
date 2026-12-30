@@ -16,12 +16,16 @@ Any of these, with a Qwiic or STEMMA QT socket. Room finds them by itself and yo
 | Board | Measures |
 |---|---|
 | BME280 | Temperature, humidity, air pressure. The best one to start with |
-| SHT40, SHT41, SHT45, SHT30, SHT31 | Temperature and humidity, more exact |
-| AHT20, AHT21 | Temperature and humidity, cheap |
-| BMP390, BMP388 | Air pressure, fine enough for single steps of a stair |
-| BMP280, LPS22 | Air pressure |
-| SCD40, SCD41 | CO2, temperature, humidity |
-| BH1750 | Light |
+| BME680, BME688 | The same. Their gas sensor is not used, as it warms the thermometer beside it |
+| SHT40, SHT41, SHT45, SHT30, SHT31, SHTC3 | Temperature and humidity, more exact |
+| HTU21D, Si7021, SHT20, SHT21, AHT20, AHT21, AHT10 | Temperature and humidity, cheap |
+| TMP117 | Temperature only, to a tenth of a degree |
+| BMP581, BMP580, BMP585, BMP390, BMP388, DPS310 | Air pressure, fine enough for single steps of a stair |
+| BMP280, LPS22, BMP180 | Air pressure |
+| SCD40, SCD41, SCD30 | CO2, temperature, humidity |
+| BH1750, VEML7700 | Light |
+
+The formulas were checked on a PC against the makers' data sheets or drivers, and the talking with made-up sensors. None of these has been on a real T-Embed yet.
 
 When two sensors measure the same thing, the more exact one is shown.
 

@@ -95,8 +95,73 @@ struct Bosch390 {  // BMP388 and BMP390
   }
 };
 
-inline uint8_t crc8(const uint8_t* b, int n) {  // Sensirion and Aosong
-  uint8_t c = 0xFF;
+struct Bosch180 {  // BMP180 and the older BMP085
+  int16_t a1, a2, a3, b1, b2, mc, md;
+  uint16_t a4, a5, a6;
+  void read(const uint8_t* c) {  // 22 bytes from 0xAA
+    a1 = be16(c), a2 = be16(c + 2), a3 = be16(c + 4), a4 = be16(c + 6), a5 = be16(c + 8), a6 = be16(c + 10);
+    b1 = be16(c + 12), b2 = be16(c + 14), mc = be16(c + 18), md = be16(c + 20);
+  }
+  int32_t fine(int32_t raw) const {  // 0 = its numbers make no sense
+    const int64_t x = ((int64_t)raw - a6) * a5 >> 15;
+    return x + md ? x + mc * 2048 / (x + md) : 0;
+  }
+  float temp(int32_t fine) const { return (fine + 8) / 160.0f; }
+  float hPa(int32_t raw, int32_t fine, int over) const {
+    const int64_t f = (int64_t)fine - 4000, sq = f * f >> 12;
+    const int64_t c = (((a1 * 4 + (b2 * sq >> 11) + (a2 * f >> 11)) * (1 << over)) + 2) / 4;
+    const int64_t d = a4 * ((((a3 * f >> 13) + (b1 * sq >> 16) + 2) >> 2) + 32768) >> 15;
+    if (d <= 0) return NAN;
+    const int64_t p = (raw - c) * (50000 >> over) * 2 / d;
+    if (p < 0 || p > 200000) return NAN;
+    return (p + (((p >> 8) * (p >> 8) * 3038 >> 16) + (-7357 * p >> 16) + 3791) / 16.0f) / 100;
+  }
+};
+
+struct Bosch680 {  // BME680 and BME688, without the gas
+  uint16_t T1, P1, H1, H2;
+  int16_t T2, P2, P4, P5, P8, P9;
+  int8_t T3, P3, P6, P7, H3, H4, H5, H7;
+  uint8_t P10, H6;
+  void read(const uint8_t* a, const uint8_t* b) {  // 23 bytes from 0x8A, 14 bytes from 0xE1
+    T1 = le16(b + 8), T2 = le16(a), T3 = a[2];
+    P1 = le16(a + 4), P2 = le16(a + 6), P3 = a[8], P4 = le16(a + 10), P5 = le16(a + 12), P7 = a[14], P6 = a[15], P8 = le16(a + 18), P9 = le16(a + 20), P10 = a[22];
+    H2 = b[0] << 4 | b[1] >> 4, H1 = b[2] << 4 | (b[1] & 15);
+    H3 = b[3], H4 = b[4], H5 = b[5], H6 = b[6], H7 = b[7];
+  }
+  double fine(int32_t raw) const {
+    const double a = (raw / 16384.0 - T1 / 1024.0) * T2, b = raw / 131072.0 - T1 / 8192.0;
+    return a + b * b * T3 * 16;
+  }
+  float hPa(int32_t raw, double fine) const {
+    double a = fine / 2 - 64000, b = a * a * P6 / 131072 + a * P5 * 2;
+    b = b / 4 + P4 * 65536.0;
+    a = (P3 * a * a / 16384 + P2 * a) / 524288;
+    a = (1 + a / 32768) * P1;
+    if (a == 0) return NAN;
+    const double p = (1048576.0 - raw - b / 4096) * 6250 / a, q = p / 256;
+    return (p + (P9 * p * p / 2147483648.0 + p * P8 / 32768 + q * q * q * P10 / 131072 + P7 * 128.0) / 16) / 100;
+  }
+  float humid(int32_t raw, double fine) const {
+    const double t = fine / 5120, a = raw - (H1 * 16.0 + H3 / 2.0 * t), b = a * (H2 / 262144.0 * (1 + H4 / 16384.0 * t + H5 / 1048576.0 * t * t));
+    return fmin(fmax(b + (H6 / 16384.0 + H7 / 2097152.0 * t) * b * b, 0), 100);
+  }
+};
+
+struct Infineon310 {  // DPS310
+  int32_t c0, c1, c00, c10, c01, c11, c20, c21, c30;
+  static int32_t low(int32_t v, int bits) { return v >> (bits - 1) & 1 ? v - (1 << bits) : v; }
+  void read(const uint8_t* c) {  // 18 bytes from 0x10
+    c0 = low(c[0] << 4 | c[1] >> 4, 12), c1 = low((c[1] & 15) << 8 | c[2], 12);
+    c00 = low(c[3] << 12 | c[4] << 4 | c[5] >> 4, 20), c10 = low((c[5] & 15) << 16 | c[6] << 8 | c[7], 20);
+    c01 = (int16_t)be16(c + 8), c11 = (int16_t)be16(c + 10), c20 = (int16_t)be16(c + 12), c21 = (int16_t)be16(c + 14), c30 = (int16_t)be16(c + 16);
+  }
+  static double part(const uint8_t* b) { return low(b[0] << 16 | b[1] << 8 | b[2], 24) / 253952.0; }  // for the mean of 16
+  float temp(double t) const { return c0 / 2.0 + c1 * t; }
+  float hPa(double p, double t) const { return (c00 + p * (c10 + p * (c20 + p * c30)) + t * (c01 + p * (c11 + p * c21))) / 100; }
+};
+
+inline uint8_t crc8(const uint8_t* b, int n, uint8_t c = 0xFF) {  // Sensirion and Aosong. The older ones start from 0
   while (n--) {
     c ^= *b++;
     for (int i = 0; i < 8; i++) c = c & 0x80 ? c << 1 ^ 0x31 : c << 1;
@@ -110,6 +175,10 @@ inline bool words(const uint8_t* b, int n) {  // n words with a check byte after
 inline float shtTemp(uint16_t r) { return -45 + 175 * r / 65535.0f; }  // SHT3x, SHT4x, SCD4x
 inline float sht3Humid(uint16_t r) { return 100 * r / 65535.0f; }     // and SCD4x
 inline float sht4Humid(uint16_t r) { return fminf(fmaxf(-6 + 125 * r / 65535.0f, 0), 100); }
+inline float sht2Temp(uint16_t r) { return -46.85f + 175.72f * r / 65536; }  // HTU21, Si7021, SHT2x
+inline float sht2Humid(uint16_t r) { return fminf(fmaxf(-6 + 125.0f * r / 65536, 0), 100); }
+// Raw counts of a VEML7700 at the lowest gain and 100 ms. In bright light it reads too little, by a curve from its maker
+inline float vemlBright(uint16_t r) { const double l = r * 0.4608; return l < 1000 ? l : (((6.0135e-13 * l - 9.3924e-9) * l + 8.1488e-5) * l + 1.0023) * l; }
 inline float ahtHumid(const uint8_t* b) { return ((uint32_t)b[1] << 12 | b[2] << 4 | b[3] >> 4) * 100 / 1048576.0f; }
 inline float ahtTemp(const uint8_t* b) { return ((uint32_t)(b[3] & 15) << 16 | b[4] << 8 | b[5]) * 200 / 1048576.0f - 50; }
 

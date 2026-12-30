@@ -24,6 +24,12 @@ struct I2c : Wires {
     for (int i = 0; i < n; i++) b[i] = Wire.read();
     return true;
   }
+  bool ask(uint8_t a, uint8_t r, uint8_t* b, int n) override {  // without a rest in between
+    Wire.beginTransmission(a);
+    Wire.write(&r, 1);
+    Wire.endTransmission(false);
+    return read(a, b, n);
+  }
   void rest(int ms) override { delay(ms); }
 };
 
@@ -265,9 +271,10 @@ struct RoomApp : App {
     tempFix = peeks.tempFix, humidFix = peeks.humidFix, caseFix = peeks.caseFix, metres = peeks.metres;
     auto done = [&] {
       if (!chips.looked) return false;
-      for (auto& c : chips.chip) if (c.kind != NO_CHIP && c.kind != SCD4X && !c.goodAt) return false;  // CO2 takes too long and too much
+      for (auto& c : chips.chip) if (c.kind != NO_CHIP && !Chips::slow(c.kind) && !c.goodAt) return false;  // CO2 takes too long and too much
       return true;
     };
+    chips.hurry = true;
     for (const uint32_t t = millis(); millis() - t < 3500 && !done(); delay(5)) chips.poll(millis());
     chips.sleep();
     read(millis());

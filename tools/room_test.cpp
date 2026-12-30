@@ -22,6 +22,7 @@ struct Part {
   virtual ~Part() {}
   virtual bool write(const uint8_t* b, int n) { got.assign(b, b + n); return true; }
   virtual bool read(uint8_t* b, int n) = 0;
+  virtual bool ask(uint8_t, uint8_t*, int) { return false; }
 };
 struct Regs : Part {
   uint8_t r[256] = {};
@@ -50,6 +51,7 @@ struct Fake : Wires {
     if (p->second->broken) { p->second->broken--; b[n - 1] ^= 4; }
     return true;
   }
+  bool ask(uint8_t a, uint8_t r, uint8_t* b, int n) override { auto p = parts.find(a); return p != parts.end() && p->second->there && p->second->ask(r, b, n); }
   void rest(int) override {}
 };
 static std::vector<uint8_t> sealed(std::initializer_list<uint16_t> w) {
@@ -67,6 +69,50 @@ static void bosch280(uint8_t* r) {  // the example in the BMP280 data sheet, cha
 static const uint8_t CAL390[] = {0x98, 0x6c, 0xa9, 0x4a, 0xf9, 0xe3, 0x1c, 0x61, 0x16, 0x06, 0x01, 0x51, 0x4a, 0xde, 0x5d, 0x03, 0xfa, 0xf9, 0x0e, 0x06, 0xf5};
 static const uint8_t RAW390[] = {0xcb, 0xb3, 0x6b, 0xd1, 0xba, 0x82};
 
+struct Cal180 : Regs {  // BMP180: the same place holds the temperature or the pressure, as it was asked
+  bool write(const uint8_t* b, int n) override {
+    Regs::write(b, n);
+    if (n == 2 && b[0] == 0xF4) { const uint32_t x = b[1] == 0x2E ? 27898u << 8 : (23843u << 3) << 5; r[0xF6] = x >> 16, r[0xF7] = x >> 8 & 255, r[0xF8] = x & 255; }
+    return true;
+  }
+};
+static void bosch180(uint8_t* r) {  // the example in the BMP180 data sheet
+  const int c[] = {408, -72, -14383, 32741, 32757, 23153, 6190, 4, -32768, -8711, 2868};
+  for (int i = 0; i < 11; i++) r[0xAA + i * 2] = c[i] >> 8 & 255, r[0xAB + i * 2] = c[i] & 255;
+  r[0xD0] = 0x55;
+}
+struct Dps : Regs {  // measures one thing at a time, and says when it is ready
+  int t = 0, p = 0;
+  bool write(const uint8_t* b, int n) override {
+    Regs::write(b, n);
+    if (n == 2 && b[0] == 8) {
+      const int x = b[1] == 2 ? t : p, at = b[1] == 2 ? 3 : 0;
+      r[at] = x >> 16 & 255, r[at + 1] = x >> 8 & 255, r[at + 2] = x & 255;
+      r[8] = 0xC0 | (b[1] == 2 ? 0x20 : 0x10);
+    }
+    return true;
+  }
+};
+struct Veml : Part {  // forgets the question between two transfers, so only ask() works
+  uint16_t r[16] = {};
+  double lux = 0;
+  bool write(const uint8_t* b, int n) override { if (n == 3) r[b[0] & 15] = b[1] | b[2] << 8; return true; }
+  bool read(uint8_t*, int) override { return false; }
+  bool ask(uint8_t a, uint8_t* b, int n) override {
+    if (a == 4) r[4] = r[0] & 1 ? 0 : fmin(65535, lux / (r[0] == 0x1000 ? 0.4608 : r[0] == 0x0880 ? 0.0072 : 1e9));
+    for (int i = 0; i < n; i++) b[i] = r[a & 15] >> i * 8;
+    return true;
+  }
+};
+struct Asleep : Talker {  // an SHTC3: deaf until it is woken
+  bool awake = false;
+  bool write(const uint8_t* b, int n) override {
+    if (n == 2 && b[0] == 0x35) { awake = true; return true; }
+    if (!awake) return false;
+    if (n == 2 && b[0] == 0xB0) { awake = false; return true; }
+    return Talker::write(b, n);
+  }
+};
 static uint32_t run(Chips& c, uint32_t from, uint32_t ms) { for (uint32_t i = 0; i < ms; i++) c.poll(from + i); return from + ms; }
 
 int main() {
@@ -78,6 +124,13 @@ int main() {
     const double t = c.temp(0x82bad1);
     check(near(t, 25.770746, 0.001) && near(c.hPa(0x6bb3cb, t), 983.7055, 0.01), "BMP390: numbers from a real one, 25.77 C and 983.71 hPa"); }
   { const uint8_t b[] = {0xBE, 0xEF}; check(crc8(b, 2) == 0x92, "check byte: the data sheet's example, BEEF is 92"); }
+  for (int over : {0, 3}) {
+    Regs r; bosch180(r.r);
+    Bosch180 c; c.read(r.r + 0xAA);
+    const int32_t f = c.fine(27898);
+    check(abs(f - 2399) < 2 && near(c.temp(f), 15.0, 0.06) && near(c.hPa(23843 << over, f, over), 699.64, over ? 0.05 : 0.02), "BMP180: the data sheet's example, 15.0 C and 699.64 hPa"); }
+  { const uint8_t b[] = {0x68, 0x3A}; check(crc8(b, 2, 0) == 0x7C && near(sht2Temp(0x683A), 24.7, 0.06), "HTU21: the data sheet's example, 683A has 7C and is 24.7 C"); }
+  check(near(vemlBright(1000), 460.8, 0.1) && vemlBright(65535) > 60000, "VEML7700: straight in a room, a curve in the sun");
   check(near(shtTemp(0x6666), 25, 0.01) && near(sht4Humid(0x8000), 56.5, 0.01) && near(sht3Humid(0x8000), 50, 0.01), "SHT3x, SHT4x");
   { const uint8_t b[] = {0x1C, 0x80, 0x00, 0x06, 0x00, 0x00}; check(near(ahtHumid(b), 50, 0.01) && near(ahtTemp(b), 25, 0.01), "AHT20"); }
   for (int c = 0; c < CHANNELS; c++) {
@@ -152,8 +205,86 @@ int main() {
     c.best(t, v);
     check(c.count() == 4 && good == 4, "BMP390, SHT3x, AHT20 and LPS22, while the clock starts over");
     check(near(v[PRESS], 983.71, 0.01) && near(v[TEMP], 25, 0.01) && near(v[HUMID], 50, 0.01), "and the best of each is taken"); }
+  { Fake w;
+    auto old = std::make_shared<Cal180>(); bosch180(old->r);
+    auto htu = std::make_shared<Talker>(); htu->says[{0xE7}] = {0x02};
+    for (auto& q : {std::pair<uint8_t, uint16_t>{0xF3, 0x6838}, {0xF5, 0x7C82}}) { const uint8_t x[2] = {(uint8_t)(q.second >> 8), (uint8_t)q.second}; htu->says[{q.first}] = {x[0], x[1], crc8(x, 2, 0)}; }
+    auto tmp = std::make_shared<Regs>(); tmp->r[0x0F] = 0x01; tmp->r[0x10] = 0x17;
+    auto sun = std::make_shared<Veml>(); sun->lux = 8.4;
+    w.parts[0x77] = old; w.parts[0x40] = htu; w.parts[0x10] = sun;
+    Chips c(w);
+    float v[CHANNELS];
+    uint32_t t = run(c, 1000, 3000);
+    c.best(t, v);
+    check(c.count() == 3 && near(v[PRESS], 699.64, 0.06), "a BMP180 at work");
+    check(near(v[TEMP], sht2Temp(0x6838), 0.01) && near(v[HUMID], 54.8, 0.1), "an HTU21: 54.8 %, as in its data sheet");
+    check(near(v[LIGHT], 8.4, 0.05), "a VEML7700 looks twice when it is dark");
+    sun->lux = 460; t = run(c, t, 5000); c.best(t, v);
+    check(near(v[LIGHT], 460, 1), "and once in the light"); }
+  { Fake w;  // invented, in the size of real ones
+    auto d = std::make_shared<Dps>();
+    const int k[] = {205, -258, 81507, -54003, -2230, 1290, -9470, 35, -1160};
+    uint8_t* q = d->r + 0x10;
+    q[0] = k[0] >> 4, q[1] = (k[0] & 15) << 4 | (k[1] >> 8 & 15), q[2] = k[1] & 255, q[3] = k[2] >> 12 & 255, q[4] = k[2] >> 4 & 255, q[5] = (k[2] & 15) << 4 | (k[3] >> 16 & 15), q[6] = k[3] >> 8 & 255, q[7] = k[3] & 255;
+    for (int i = 4; i < 9; i++) q[i * 2] = k[i] >> 8 & 255, q[i * 2 + 1] = k[i] & 255;
+    d->r[0x0D] = 0x10; d->r[8] = 0xC0; d->r[0x28] = 0x80; d->t = 76000; d->p = -84000; d->r[0] = 0x60;  // as if it were a BMP390
+    auto n = std::make_shared<Regs>(); n->r[1] = 0x50; const int nt = -5.5 * 65536, np = 101325 * 64;
+    n->r[0x1D] = nt & 255, n->r[0x1E] = nt >> 8 & 255, n->r[0x1F] = nt >> 16 & 255, n->r[0x20] = np & 255, n->r[0x21] = np >> 8 & 255, n->r[0x22] = np >> 16 & 255; n->r[0x27] = 1;
+    auto z = std::make_shared<Asleep>(); z->says[{0xEF, 0xC8}] = sealed({0x0887}); z->says[{0x78, 0x66}] = sealed({0x6666, 0x8000});
+    w.parts[0x77] = d; w.parts[0x47] = n; w.parts[0x70] = z;
+    Chips c(w);
+    float v[CHANNELS];
+    uint32_t t = run(c, 1000, 3000);
+    c.best(t, v);
+    check(c.count() == 3 && near(v[PRESS], 1013.25, 0.01), "a BMP58x: 1013.25 hPa");
+    check(near(v[TEMP], 25, 0.01) && near(v[HUMID], 50, 0.01) && !z->awake, "an SHTC3 is woken, and sleeps again after it");
+    float dt = NAN, dp = NAN;
+    for (auto& k : c.chip) if (k.kind == DPS310) dt = k.v[TEMP], dp = k.v[PRESS];
+    const double ts = 76000 / 253952.0, ps = -84000 / 253952.0;
+    check(near(dt, 102.5 - 258 * ts, 0.01) && near(dp * 100, 81507 + ps * (-54003 + ps * (-9470 + ps * -1160)) + ts * (-2230 + ps * (1290 + ps * 35)), 1), "a DPS310, which is not taken for a BMP390");
+    printf("     %.2f C, %.2f hPa\n", dt, dp);
+    check(d->r[0x62] == 2 && !d->r[0x0E] && d->r[7] == 0x84, "and its thermometer is put right first");
+    n->there = false; t = run(c, t, 30000); c.best(t, v);
+    check(near(v[PRESS], dp, 0.01), "the BMP58x is pulled out: the DPS310 takes over"); }
+  { Fake w;
+    auto g = std::make_shared<Regs>(); g->r[0xD0] = 0x61;  // invented, in the size of real ones
+    const int a[] = {26203, 3, 36295, -10397, 88, 7123, -100, 41, 30, -1300, -2700, 30};
+    put16(g->r + 0x8A, a[0]); g->r[0x8C] = a[1]; put16(g->r + 0x8E, a[2]); put16(g->r + 0x90, a[3]); g->r[0x92] = a[4]; put16(g->r + 0x94, a[5]); put16(g->r + 0x96, a[6]); g->r[0x98] = a[7]; g->r[0x99] = a[8]; put16(g->r + 0x9C, a[9]); put16(g->r + 0x9E, a[10]); g->r[0xA0] = a[11];
+    const int h1 = 783, h2 = 1020; g->r[0xE1] = h2 >> 4; g->r[0xE2] = (h2 & 15) << 4 | (h1 & 15); g->r[0xE3] = h1 >> 4; g->r[0xE4] = 0; g->r[0xE5] = 45; g->r[0xE6] = 20; g->r[0xE7] = 120; g->r[0xE8] = (uint8_t)-100; put16(g->r + 0xE9, 26015);
+    const int p = 370000, t0 = 495000, h = 19500;
+    g->r[0x1D] = 0x80; g->r[0x1F] = p >> 12, g->r[0x20] = p >> 4 & 255, g->r[0x21] = p << 4 & 255, g->r[0x22] = t0 >> 12, g->r[0x23] = t0 >> 4 & 255, g->r[0x24] = t0 << 4 & 255, g->r[0x25] = h >> 8, g->r[0x26] = h & 255;
+    auto s = std::make_shared<Talker>(); s->strict = false; s->says[{0xD1, 0x00}] = sealed({0x0342}); s->says[{0x02, 0x02}] = sealed({0});
+    s->says[{0x03, 0x00}] = sealed({0x43DB, 0x8C2E, 0x41D9, 0xE7FF, 0x4243, 0x3A1B});  // the example in its data sheet: 439 ppm, 27.2 C, 48.8 %
+    auto o = std::make_shared<Talker>(); std::vector<uint8_t> y = {0x1C, 0x80, 0x00, 0x06, 0x00, 0x00, 0xFF}; o->says[{}] = y; o->says[{0xAC, 0x33, 0x00}] = y;
+    w.parts[0x76] = g; w.parts[0x61] = s;
+    Chips c(w);
+    float v[CHANNELS];
+    uint32_t t = run(c, 1000, 4000);
+    c.best(t, v);
+    printf("     %.2f C, %.2f %%, %.2f hPa\n", v[TEMP], v[HUMID], v[PRESS]);
+    check(isnan(v[CO2]), "the SCD30 waits for its first reading");
+    s->says[{0x02, 0x02}] = sealed({1});
+    t = run(c, t, 4000); c.best(t, v);
+    check(near(v[CO2], 439.09, 0.1), "then says 439 ppm, as in its data sheet");
+    for (auto& k : c.chip) if (k.kind == SCD30) check(near(k.v[TEMP], 27.24, 0.01) && near(k.v[HUMID], 48.81, 0.01), "with 27.2 C and 48.8 %");
+    int starts = 0; for (auto& q : s->heard) starts += q.size() == 5 && q[1] == 0x10;
+    s->broken = 6; t = run(c, t, 20000);
+    int later = 0; for (auto& q : s->heard) later += q.size() == 5 && q[1] == 0x10;
+    check(starts == 1 && later <= 2, "it is started once, not at every fault: that wears out its memory");
+    c.sleep(); check(s->heard.back() == std::vector<uint8_t>({0x01, 0x04}), "and stopped before sleep");
+    w.parts[0x38] = o; t = run(c, t, 14000); c.best(t, v);
+    int aht = 0; for (auto& k : c.chip) aht += k.kind == AHT20 && k.goodAt && near(k.v[TEMP], 25, 0.01);
+    check(aht == 1, "an old AHT10 without a check byte");
+    Chips q(w); q.hurry = true; s->heard.clear(); run(q, 1000, 3000); q.sleep();
+    bool quiet = true; for (auto& x : s->heard) quiet &= x.size() < 2 || x[0] == 0xD1;
+    check(quiet && q.count() == 3, "in a hurry the CO2 sensor is left alone"); }
+  { Fake w; auto s = std::make_shared<Regs>(); s->r[0x0F] = 0x01; w.parts[0x48] = s;
+    struct Words : Part { std::map<uint8_t, uint16_t> r{{0, 0x0C80}, {15, 0x0117}}; bool read(uint8_t* b, int) override { const uint16_t x = r[got.empty() ? 0 : got[0]]; b[0] = x >> 8, b[1] = x & 255; return true; } };
+    w.parts[0x48] = std::make_shared<Words>();
+    Chips c(w); float v[CHANNELS]; const uint32_t t = run(c, 1000, 2000); c.best(t, v);
+    check(c.count() == 1 && v[TEMP] == 25, "a TMP117: 25 C"); }
   { Fake w; Chips c(w); run(c, 1000, 1000); check(c.looked && !c.count(), "nothing plugged in");
-    const int n = w.asked; run(c, 2000, 7000); check(w.asked - n <= 11, "and then it hardly asks any more"); }
+    const int n = w.asked; run(c, 2000, 7000); check(w.asked - n <= 18, "and then it hardly asks any more"); }
 
   puts("-- smoothing");
   { Smooth s; uint32_t t = 0; float v = 0;
