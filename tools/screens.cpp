@@ -39,6 +39,7 @@ void goHome() { wentHome = true; }
 void openApp(const char* id) { for (App* a : apps) if (!strcmp(a->id, id)) { if (current && current != a) current->exit(); current = a; a->enter(); } }
 bool isOpen(const App* a) { return current == a; }
 App* currentApp() { return current; }
+App* findApp(const String& id) { for (App* a : apps) if (id == a->id) return a; return nullptr; }
 void noteActivity() {}
 void sleepNow(uint32_t) { for (App* a : apps) a->sleeping(); }
 void powerOff() {}
@@ -232,6 +233,17 @@ int main(int argc, char** argv) {
   room->command("now", "");
   check(answer.find("tempC") == std::string::npos && answer.find("\"sensors\":0") != std::string::npos, "pulled out: gone within a minute");
   room->command("warn", "warm off");
+
+  power.usb = power.charging = false;
+  power.ma = -180;
+  for (int i = 0; i < 200; i++) pass(Input(), 4000);
+  openApp("battery");
+  power.ma = -90;
+  for (int i = 0; i < 100; i++) pass(Input(), 4000);
+  batteryApp()->command("apps", "");
+  puts(answer.c_str());
+  check(answer.find("\"id\":\"room\"") < answer.find("\"id\":\"battery\"") && answer.find("\"ma\":90") != std::string::npos, "it knows which app took how much");
+  openApp("room");
 
   // ---------------------------------------------------------------- a child with the knob
   srand(7);

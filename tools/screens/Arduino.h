@@ -29,6 +29,8 @@ using std::isnan; using std::max; using std::min; using std::abs;
 template <class T> uintptr_t readDword(const T* p) { if constexpr (std::is_pointer<T>::value) return (uintptr_t)*p; else return *(const uint32_t*)p; }
 inline uintptr_t readDword(const void* p) { return *(const uintptr_t*)p; }
 #define pgm_read_dword(p) readDword(p)
+inline size_t strlcpy_(char* to, const char* from, size_t n) { snprintf(to, n, "%s", from); return strlen(from); }
+#define strlcpy strlcpy_
 inline char* ltoa(long v, char* b, int) { sprintf(b, "%ld", v); return b; }
 #define digitalPinToBitMask(p) 0
 typedef uint8_t byte;

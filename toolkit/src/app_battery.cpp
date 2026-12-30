@@ -3,7 +3,9 @@
 #include <soc/rtc.h>
 #include <esp_private/esp_clk.h>
 #include <time.h>
+#include <algorithm>
 #include "apps.h"
+#include "core_internal.h"
 #include "room_core.h"
 
 namespace {
@@ -14,6 +16,13 @@ struct History { uint32_t magic, last; uint8_t v[SLOTS]; };
 RTC_NOINIT_ATTR History hist;
 constexpr uint32_t MAGIC = 0xBA77E203;
 
+// What each app took since the cable was pulled. In the same memory
+struct Eater { char id[12]; float mah; uint32_t s; };
+constexpr int EATERS = 14;
+struct Eaten { uint32_t magic; Eater e[EATERS]; };
+RTC_NOINIT_ATTR Eaten eaten;
+constexpr uint32_t EATEN_MAGIC = 0xEA7E0001;
+
 String span(int min) {
   if (min < 55) return String(min) + " min";
   int h = (min + 5) / 60, m = (min + 5) % 60 / 10 * 10;
@@ -23,7 +32,7 @@ String span(int min) {
 
 struct BatteryApp : App {
   BatteryApp() : App("battery", "Battery", "Charge, health, power off", Icon::Battery, rgb(163, 230, 53)) {}
-  enum Page { NOW, PAST, HEALTH, POWER, OFF } page = NOW;
+  enum Page { NOW, PAST, APPS, HEALTH, POWER, OFF } page = NOW;
   ui::List acts;
   ui::Trace trace;       // power use, one value every 4 s
   float use = NAN;       // the same, smoothed over about a minute, + is charging
@@ -32,6 +41,8 @@ struct BatteryApp : App {
   bool wasUsb = false;
   int range = 1;
   bool demo = false;
+  uint32_t pluggedAt = 0;
+  Eaten* demoEaten = nullptr;
   Power fake;
   History* demoHist = nullptr;
   const History& shown() const { return demoHist ? *demoHist : hist; }
@@ -48,12 +59,63 @@ struct BatteryApp : App {
   }
   void background() override {
     if (at && millis() - at < 4000) return;
+    const float dt = at ? min<uint32_t>(millis() - at, 10000) / 1000.0f : 0;
     at = millis() | 1;
     note();
     if (demo || !power.ok) return;
+    if (eaten.magic != EATEN_MAGIC) { memset(&eaten, 0, sizeof eaten); eaten.magic = EATEN_MAGIC; }
+    if (power.usb && !pluggedAt) pluggedAt = at;
+    if (!power.usb) {
+      if (pluggedAt && at - pluggedAt > 600000) memset(eaten.e, 0, sizeof eaten.e);  // charged for more than ten minutes: count from here
+      pluggedAt = 0;
+      const App* a = currentApp();
+      if (power.ma < 0) eat(a ? a->id : "home", -power.ma * dt / 3600, dt);
+    }
     if (power.usb != wasUsb) { wasUsb = power.usb; trace.clear(); use = NAN; }
     use = isnan(use) ? power.ma : use + (power.ma - use) * 0.12f;
     trace.push(abs(power.ma));
+  }
+  static void eat(const char* id, float mah, float s) {
+    Eater* to = nullptr;
+    for (auto& e : eaten.e) if (e.s && !strncmp(e.id, id, sizeof e.id - 1)) to = &e;
+    if (!to) {  // a new one takes the place of the one that took least
+      to = &eaten.e[0];
+      for (auto& e : eaten.e) if (e.mah < to->mah) to = &e;
+      memset(to, 0, sizeof *to);
+      strlcpy(to->id, id, sizeof to->id);
+    }
+    to->mah += mah;
+    to->s += lroundf(s);
+  }
+  int hungry(const Eater** out) const {  // the most first
+    int n = 0;
+    const Eaten& all = demoEaten ? *demoEaten : eaten;
+    if (all.magic != EATEN_MAGIC) return 0;
+    for (auto& e : all.e) if (e.s >= 20 && e.mah > 0) out[n++] = &e;
+    std::sort(out, out + n, [](const Eater* a, const Eater* b) { return a->mah > b->mah; });
+    return n;
+  }
+  static String nameOf(const Eater& e) {
+    if (!strcmp(e.id, "home")) return "Home screen";
+    const App* a = findApp(e.id);
+    return a ? a->title : e.id;
+  }
+  void appsDraw(TFT_eSprite& g) {
+    const Eater* e[EATERS];
+    const int n = hungry(e);
+    if (!n) { ui::message(g, "Nothing to compare yet", p().usb ? "It counts while the cable is out." : "Use a few apps, then look again.", color); return; }
+    float all = 0;
+    for (int i = 0; i < n; i++) all += e[i]->mah;
+    ui::text(g, "Since it was charged", 10, 27, col::text);
+    ui::text(g, "from full", SCREEN_W - 10, 27, col::dim, 1, ui::R);
+    for (int i = 0; i < min(n, 5); i++) {
+      const int y = 46 + i * 19, ma = lroundf(e[i]->mah * 3600 / e[i]->s);
+      ui::text(g, ui::fit(g, nameOf(*e[i]), 92), 10, y, i ? col::dim : col::text);
+      const uint16_t c = ma < 100 ? col::good : ma < 220 ? col::warn : col::bad;
+      ui::bar(g, 106, y + 5, 88, 7, e[i]->mah / e[0]->mah, c);
+      ui::text(g, String(lroundf(e[i]->mah * 100 / all)) + "%", 230, y, col::text, 1, ui::R);
+      if (ma > 0 && p().fullMah) ui::text(g, span(min(p().fullMah * 60 / ma, 6000)), SCREEN_W - 10, y, col::dim, 1, ui::R);
+    }
   }
   void enter() override {
     if (!demo) page = NOW;
@@ -121,7 +183,7 @@ struct BatteryApp : App {
   static uint16_t tint(int pct) { return pct > 30 ? col::good : pct > 12 ? col::warn : col::bad; }
 
   // ---------------------------------------------------------------- drawing
-  void dots(TFT_eSprite& g) { for (int i = 0; i < 3; i++) g.fillSmoothCircle(148 + i * 12, 146, i == page ? 3 : 2, i == page ? color : col::line, col::bg); }
+  void dots(TFT_eSprite& g) { for (int i = 0; i < 4; i++) g.fillSmoothCircle(142 + i * 12, 146, i == page ? 3 : 2, i == page ? color : col::line, col::bg); }
   void nowDraw(TFT_eSprite& g) {
     const int x = 12, y = 34, w = 128, h = 60;
     int pct = constrain(p().percent, 0, 100);
@@ -232,7 +294,7 @@ struct BatteryApp : App {
     ui::footer(g, "Pages", "Sleep, off");
   }
   void draw(TFT_eSprite& g) override {
-    static const char* const T[] = {"Battery", "Battery history", "Battery health", "Sleep or off", "Power off"};
+    static const char* const T[] = {"Battery", "Battery history", "What uses it", "Battery health", "Sleep or off", "Power off"};
     ui::header(g, T[page], page == OFF ? col::bad : color);
     if (page == POWER) { acts.draw(g, color); ui::text(g, "Asleep it uses very little and starts fast.", 12, 96, col::dim); ui::text(g, "Off it uses next to nothing.", 12, 114, col::dim); ui::footer(g, "Choose", "Do it"); return; }
     if (page == OFF) {
@@ -246,12 +308,13 @@ struct BatteryApp : App {
     if (!p().ok) { ui::message(g, "The battery chip is not answering", "Try Settings, Restart.", col::bad); ui::footer(g, "", "Sleep, off"); return; }
     if (page == NOW) nowDraw(g);
     if (page == PAST) pastDraw(g);
+    if (page == APPS) { appsDraw(g); ui::footer(g, "Pages", "Sleep, off"); }
     if (page == HEALTH) healthDraw(g);
     dots(g);
   }
 
   // ---------------------------------------------------------------- commands
-  const char* help() override { return "status | history [hours] | page <1-3> | off yes (USB must be unplugged, only USB starts it again)"; }
+  const char* help() override { return "status | history [hours] | apps | page <1-4> | off yes (USB must be unplugged, only USB starts it again)"; }
   bool command(const String& verb, const String& args) override {
     if (verb == "demo") return demoPage(args.toInt());
     if (demo) endDemo();
@@ -279,9 +342,20 @@ struct BatteryApp : App {
       d["everyMinutes"] = SLOT_S / 60;
       JsonArray a = d["percent"].to<JsonArray>();  // oldest first, null = asleep or off
       for (int i = 0; i < n; i++) { uint8_t v = hist.v[(hist.last + SLOTS * 2 - n + 1 + i) % SLOTS]; if (v == 255) a.add(nullptr); else a.add(v & 127); }
+    } else if (verb == "apps") {
+      const Eater* e[EATERS];
+      const int n = hungry(e);
+      JsonArray l = d["apps"].to<JsonArray>();  // since it was charged
+      for (int i = 0; i < n; i++) {
+        JsonObject o = l.add<JsonObject>();
+        o["id"] = String(e[i]->id);
+        o["mah"] = serialized(String(e[i]->mah, 1));
+        o["minutes"] = lroundf(e[i]->s / 60.0f);
+        o["ma"] = lroundf(e[i]->mah * 3600 / e[i]->s);
+      }
     } else if (verb == "page") {
       int n = args.toInt();
-      if (n < 1 || n > 3) { cmd::error("page 1 now, 2 history, 3 health"); return true; }
+      if (n < 1 || n > 4) { cmd::error("page 1 now, 2 history, 3 apps, 4 health"); return true; }
       if (!isOpen(this)) { cmd::error("open battery first"); return true; }
       page = (Page)(n - 1);
       d["ok"] = true;
@@ -298,7 +372,7 @@ struct BatteryApp : App {
 
   // Invented data for pictures. The real history goes on by itself.
   bool demoPage(int n) {
-    if (n < 1 || n > 7) { cmd::error("demo 1 to 7"); return true; }
+    if (n < 1 || n > 8) { cmd::error("demo 1 to 8"); return true; }
     endDemo();
     demoHist = (History*)ps_malloc(sizeof(History));
     if (!demoHist) { cmd::error("no memory"); return true; }
@@ -324,7 +398,12 @@ struct BatteryApp : App {
       v += in ? 0.9f : asleep ? -0.01f : -0.17f;
       demoHist->v[i] = asleep ? 255 : (uint8_t)constrain(v, 5.0f, 100.0f) | (in ? 128 : 0);
     }
-    static const Page P[] = {NOW, NOW, PAST, HEALTH, POWER, OFF, OFF};
+    if (n == 8 && (demoEaten = (Eaten*)calloc(1, sizeof(Eaten)))) {
+      static const Eater E[] = {{"sound", 96, 1900}, {"home", 61, 2300}, {"room", 44, 1980}, {"clock", 18, 900}, {"settings", 6, 260}};
+      demoEaten->magic = EATEN_MAGIC;
+      memcpy(demoEaten->e, E, sizeof E);
+    }
+    static const Page P[] = {NOW, NOW, PAST, HEALTH, POWER, OFF, OFF, APPS};
     page = P[n - 1];
     if (n == 3) range = 3;
     level = fake.percent;
@@ -333,7 +412,7 @@ struct BatteryApp : App {
     noteActivity();
     JsonDocument d;
     d["ok"] = true;
-    d["pages"] = 7;
+    d["pages"] = 8;
     cmd::reply(d);
     return true;
   }
@@ -342,6 +421,8 @@ struct BatteryApp : App {
     demo = false;
     free(demoHist);
     demoHist = nullptr;
+    free(demoEaten);
+    demoEaten = nullptr;
     trace.clear();
     use = NAN;
     at = 0;
