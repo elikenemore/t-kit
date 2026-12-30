@@ -874,7 +874,6 @@ static void removeAlarm(int i) {
   std::copy(S->alarm + i + 1, S->alarm + S->alarms, S->alarm + i), S->alarms--, S->snooze = 0;
   plan();
 }
-static double told = -1;  // when the timer or the stopwatch was last told something
 static void listenOrNot() {
   uint64_t& x = S->rng2;
   x ^= x << 13, x ^= x >> 7, x ^= x << 17;
