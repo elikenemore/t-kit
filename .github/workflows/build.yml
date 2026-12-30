@@ -28,6 +28,7 @@ jobs:
           g++ -std=c++17 -Itoolkit/src tools/room_test.cpp -o /tmp/room_test && /tmp/room_test
           tools/screens.sh /tmp/screens
           tools/cmd_test.sh
+          tools/soak.sh
       - run: pip install platformio==6.2.0 'esptool>=5,<6'
       - run: pio run -d toolkit
       - name: Collect the files

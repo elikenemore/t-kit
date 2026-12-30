@@ -20,7 +20,11 @@ using std::isnan; using std::max; using std::min; using std::abs;
 #define constrain(v, lo, hi) ((v) < (lo) ? (lo) : (v) > (hi) ? (hi) : (v))
 #define PROGMEM
 #define RTC_NOINIT_ATTR __attribute__((section("rtcmem")))  // screens.cpp keeps this part when it pretends to sleep
+#ifdef SOAK
+#define RTC_DATA_ATTR __attribute__((section("rtcdata")))  // tools/soak.cpp also restarts it: then this part begins anew, the other one does not
+#else
 #define RTC_DATA_ATTR RTC_NOINIT_ATTR
+#endif
 #define F(s) s
 #define IRAM_ATTR
 #define FALLING 2
