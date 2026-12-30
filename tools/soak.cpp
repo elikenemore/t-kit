@@ -283,7 +283,8 @@ int i2s_read(int, void* to, size_t n, size_t* got, int) {
   if (at != ms) at = ms, micRead = 0;
   const float a = powf(10, (now(room::LOUD) - 10) / 20) / 4 * sqrtf(2);
   const uint32_t k = std::min<uint32_t>(n / 2, 800 - micRead);
-  for (uint32_t i = 0; i < k; i++) ((int16_t*)to)[i] = 300 + lroundf(a * wave[(micRead + i) % 16]);
+  static float left = 0;  // what the rounding took goes into the next one, or a quiet tone of five steps would be 0.6 dB too loud
+  for (uint32_t i = 0; i < k; i++) { const float x = a * wave[(micRead + i) % 16] + left; const int16_t r = lroundf(x); left = x - r; ((int16_t*)to)[i] = 300 + r; }
   micRead += k, *got = k * 2;
   return ESP_OK;
 }
@@ -424,7 +425,7 @@ static std::vector<double> list(const char* name) {
 }
 static double number(const std::string& name, size_t from = 0) { const size_t at = answer.find("\"" + name + "\":", from); return at == std::string::npos ? NAN : atof(answer.c_str() + at + name.size() + 3); }
 
-static const float NEAR[] = {0.12f, 0.6f, 0.08f, 4, 3, 0.12f, 0.6f};  // the rounding of the answer, of the sensor and what the smoothing is behind
+static const float NEAR[] = {0.12f, 0.6f, 0.08f, 4, 3, 0.12f, 0.35f};  // the rounding of the answer, of the sensor and what the smoothing is behind
 struct Truth { float lo = INFINITY, hi = -INFINITY; int n = 0; };
 static Truth truth(int c, double from, double to) {
   Truth r;
