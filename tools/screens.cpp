@@ -658,7 +658,7 @@ int main(int argc, char** argv) {
     pass(back), current->loop(back), openApp("settings");
     Input down;
     down.turn = 1;
-    for (int i = 0; i < 9; i++) pass(down);
+    for (int i = 0; i < 10; i++) pass(down);
     pass(click), pass(click);
     save("storage");
     pass(click);

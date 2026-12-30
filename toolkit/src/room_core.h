@@ -462,6 +462,36 @@ inline Usual usual(const Week& t, Ch c) {
 // Is that something to talk about? least: smaller differences never are
 inline bool strange(const Usual& u, float now, float least) { return u.days >= 3 && fabsf(now - u.mean) > fmaxf(least, 2 * u.spread); }
 
+// ================================================================ is it dark here
+struct Dusk {
+  bool dark = false;
+  // lux: NAN without a light sensor, then the hour decides, -1 = that is not known either.
+  // Between 5 and 20 lux it stays as it is, or the screen would light itself up and down
+  bool feed(float lux, int hour) {
+    if (!isnan(lux)) dark = lux < 5 || (dark && lux < 20);
+    else dark = hour >= 22 || (hour >= 0 && hour < 7);
+    return dark;
+  }
+};
+
+// ================================================================ the last bit of the battery
+// Says when to warn (at 10 and at 5 percent, once each) and when it is empty: the voltage is what counts then, and three times in a row,
+// because a short moment of hard work pulls it down too.
+struct LastDrop {
+  enum Word : uint8_t { NOTHING_NEW, LOW_NOW, VERY_LOW, EMPTY };
+  int said = 100, down = 0;
+  Word feed(bool ok, bool usb, int percent, int mv) {
+    if (!ok) return NOTHING_NEW;
+    if (usb || percent > 15) said = 100;
+    down = !usb && mv > 2500 && mv < 3300 && percent <= 5 ? down + 1 : 0;
+    if (down >= 3) { down = 0; return EMPTY; }
+    if (usb) return NOTHING_NEW;
+    if (percent <= 5 && said > 5) { said = 5; return VERY_LOW; }
+    if (percent <= 10 && said > 10) { said = 10; return LOW_NOW; }
+    return NOTHING_NEW;
+  }
+};
+
 // ================================================================ limits to be warned about
 struct Watch {
   float lo = NAN, hi = NAN;

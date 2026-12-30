@@ -165,13 +165,14 @@ static void sendInfo() {
   s["sleep"] = settings.sleepMin;
   s["flip"] = settings.flip;
   s["clicks"] = settings.clicks;
+  s["dim"] = settings.dim;
   reply(d);
 }
 
 static const char* const HELP[] = {
     "info", "apps", "open <app>", "home", "key turn <n>", "key click", "key hold", "key back", "type <text>",
     "shot (whole screen)", "shotd (changes only)", "say <text> (message on the screen)", "light <#rrggbb|off>", "beep <hz> <ms>",
-    "time <unix seconds> [posix tz]", "set <bright|leds|volume|sleep|flip|clicks|tz> <value>",
+    "time <unix seconds> [posix tz]", "set <bright|leds|volume|sleep|flip|clicks|dim|tz> <value>",
     "wifi scan", "wifi list", "wifi <ssid><TAB><password>[<TAB><user name>]", "wifi forget", "link status", "link <off|home|hotspot|bluetooth>", "link new (new access code)",
     "files", "file read <path> [offset]", "file write <path> <offset> <base64>", "file remove <path>",
     "ask <text> (Claude, through the T-Kit helper on a computer)",
@@ -351,7 +352,7 @@ static void handle(String line) {
     int s2 = args.indexOf(' ');
     String k = args.substring(0, s2), v = args.substring(s2 + 1);
     if (s2 < 0) return error("set <name> <value>");
-    const bool word = k == "flip" || k == "clicks";
+    const bool word = k == "flip" || k == "clicks" || k == "dim";
     if (word && (v == "on" || v == "off")) v = v == "on" ? "1" : "0";
     if (k != "tz") {
       bool number = v.length();
@@ -364,6 +365,7 @@ static void handle(String line) {
     else if (k == "sleep") settings.sleepMin = constrain(v.toInt(), 0, 60);
     else if (k == "flip") settings.flip = v.toInt();
     else if (k == "clicks") settings.clicks = v.toInt();
+    else if (k == "dim") settings.dim = v.toInt();
     else if (k == "tz") settings.tz = v;
     else return error("no setting called " + k);
     saveSettings();

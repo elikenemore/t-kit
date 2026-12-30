@@ -241,6 +241,16 @@ int main() {
     check(u.days == 6 && near(u.mean, 20.1, 0.1) && strange(u, w.at(TEMP, 0), 1.2f) && !strange(u, 20.6f, 1.2f), "three degrees more than at this time on other days");
     w.openGap(100, 400); check(usual(w, TEMP).days < 3 && !strange(usual(w, TEMP), 30, 1), "two days are too few to know"); }
 
+  puts("-- dark, and nearly empty");
+  { Dusk d; check(d.feed(NAN, 23) && d.feed(NAN, 3) && !d.feed(NAN, 7) && !d.feed(NAN, -1), "dark by the clock");
+    check(!d.feed(12, 23) && d.feed(3, 12) && d.feed(12, 12) && !d.feed(25, 12) && !d.feed(12, 12), "dark by the sensor, without flicker"); }
+  { LastDrop b; int low = 0, very = 0;
+    for (int p = 30; p > 1; p--) for (int i = 0; i < 5; i++) { auto w = b.feed(true, false, p, 3500); low += w == LastDrop::LOW_NOW; very += w == LastDrop::VERY_LOW; bad += w == LastDrop::EMPTY; }
+    check(low == 1 && very == 1, "warns twice");
+    check(b.feed(true, false, 2, 3250) != LastDrop::EMPTY && b.feed(true, false, 2, 3400) != LastDrop::EMPTY && b.feed(true, false, 2, 3250) != LastDrop::EMPTY && b.feed(false, false, 0, 0) != LastDrop::EMPTY && b.feed(true, false, 2, 3250) != LastDrop::EMPTY && b.feed(true, false, 2, 3240) == LastDrop::EMPTY, "empty after three low voltages in a row");
+    check(b.feed(true, true, 2, 3250) == LastDrop::NOTHING_NEW && b.feed(true, false, 9, 3600) == LastDrop::LOW_NOW, "after charging it warns again");
+    check(b.feed(true, false, 0, 0) != LastDrop::EMPTY, "a chip that talks nonsense does not switch it off"); }
+
   puts("-- warnings");
   { Watch w; w.hi = 25; w.lo = 18; uint32_t t = 1000; int said = 0;
     check(!w.feed(24.9f, 0.3f, t), "inside the limits: quiet");

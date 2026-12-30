@@ -5,6 +5,7 @@
 #include "apps.h"
 #include "core_internal.h"
 #include "guest.h"
+#include "room_core.h"
 
 SET_LOOP_TASK_STACK_SIZE(24 * 1024);  // scripts run in the main loop
 
@@ -15,6 +16,15 @@ static bool switching = false;
 static bool screenOff = false;
 bool screenDark() { return screenOff; }
 static float fpsNow = 0;
+
+// Darker at night, if that is wanted. In Settings it shows what is being set
+static uint8_t brightNow() {
+  static room::Dusk dusk;
+  if (!settings.dim || (current && !strcmp(current->id, "settings"))) return settings.brightness;
+  int hour = -1;
+  if (net::timeValid()) { const time_t t = time(nullptr); struct tm m; localtime_r(&t, &m); hour = m.tm_hour; }
+  return dusk.feed(roomLux(), hour) ? max(1, settings.brightness / 4) : settings.brightness;
+}
 
 void goHome() { wanted = nullptr; switching = true; }
 bool isOpen(const App* a) { return current == a; }
@@ -119,7 +129,7 @@ void loop() {
     setBacklight(1);
   } else {
     if (screenOff) { screenOff = false; repaint = true; in = Input(); swallowPress(); }  // the press that wakes the screen does nothing else
-    setBacklight(settings.brightness);
+    setBacklight(brightNow());
   }
 
   if (backHeld) goHome();

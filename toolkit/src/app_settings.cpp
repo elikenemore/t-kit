@@ -19,7 +19,7 @@ constexpr int SLEEP_N = sizeof(SLEEPS);
 
 struct SettingsApp : App {
   SettingsApp() : App("settings", "Settings", "Screen, sound, time, about", Icon::Gear, rgb(148, 163, 184)) {}
-  enum Row { G_LOOK, BRIGHT, FLIP, LEDS, G_SOUND, VOLUME, CLICKS, G_TIME, ZONE, SYNC, SLEEP, G_DEVICE, WIFI, ABOUT, RESTART, OFF, RESET, ROWS };
+  enum Row { G_LOOK, BRIGHT, DIM, FLIP, LEDS, G_SOUND, VOLUME, CLICKS, G_TIME, ZONE, SYNC, SLEEP, G_DEVICE, WIFI, ABOUT, RESTART, OFF, RESET, ROWS };
   enum Page { LIST, EDIT, ABOUT_PAGE, ASK, STORAGE } page = LIST;
   int sel = BRIGHT, ask = RESTART, choice = 0;
   float scroll = 0;
@@ -32,7 +32,7 @@ struct SettingsApp : App {
 
   static bool heading(int r) { return r == G_LOOK || r == G_SOUND || r == G_TIME || r == G_DEVICE; }
   static const char* label(int r) {
-    static const char* const L[] = {"SCREEN AND LIGHTS", "Screen brightness", "Turn the screen around", "Ring lights", "SOUND", "Volume", "Clicks when turning", "TIME AND SLEEP", "Time zone", "Set the clock from Wi-Fi", "Go to sleep after", "THIS DEVICE", "Wi-Fi", "About", "Restart", "Power off", "Start afresh"};
+    static const char* const L[] = {"SCREEN AND LIGHTS", "Screen brightness", "Darker when it is dark", "Turn the screen around", "Ring lights", "SOUND", "Volume", "Clicks when turning", "TIME AND SLEEP", "Time zone", "Set the clock from Wi-Fi", "Go to sleep after", "THIS DEVICE", "Wi-Fi", "About", "Restart", "Power off", "Start afresh"};
     return L[r];
   }
   int zone() const { for (int i = 0; i < ZONE_N; i++) if (S().tz == ZONES[i].tz) return i; return -1; }
@@ -151,6 +151,11 @@ struct SettingsApp : App {
     sfx::tick();
     switch (r) {
       case FLIP: settings.flip = !settings.flip; saveSettings(); break;
+      case DIM:
+        settings.dim = !settings.dim;
+        saveSettings();
+        if (settings.dim) ui::toast(isnan(roomLux()) ? "From 10 PM to 7 AM" : "As the light sensor says", color, 2500);
+        break;
       case CLICKS: settings.clicks = !settings.clicks; saveSettings(); break;
       case SYNC: sync(); break;
       case WIFI: openApp("wifi"); break;
@@ -200,6 +205,7 @@ struct SettingsApp : App {
         case BRIGHT: part = S().brightness / 16.0f; break;
         case LEDS: part = S().ledLevel / 255.0f; break;
         case VOLUME: part = S().volume / 10.0f; break;
+        case DIM: pill(g, rx - 32, y + 4, S().dim, bg); break;
         case FLIP: pill(g, rx - 32, y + 4, S().flip, bg); break;
         case CLICKS: pill(g, rx - 32, y + 4, S().clicks, bg); break;
         case SLEEP: v = sleepName(S().sleepMin); break;
@@ -220,7 +226,7 @@ struct SettingsApp : App {
     // rows that slide under the header and footer are covered again
     ui::header(g, title, color);
     g.fillRect(0, ui::BOTTOM + 1, SCREEN_W, SCREEN_H - ui::BOTTOM - 1, col::bg);
-    ui::footer(g, "Choose", sel == FLIP || sel == CLICKS ? "On or off" : sel == SYNC ? "Do it" : sel == WIFI || sel == ABOUT ? "Open" : sel >= RESTART ? "Open" : "Change");
+    ui::footer(g, "Choose", sel == FLIP || sel == CLICKS || sel == DIM ? "On or off" : sel == SYNC ? "Do it" : sel == WIFI || sel == ABOUT ? "Open" : sel >= RESTART ? "Open" : "Change");
   }
   static String clock() { time_t t = time(nullptr); struct tm m; localtime_r(&t, &m); char b[12]; snprintf(b, sizeof b, "%d:%02d %s", m.tm_hour % 12 ? m.tm_hour % 12 : 12, m.tm_min, m.tm_hour < 12 ? "AM" : "PM"); return b; }
 
@@ -385,7 +391,7 @@ struct SettingsApp : App {
 
   // ---------------------------------------------------------------- commands
   const char* help() override {
-    return "show | set <brightness 1-16|lights 0-100|volume 0-10|sleep 0,1,2,5,10,30|flip on,off|clicks on,off|zone name> | zones | clock (set it from Wi-Fi) | about | storage | restart yes | off yes | reset yes [forget] | wifi <command for the Wi-Fi app>";
+    return "show | set <brightness 1-16|lights 0-100|volume 0-10|sleep 0,1,2,5,10,30|flip on,off|clicks on,off|dim on,off|zone name> | zones | clock (set it from Wi-Fi) | about | storage | restart yes | off yes | reset yes [forget] | wifi <command for the Wi-Fi app>";
   }
   void showJson(JsonDocument& d) {
     d["brightness"] = settings.brightness;
@@ -394,6 +400,7 @@ struct SettingsApp : App {
     d["sleep"] = settings.sleepMin;
     d["flip"] = settings.flip;
     d["clicks"] = settings.clicks;
+    d["dim"] = settings.dim;
     d["zone"] = zone() < 0 ? settings.tz.c_str() : ZONES[zone()].name;
     d["wifi"] = ui::ascii(settings.ssid);
   }
@@ -408,6 +415,7 @@ struct SettingsApp : App {
     else if (name == "sleep" && in(0, 240)) settings.sleepMin = n;
     else if (name == "flip" && yes) settings.flip = on;
     else if (name == "clicks" && yes) settings.clicks = on;
+    else if (name == "dim" && yes) settings.dim = on;
     else if (name == "zone") {
       int z = 0;
       while (z < ZONE_N && !v.equalsIgnoreCase(ZONES[z].name)) z++;
@@ -426,7 +434,7 @@ struct SettingsApp : App {
     else if (verb == "set") {
       int s = args.indexOf(' ');
       if (page == EDIT) undo();
-      if (s < 0 || !setting(args.substring(0, s), args.substring(s + 1))) { cmd::error("set <brightness 1-16 | lights 0-100 | volume 0-10 | sleep minutes, 0 = never | flip on/off | clicks on/off | zone name from zones>"); return true; }
+      if (s < 0 || !setting(args.substring(0, s), args.substring(s + 1))) { cmd::error("set <brightness 1-16 | lights 0-100 | volume 0-10 | sleep minutes, 0 = never | flip on/off | clicks on/off | dim on/off | zone name from zones>"); return true; }
       saveSettings();
       d["ok"] = true;
       showJson(d);

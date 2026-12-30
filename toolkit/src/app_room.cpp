@@ -95,6 +95,7 @@ struct RoomApp : App {
 
   const Log* L() const { return fakeLog ? fakeLog : log; }
   const Year* Y() const { return fakeYear ? fakeYear : year; }
+  float lux() const { return demo ? NAN : val[LIGHT]; }
   bool has(Ch c) const { return !isnan(val[c]); }
   bool addOn() const { return demo ? demo != 2 && demo != 9 && demo != 12 : chips.count() > 0; }
   bool guessed() const { return guess && has(TEMP); }
@@ -1379,3 +1380,4 @@ String roomGlance(bool brief) {
   if (a.demo || !a.measured()) return "";
   return String(lroundf(a.conv(TEMP, a.val[TEMP]))) + " " + a.unit(TEMP) + (!brief && a.has(HUMID) ? "  " + String(lroundf(a.val[HUMID])) + "%" : String());
 }
+float roomLux() { return theRoom().lux(); }

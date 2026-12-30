@@ -237,6 +237,7 @@ struct Settings {
   uint8_t sleepMin = 5;     // 0 = never
   bool flip = false;        // rotate the screen 180 degrees
   bool clicks = true;       // knob tick sound
+  bool dim = false;         // a darker screen when it is dark: by a light sensor, or else from 10 PM to 7 AM
   String ssid, pass, user;  // home Wi-Fi. user: only for one that asks for a user name too (WPA2 enterprise)
   String tz = "MST7MDT,M3.2.0,M11.1.0";  // POSIX time zone
 };

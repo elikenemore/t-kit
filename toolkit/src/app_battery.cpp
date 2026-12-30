@@ -39,6 +39,7 @@ struct BatteryApp : App {
   float level = 0;       // the fill moves softly
   uint32_t at = 0, openedAt = 0;
   bool wasUsb = false;
+  room::LastDrop last;
   int range = 1;
   bool demo = false;
   uint32_t pluggedAt = 0;
@@ -63,6 +64,14 @@ struct BatteryApp : App {
     at = millis() | 1;
     note();
     if (demo || !power.ok) return;
+    switch (last.feed(power.ok, power.usb, power.percent, power.mv)) {
+      case room::LastDrop::LOW_NOW: case room::LastDrop::VERY_LOW:
+        ui::toast("Battery at " + String(power.percent) + "%. Plug it in soon", power.percent > 5 ? col::warn : col::bad, 5000);
+        sfx::tone(660, 120); sfx::tone(440, 200);
+        break;
+      case room::LastDrop::EMPTY: sleepNow(); return;  // everything gets saved. Else it would just stop a little later
+      default: break;
+    }
     if (eaten.magic != EATEN_MAGIC) { memset(&eaten, 0, sizeof eaten); eaten.magic = EATEN_MAGIC; }
     if (power.usb && !pluggedAt) pluggedAt = at;
     if (!power.usb) {
