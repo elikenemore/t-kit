@@ -154,6 +154,9 @@ for (const colorScheme of ['light', 'dark']) { // a look around
   await p.waitForTimeout(400)
   await shot(p, 'demo_' + colorScheme)
   for (const r of ['1 hour', '6 hours', '30 days', '1 year', '7 days']) { await p.click(`#ranges >> text="${r}"`); await p.waitForTimeout(150); await shot(p, 'demo_' + colorScheme + '_' + r.replace(' ', '')) }
+  await p.click('text=24 hours'); await p.click('#compare'); await p.waitForTimeout(150); await shot(p, 'demo_' + colorScheme + '_compare')
+  check(await p.locator('path.b').count() === 7 && /than the 24 hours before|same as the 24 hours before/.test(await p.locator('.sum').first().innerText()), 'compares with the day before: ' + (await p.locator('.sum').first().innerText()).replaceAll('\n', ' '))
+  await p.click('#compare'); await p.click('text=7 days'); await p.waitForTimeout(100)
   check(await p.locator('#facts li').count() >= 4 && !/NaN|undefined|Infinity/.test(await p.locator('body').innerText()), 'what stands out: ' + (await p.locator('#facts li').allInnerTexts()).join(' | ').replaceAll('\n', ': '))
   check(await p.evaluate(() => localStorage.getItem('tkit-room-past')) === null, 'invented readings are not kept')
   await p.context().close()

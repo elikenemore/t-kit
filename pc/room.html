@@ -15,6 +15,7 @@
 body{background:var(--plane);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;padding:20px clamp(12px,3vw,36px) 48px;max-width:1500px;margin:auto}
 button,select{font:inherit;color:inherit;background:var(--surface);border:1px solid var(--edge);border-radius:8px;padding:7px 13px;cursor:pointer}
 button:hover{border-color:var(--axis)}
+button[aria-pressed=true]{border-color:var(--line);box-shadow:inset 0 0 0 1px var(--line)}
 button:disabled{opacity:.5;cursor:default}
 button.main{background:var(--line);border-color:var(--line);color:#fff;font-weight:600}
 :focus-visible{outline:2px solid var(--line);outline-offset:2px}
@@ -50,6 +51,8 @@ svg{display:block;width:100%;height:190px;touch-action:pan-y;outline-offset:-2px
 svg text{fill:var(--ink2);paint-order:stroke;stroke:var(--surface);stroke-width:4px;stroke-linejoin:round;font-size:11.5px;font-variant-numeric:tabular-nums}
 .g{stroke:var(--grid)}.a{stroke:var(--axis)}.l{stroke:var(--line);stroke-width:2;fill:none;stroke-linejoin:round;stroke-linecap:round}
 .w{fill:var(--wash)}.dot{fill:var(--line);stroke:var(--surface);stroke-width:2}.h{stroke:var(--ink2);stroke-width:1}
+.b{stroke:var(--ink2);stroke-width:1.5;fill:none;opacity:.65;stroke-linejoin:round}
+.key{display:inline-block;width:18px;height:0;border-top:2px solid var(--line);vertical-align:middle;margin-right:5px}.key.b{border-color:var(--ink2);margin-left:14px}
 .ref{stroke:var(--ink2);stroke-width:1.5;stroke-dasharray:6 4}
 #tip{position:fixed;z-index:5;pointer-events:none;background:var(--surface);border:1px solid var(--edge);border-radius:8px;padding:8px 11px;box-shadow:0 4px 18px rgba(0,0,0,.22);font-size:.88rem;white-space:nowrap}
 #tip div{display:flex;gap:9px;align-items:baseline}
@@ -81,6 +84,7 @@ footer{color:var(--ink2);font-size:.86rem;margin-top:18px}
     <div class="seg" id="ranges" role="group" aria-label="How far back"></div>
     <span class="gap"></span>
     <div class="seg" id="units" role="group" aria-label="Units"><button data-u="f">&deg;F, inHg</button><button data-u="c">&deg;C, hPa</button></div>
+    <button id="compare" aria-pressed="false">Compare</button>
     <button id="table" aria-pressed="false">Show as table</button>
     <button id="save">Save as CSV</button>
     <button id="open2">Open CSV</button>
@@ -154,11 +158,11 @@ class Log {
   }
   put(map, slot, v) { const o = map.get(slot); if (!o) map.set(slot, [v, 1, v, v]); else { o[0] += (v - o[0]) / ++o[1]; o[2] = Math.min(o[2], v); o[3] = Math.max(o[3], v) } }
   // Points {t, v, lo, hi} for a graph, oldest first, at most about 400
-  points(key, from, to) {
+  points(key, from, to, rough) {  // rough: from the values every 15 minutes, which reach back further
     const width = to - from
     if (width <= 20 * MIN) return this.live.filter(p => p.t >= from && p.t <= to && key in p).map(p => ({ t: p.t, v: p[key], lo: p[key], hi: p[key] }))
     if (width > 8 * DAY) return [...this.daily(key)].filter(([t]) => t >= from && t <= to + DAY / 2).sort((a, b) => a[0] - b[0]).map(([t, o]) => ({ t: Math.min(t, to), v: o[0], lo: o[2], hi: o[3] }))
-    const fine = width <= DAY + HOUR, map = fine ? this.fine[key] : this.coarse[key], step = fine ? 2 * MIN : 15 * MIN
+    const fine = width <= DAY + HOUR && !rough, map = fine ? this.fine[key] : this.coarse[key], step = fine ? 2 * MIN : 15 * MIN
     const big = Math.max(1, Math.ceil(width / step / 400)), out = new Map()
     for (const [slot, o] of map) {
       const t = slot * step
@@ -167,6 +171,11 @@ class Log {
       if (!x) out.set(b, { t, n: 1, v: o[0], lo: o[2], hi: o[3], sumT: t }); else { x.n++; x.v += (o[0] - x.v) / x.n; x.lo = Math.min(x.lo, o[2]); x.hi = Math.max(x.hi, o[3]); x.sumT += t }
     }
     return [...out.values()].map(x => ({ t: x.sumT / x.n, v: x.v, lo: x.lo, hi: x.hi })).sort((a, b) => a.t - b.t)
+  }
+  // The same length of time before that one, moved onto it
+  before(key, from, to) {
+    const w = to - from, a = this.points(key, from - w, from), l = a.length > 20 || w > DAY + HOUR ? a : this.points(key, from - w, from, true)
+    return l.map(p => ({ ...p, t: p.t + w }))
   }
   gap(from, to) { const w = to - from; return w <= 20 * MIN ? 15000 : w <= DAY + HOUR ? 7 * MIN : w <= 8 * DAY ? 80 * MIN : 1.6 * DAY }  // more than this between two points: nobody measured
   oldest() { let t = Infinity; for (const k of KINDS) for (const s of this.coarse[k.key].keys()) t = Math.min(t, s * 15 * MIN); for (const k of KINDS) for (const s of this.days[k.key].keys()) t = Math.min(t, s); return t }
@@ -342,7 +351,7 @@ const $ = s => document.querySelector(s), el = (tag, text, cls) => { const e = d
 const NS = 'http://www.w3.org/2000/svg', sv = (tag, at, text) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); if (text != null) e.textContent = text; return e }
 const RANGES = [['5 min', 5 * MIN], ['1 hour', HOUR], ['6 hours', 6 * HOUR], ['24 hours', DAY], ['7 days', 7 * DAY], ['30 days', 30 * DAY], ['1 year', 365 * DAY]]
 const store = { get(k) { try { return JSON.parse(localStorage.getItem('tkit-room-' + k)) } catch { return null } }, set(k, v) { try { localStorage.setItem('tkit-room-' + k, JSON.stringify(v)); return true } catch { return false } } }
-let log = new Log(), usb = null, now = null, nowAt = 0, range = store.get('range') ?? DAY, f = store.get('f') ?? /US|LR|MM/.test(navigator.language), end = 0, invented = false, table = false, hover = null, timers = [], unkept = false, batt = null
+let log = new Log(), usb = null, now = null, nowAt = 0, range = store.get('range') ?? DAY, f = store.get('f') ?? /US|LR|MM/.test(navigator.language), end = 0, invented = false, table = false, compare = false, hover = null, timers = [], unkept = false, batt = null
 if (!RANGES.some(r => r[1] === range)) range = DAY
 
 const setState = (text, cls = '') => { $('#state').className = cls; $('#state span').textContent = text }
@@ -452,8 +461,9 @@ function card(k) {
 }
 const nearest = (l, t) => { let a = 0, b = l.length - 1; while (b - a > 1) { const m = a + b >> 1; l[m].t < t ? a = m : b = m } return !l.length ? -1 : Math.abs(l[a].t - t) < Math.abs(l[b].t - t) ? a : b }
 const cards = new Map()
+const rangeName = ms => RANGES.find(r => r[1] === ms)?.[0].replace('1 hour', 'hour').replace('1 year', 'year') || 'time'
 function graph(o, from, to) {
-  const { k, g } = o, w = Math.max(240, g.clientWidth || W0), pts = o.pts = log.points(k.key, from, to), gap = log.gap(from, to)
+  const { k, g } = o, w = Math.max(240, g.clientWidth || W0), pts = o.pts = log.points(k.key, from, to), old = o.old = compare && to - from > 20 * MIN ? log.before(k.key, from, to) : [], gap = log.gap(from, to)
   g.setAttribute('viewBox', `0 0 ${w} ${H0}`)
   const kids = []
   o.X = t => L + (w - L - R) * (t - from) / (to - from)
@@ -462,6 +472,12 @@ function graph(o, from, to) {
   let lo = Infinity, hi = -Infinity
   for (const p of pts) { lo = Math.min(lo, p.lo); hi = Math.max(hi, p.hi) }
   o.sum.textContent = `Low ${say(k, lo, f)}, average ${say(k, mean(pts), f)}, high ${say(k, hi, f)}`
+  if (old.length) {
+    const d = mean(pts) - mean(old), same = Math.abs(d) < k.span / 10, a = Math.abs(isTemp(k) && f ? d * 1.8 : k.key === 'hPa' && f ? d / 33.8639 : d)
+    o.sum.append(`. ${same ? 'About the same as' : `${num(a, digitsOf(k, f))} ${unitOf(k, f)} ${d > 0 ? 'more' : 'less'} than`} the ${rangeName(to - from)} before.`)
+    const legend = el('span'); legend.style.display = 'block'; legend.append(el('i', '', 'key'), 'now', el('i', '', 'key b'), `the ${rangeName(to - from)} before`); o.sum.append(legend)
+    for (const p of old) { lo = Math.min(lo, p.v); hi = Math.max(hi, p.v) }
+  }
   if (hi - lo < k.span) { const m = (lo + hi) / 2; lo = m - k.span / 2; hi = m + k.span / 2 }
   const pad = (hi - lo) * 0.06
   lo = k.zero ? 0 : k.unit === '%' ? Math.max(0, lo - pad) : lo - pad
@@ -472,6 +488,7 @@ function graph(o, from, to) {
   for (const v of ts) { const y = Yu(v); kids.push(sv('line', { class: 'g', x1: L, x2: w - R, y1: y, y2: y }), sv('text', { x: L - 7, y: y + 4, 'text-anchor': 'end' }, num(v, dg))) }
   kids.push(sv('line', { class: 'a', x1: L, x2: w - R, y1: H0 - B, y2: H0 - B }))
   if (mark) { const y = o.Y(mark[0]); kids.push(sv('line', { class: 'ref', x1: L, x2: w - R, y1: y, y2: y })) }
+  if (old.length) { let d = ''; const wide = Math.max(gap, to - from <= DAY + HOUR ? 40 * MIN : 0); old.forEach((p, i) => { d += (!i || p.t - old[i - 1].t > wide ? 'M' : 'L') + o.X(p.t).toFixed(1) + ' ' + o.Y(p.v).toFixed(1) }); kids.push(sv('path', { class: 'b', d })) }
   let line = '', up = [], down = []
   const flush = () => { if (up.length > 1) kids.push(sv('path', { class: 'w', d: 'M' + up.join('L') + 'L' + down.reverse().join('L') + 'Z' })); up = []; down = [] }
   pts.forEach((p, i) => {
@@ -532,7 +549,8 @@ function showAt(t, x, y) {
     for (const e of [o.hair, o.dot]) e?.setAttribute('visibility', on ? 'visible' : 'hidden')
     if (!on || !o.hair) continue
     o.hair.setAttribute('x1', o.X(p.t)); o.hair.setAttribute('x2', o.X(p.t)); o.dot.setAttribute('cx', o.X(p.t)); o.dot.setAttribute('cy', o.Y(p.v))
-    const r = el('div'); r.append(el('b', say(o.k, p.v, f)), el('span', o.k.name + (range > 8 * DAY ? `, ${say(o.k, p.lo, f)} to ${say(o.k, p.hi, f)}` : ''))); rows.push(r)
+    const q = o.old?.[nearest(o.old, t)], was = q && Math.abs(q.t - t) < Math.max(gap, 20 * MIN) ? `, before ${say(o.k, q.v, f)}` : ''
+    const r = el('div'); r.append(el('b', say(o.k, p.v, f)), el('span', o.k.name + (range > 8 * DAY ? `, ${say(o.k, p.lo, f)} to ${say(o.k, p.hi, f)}` : '') + was)); rows.push(r)
   }
   const tip = $('#tip')
   tip.replaceChildren(el('p', new Date(t).toLocaleString('en-US', range > 8 * DAY ? { weekday: 'long', month: 'long', day: 'numeric' } : { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: range <= 20 * MIN ? '2-digit' : undefined })), ...rows)
@@ -604,6 +622,7 @@ $('#open').onclick = $('#open2').onclick = () => $('#file').click()
 $('#file').onchange = e => { if (e.target.files[0]) openFile(e.target.files[0]); e.target.value = '' }
 $('#save').onclick = save
 $('#table').onclick = e => { table = !table; e.target.setAttribute('aria-pressed', table); e.target.textContent = table ? 'Hide the table' : 'Show as table'; $('#list').hidden = !table; draw() }
+$('#compare').onclick = e => { compare = !compare; e.target.setAttribute('aria-pressed', compare); draw() }
 $('#units').onclick = e => { if (e.target.dataset.u) { f = e.target.dataset.u === 'f'; store.set('f', f); draw() } }
 addEventListener('resize', draw)
 addEventListener('pagehide', keep)
