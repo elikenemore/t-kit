@@ -5,6 +5,7 @@
 <img src="room/now.png" width="420" alt="Temperature, humidity, CO2, pressure and light on one page"> <img src="room/history.png" width="420" alt="Temperature over 24 hours">
 <img src="room/days.png" width="420" alt="The lowest and highest of each day"> <img src="room/facts.png" width="420" alt="What stood out in the last 24 hours">
 <img src="room/year.png" width="420" alt="Every day of a year"> <img src="room/height.png" width="420" alt="Floors climbed">
+<img src="room/usual.png" width="420" alt="A usual day as a band, with today over it"> <img src="room/night.png" width="420" alt="How the air was last night">
 <img src="room/comfort.png" width="420" alt="The comfort map"> <img src="room/outlook.png" width="420" alt="Weather outlook from the air pressure">
 
 <sub>These pictures were drawn on a PC by the firmware's own drawing code (`tools/screens.sh`). The readings are invented.</sub>
