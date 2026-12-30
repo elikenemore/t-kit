@@ -721,6 +721,7 @@ static void removeAlarm(int i) {
   std::copy(S->alarm + i + 1, S->alarm + S->alarms, S->alarm + i), S->alarms--, S->snooze = 0;
   plan();
 }
+static double told = -1;  // when the timer or the stopwatch was last told something
 static void something() {
   const int k = pick(100);
   const bool full = S->space < 100000;
@@ -751,6 +752,7 @@ static void something() {
       addAlarm(h, m, BITS[d], DAYS[d]);
     }
   } else if (k < 86) {  // timer and stopwatch
+    told = S->t;
     if (odds(0.5)) { const int s = rnd(20, 5000); if (!S->timerOn) ask(clockApp(), "timer " + std::to_string(s)), say("timer %d", s), S->timerOn = true, S->timerLeft = S->timerSet = s; }
     else if (odds(0.3)) ask(clockApp(), "stopwatch reset"), S->watchOn = false, S->watchS = 0;
     else S->watchOn = !S->watchOn, ask(clockApp(), S->watchOn ? "stopwatch start" : "stopwatch stop");
@@ -818,6 +820,7 @@ static void start() {
   if (odds(0.5)) checkAll();
   const double e = rnd();
   if (e < 0.06) { say("the power goes"); powerGone(); }
+  if (e < 0.12 && told == S->t) watch();  // the clock keeps that twice a second, so a crash in the same moment may forget it
   if (e < 0.12) { unsaved(); pass(3); over(CRASH); }
   if (e < 0.2) { closeApps(); unsaved(); pass(3); over(RESTART); }
   for (int n = -1; n != S->rings;) n = S->rings, watch();  // not in the same moment as the alarm
