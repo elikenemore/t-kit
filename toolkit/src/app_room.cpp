@@ -64,6 +64,7 @@ uint32_t rtcS() { return esp_clk_rtc_time() / 1000000; }
 struct Peeks {
   static constexpr int N = 96;  // a day
   float tempFix, humidFix, caseFix, metres;
+  char tz[64];  // the year has to know where midnight is
   uint16_t n;
   uint32_t s[N];  // on the clock that goes on while it sleeps
   int16_t v[N][CHANNELS];
@@ -247,15 +248,24 @@ struct RoomApp : App {
     const bool good = f && f.size() == sizeof(Log) && f.read((uint8_t*)log, sizeof(Log)) == sizeof(Log) && log->magic == MAGIC && log->size == sizeof(Log) && log->sum == log->check();
     if (f) f.close();
     if (!good) { log->day.clear(now); log->week.clear(now); return true; }
+    offSince = log->offSince;
+    bootS = log->bootS;
+    if (log->epoch) fillYear(log->epoch, log->rtcS);  // before a long time without measuring pushes it out of the week
+    const bool slept = log->session == session && now >= log->rtcS;
+    if (slept) takePeeks();
+    if (yearNew && (!slept || now - log->rtcS > 86400)) saveYear();
     uint32_t gap = 0;
-    if (log->session == session && now >= log->rtcS) { // it slept, or started again: the clock went on, so everything is still in its place
-      offSince = log->offSince;
-      bootS = log->bootS;
-      takePeeks();
+    if (slept) { // it slept, or started again: the clock went on, so everything is still in its place
       log->day.advance(now);
       log->week.advance(now);
       return true;
     }
+    if (log->epoch && offSince < 0) {  // the clock was set, but what is from before the start then has no known time. In a new gap that would be forgotten
+      log->day.forget((log->rtcS - bootS) / Day::S);
+      log->week.forget((log->rtcS - bootS) / Week::S);
+    }
+    bootS = now;
+    offSince = 0;
     if (log->epoch && net::timeValid() && time(nullptr) >= log->epoch) gap = time(nullptr) - log->epoch;
     // it was off twice without knowing the time in between: all of it goes into the last gap
     else offSince = log->epoch ? log->epoch : log->offSince > 0 ? log->offSince + (log->rtcS - log->bootS) : -1;  // it had no power. How long shows as soon as the clock is set
@@ -273,6 +283,10 @@ struct RoomApp : App {
       log->day.add(peeks.s[i], x);
       log->week.add(peeks.s[i], x);
       dirty = true;
+    }
+    if (peeks.n && peeks.n <= Peeks::N && net::timeValid()) {  // the last one can be long ago, when the battery got low
+      const uint32_t s = peeks.s[peeks.n - 1], now = rtcS();
+      if (s <= now) fillYear(time(nullptr) - (now - s), s);
     }
     peeks.n = 0;
   }
@@ -292,6 +306,8 @@ struct RoomApp : App {
       if (!LittleFS.begin(false, "/littlefs", 10, "spiffs")) return;
       float x[CHANNELS];
       memcpy(x, val, sizeof x);
+      setenv("TZ", peeks.tz, 1);  // ready() brings the year up to date, as the week forgets while it sleeps too
+      tzset();
       if (ready()) {
         log->day.add(rtcS(), x);
         log->week.add(rtcS(), x);
@@ -320,8 +336,8 @@ struct RoomApp : App {
     offSince = 0;
     if (off <= 0) return;
     auto place = [&](auto& t) {
-      const uint32_t k = min<int64_t>(off / t.S, t.N);
-      if (k > 1) t.openGap(t.slot - bootS / t.S + 1, k - 1);
+      const int64_t k = (off - bootS % t.S) / t.S;  // one step more is there since the start
+      if (k > 0) t.openGap(t.slot - bootS / t.S + 1, min<int64_t>(k, t.N));
     };
     place(log->day);
     place(log->week);
@@ -329,6 +345,7 @@ struct RoomApp : App {
   }
   void save() {
     if (!log || !dirty) return;
+    placeOld();  // the file has the time now, so it must not say any more that it does not know it
     dirty = false;
     const bool was = unsaved;
     unsaved = !write();
@@ -360,6 +377,7 @@ struct RoomApp : App {
     chips.sleep();
     peeks.n = 0;
     peeks.tempFix = tempFix, peeks.humidFix = humidFix, peeks.caseFix = caseFix, peeks.metres = metres;
+    strlcpy(peeks.tz, settings.tz.c_str(), sizeof peeks.tz);
     save();
     if (yearNew && millis() - yearSaved > 1800000) saveYear();
   }
@@ -386,22 +404,35 @@ struct RoomApp : App {
     if (n != sizeof(Year)) LittleFS.remove("/year.tmp");
     else if (store::swap("/year.tmp", "/year.bin", sizeof(Year))) yearNew = false;
   }
-  void fillYear() {
-    if (offSince > 0 || !net::timeValid()) return;  // it does not know yet which day that was
+  // Which quarters of an hour belong to the day k days ago. The calendar has to say when it began: twice a year a day has 23 or 25 hours
+  static void stepsOf(int k, time_t now, int& from, int& to) {  // now: 0 = the clock is not set
+    if (!now) return dayOf(k, 86399, Week::S, from, to);  // the last 24 hours, the 24 before ...
+    auto began = [&](int ago) {
+      struct tm m;
+      localtime_r(&now, &m);
+      m.tm_mday -= ago, m.tm_hour = m.tm_min = m.tm_sec = 0, m.tm_isdst = -1;
+      return mktime(&m);
+    };
+    from = k ? (now - began(k - 1)) / Week::S + 1 : 0;
+    to = (now - began(k)) / Week::S + 1;
+  }
+  void fillYear() { if (net::timeValid()) fillYear(time(nullptr), rtcS()); }
+  void fillYear(time_t t, uint32_t s) {  // s: the clock that goes on, at that time. The week has to be from then
+    if (offSince > 0) return;  // it does not know yet which day that was
     if (!year) loadYear();
     if (!year) return;
-    const int sure = offSince < 0 ? (rtcS() - bootS) / Week::S : Week::N;  // older ones could be from any day
+    const int sure = offSince < 0 ? (s - bootS) / Week::S : Week::N;  // older ones could be from any day
     if (offSince < 0 && sure >= Week::N) offSince = 0;
-    const time_t t = time(nullptr);
     struct tm m;
     localtime_r(&t, &m);
     const int32_t day = dayNumber(m.tm_year + 1900, m.tm_mon + 1, m.tm_mday), was = year->newest;
-    if (day != was) { year->today(day); yearNew = true; }
+    const int more = log->epoch == t && day < was ? was - day : 0;  // the file is older than the year
+    if (day != was && !more) { year->today(day); yearNew = true; }
     for (int k = 0; k < 7; k++) {
       int from, to;
-      dayOf(k, m.tm_hour * 3600 + m.tm_min * 60 + m.tm_sec, Week::S, from, to);
+      stepsOf(k, t, from, to);
       to = min(to, sure + 1);
-      for (int c = 0; c < CHANNELS && from < to; c++) yearNew |= year->put((Ch)c, k, range(log->week, (Ch)c, to, from));
+      for (int c = 0; c < CHANNELS && from < to; c++) yearNew |= year->put((Ch)c, k + more, range(log->week, (Ch)c, to, from));
     }
     if (yearNew && calm() && (day != was || millis() - yearSaved > 6 * 3600000u)) saveYear();
   }
@@ -468,7 +499,7 @@ struct RoomApp : App {
         ui::toast("Stuffy in here. Open a window?", col::warn, 5000);
       }
       if (now - savedAt > 1200000 && calm()) save();  // every 20 minutes
-      if (!yearAt || now - yearAt > 600000) { yearAt = now | 1; fillYear(); }
+      if (!yearAt || now - yearAt > 600000 || (net::timeValid() && (!year || !year->newest))) { yearAt = now | 1; fillYear(); }
     }
   }
   // A warning has to be awake to be given
@@ -644,8 +675,8 @@ struct RoomApp : App {
     if (demo || !log) return;
     log->day.clear(rtcS());
     log->week.clear(rtcS());
+    for (const char* f : {"/room.bin", "/year.bin"}) if (LittleFS.exists(f)) LittleFS.remove(f);  // with a full storage the old ones would stay and come back
     if (year) { year->clear(); saveYear(); yearAt = 0; }
-    else LittleFS.remove("/year.bin");  // not read yet, as the clock is not set
     newsAt = 0;
     offSince = 0;
     skyAt = 0;
@@ -794,10 +825,9 @@ struct RoomApp : App {
   void daysDraw(TFT_eSprite& g) {  // one row for each day: the lowest, the highest and where they lie between those of the week
     if (!has(what)) nextChannel();
     const Week& t = L()->week;
-    int today = 86399;
     struct tm m = {};
     const bool clock = net::timeValid();
-    if (clock) { const time_t now = time(nullptr); localtime_r(&now, &m); today = m.tm_hour * 3600 + m.tm_min * 60 + m.tm_sec; }
+    if (clock) { const time_t now = time(nullptr); localtime_r(&now, &m); }
     const Range all = range(t, what, Week::N);
     static const char* const DAY[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
     static const float LEAST[] = {1, 4, 1, 100, 50, 1};
@@ -809,7 +839,7 @@ struct RoomApp : App {
     for (int k = 0; k < 7; k++) {
       const int y = 28 + k * 16;
       int from, to;
-      dayOf(k, today, Week::S, from, to);
+      stepsOf(k, net::timeValid() ? time(nullptr) : 0, from, to);
       const Range r = range(t, what, to, from);
       const String name = k == 0 ? clock ? String("Today") : String("24 h") : clock ? String(DAY[(m.tm_wday + 7 - k) % 7]) : "-" + String(k) + " d";
       ui::text(g, name, 10, y, k ? col::dim : col::text);
@@ -1379,13 +1409,11 @@ struct RoomApp : App {
       int c = 0;
       while (c < CHANNELS && args != idOf((Ch)c)) c++;
       if (c == CHANNELS) { cmd::error("days <temp|humidity|pressure|co2|light|inside>"); return true; }
-      int today = 86399;
-      if (net::timeValid()) { const time_t t = time(nullptr); struct tm m; localtime_r(&t, &m); today = m.tm_hour * 3600 + m.tm_min * 60 + m.tm_sec; }
       d["what"] = idOf((Ch)c);
       JsonArray l = d["days"].to<JsonArray>();  // today first. Without the time: the last 24 hours, the 24 before ...
       for (int k = 0; k < 7; k++) {
         int from, to;
-        dayOf(k, today, Week::S, from, to);
+        stepsOf(k, net::timeValid() ? time(nullptr) : 0, from, to);
         const Range r = range(log->week, (Ch)c, to, from);
         JsonObject o = l.add<JsonObject>();
         o["daysAgo"] = k;

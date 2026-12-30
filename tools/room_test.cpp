@@ -390,6 +390,7 @@ int main() {
     q.today(1000); check(q.put(TEMP, 0, r) && !q.put(TEMP, 0, r) && q.oldest(TEMP) == 0 && q.oldest(CO2) == -1, "a day");
     q.today(1010); check(near(q.at(TEMP, 10).hi, 24, 0.01) && !q.known(TEMP, 0) && q.oldest(TEMP) == 10, "ten days later");
     r.n = 40, r.hi = 22; check(!q.put(TEMP, 10, r) && near(q.at(TEMP, 10).hi, 24, 0.01), "half of the day known: the better one stays");
+    r.lo = 17; check(q.put(TEMP, 10, r) && near(q.at(TEMP, 10).lo, 17, 0.01) && near(q.at(TEMP, 10).hi, 24, 0.01) && !q.put(TEMP, 10, r), "but a colder hour in it counts");
     q.today(1005); check(q.oldest(TEMP) == 5, "the clock was five days ahead");
     q.today(1005 + 400); check(q.oldest(TEMP) == -1, "after more than a year it is gone"); }
 

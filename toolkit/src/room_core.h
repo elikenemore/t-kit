@@ -237,6 +237,9 @@ struct Track {
     }
   }
   float at(Ch c, int age) const { return age < 0 || age >= N ? NAN : unpack(c, v[c][N - 1 - age]); }  // 0 = now
+  void forget(int age) {  // what is older than this many steps
+    for (auto& c : v) for (int i = 0; i < N - 1 - age; i++) c[i] = NOTHING;
+  }
   // The device was off for longer than it knew: what is older than this many steps moves k steps back
   void openGap(int age, uint32_t k) {
     int old = N - age, m = k > (uint32_t)old ? old : k;
@@ -320,11 +323,16 @@ struct Year {
     r.lo = unpack(c, lo[c][i]), r.hi = unpack(c, hi[c][i]), r.mean = unpack(c, mid[c][i]), r.n = n[c][i];
     return r;
   }
-  bool put(Ch c, int ago, const Range& r) {  // true: something is new. What is known from more of the day stays
+  bool put(Ch c, int ago, const Range& r) {  // true: something is new. What is known from more of the day stays, and can only get wider
     if (!r.n || ago < 0 || ago >= N) return false;
     const int i = N - 1 - ago, k = r.n > 255 ? 255 : r.n;
-    if (k < n[c][i]) return false;
     const int16_t a = pack(c, r.lo), b = pack(c, r.hi), m = pack(c, r.mean);
+    if (k < n[c][i]) {
+      if (a >= lo[c][i] && b <= hi[c][i]) return false;
+      if (a < lo[c][i]) lo[c][i] = a;
+      if (b > hi[c][i]) hi[c][i] = b;
+      return true;
+    }
     if (k == n[c][i] && a == lo[c][i] && b == hi[c][i] && m == mid[c][i]) return false;
     lo[c][i] = a, hi[c][i] = b, mid[c][i] = m, n[c][i] = k;
     return true;

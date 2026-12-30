@@ -365,9 +365,10 @@ struct ClockApp : App {
     for (auto& a : alarms) { time_t t = nextOf(a, now); if (t && (!best || t < best)) best = t; }
     return best;
   }
-  void changed() { dueAt = 0; dueCheck = 0; save(); }
+  void plan() { dueAt = net::timeValid() ? nextAlarm(time(nullptr)) : 0; dueCheck = 0; }  // at once, or one that is due in the next second would be lost
+  void changed() { plan(); save(); }
   bool snoozing() const { return snoozeAt > time(nullptr); }
-  void noSnooze() { snoozeAt = dueAt = 0; dueCheck = 0; }
+  void noSnooze() { snoozeAt = 0; plan(); }
   // The slow clock that runs in deep sleep can be about 1 % off, so wake early and look up the real time.
   static uint32_t margin(uint32_t s) { return min<uint32_t>(25 + s / 80, 600); }
   void checkAlarms() {
