@@ -15,6 +15,7 @@ Once a version from after 2.5.1 is on it, the cable is enough: **New version** i
 | Turn the knob slowly on the home screen, then fast | One click is one app, never two |
 | Open **Room** | The warmth inside the case as a big number, and how to plug in a sensor |
 | Open **Battery**, turn once | A curve that starts now, and yesterday's when you come back tomorrow |
+| Turn to **Last charges**, after charging and pulling the cable out | The charge is in the list, two minutes later |
 | **Settings**, spin the knob | It scrolls smoothly, and nothing sticks out under the title |
 | **Clock**: start the timer, go to another app | It rings there too |
 | **Settings**, darker screen at night: on | After 10 PM the screen is darker |

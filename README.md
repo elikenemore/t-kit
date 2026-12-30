@@ -100,7 +100,7 @@ If the port does not show up, hold the knob down while you plug the cable in. To
 | **Games** | Six games made for a knob |
 | **Pranks** | A joke Bluetooth device, hidden noises, a TV remote with a mind of its own |
 | **Room** | Temperature, humidity, air pressure, CO2 and light from a small sensor you plug in, with graphs for a week, comfort, warnings, a weather outlook and how many floors you climbed. Live graphs on a computer too. [How it works](docs/ROOM.md), and [how to try a new version](docs/TRY.md) |
-| **Battery** | Charge, health, use over time, and which app takes how much |
+| **Battery** | Charge, health, use over time, which app takes how much, how it ages over the months, and the last charges |
 | **Settings** | Screen, also darker at night by itself, sound, time, storage |
 
 ## Use it from your phone
