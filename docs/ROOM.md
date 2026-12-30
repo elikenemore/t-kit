@@ -42,10 +42,10 @@ Hold the knob for **Adjust**: units, corrections, and the height of your place. 
 
 ## Good to know
 
-- The history has a value every 2 minutes for a day and every 15 minutes for a week. It is written to the flash every 20 minutes while a calm app or the home screen is open, when you leave Room, and before sleep.
+- The history has a value every 2 minutes for a day and every 15 minutes for a week. It is written to the flash every 20 minutes while the home screen or a calm app like Clock or Settings is open, when you leave Room, and before sleep or a restart.
 - While the T-Embed sleeps, nothing is measured.
 - Room uses no radio. It pauses while the NFC app is open, because the tag reader is on the same wires.
-- A CO2 sensor uses a lot of power. Room stops it when the T-Embed goes to sleep.
+- A CO2 sensor uses a lot of power. Room stops it when the T-Embed goes to sleep. High up in the mountains it reads too little unless it knows the air pressure, so add a pressure sensor or set the height of your place.
 
 ## For programs
 

@@ -3,6 +3,7 @@
 #include <LittleFS.h>
 #include <esp_heap_caps.h>
 #include <esp_private/esp_clk.h>
+#include <esp_system.h>
 #include <time.h>
 #include <algorithm>
 #include "apps.h"
@@ -59,6 +60,8 @@ struct RoomApp : App {
   bool tried = false;
   float val[CHANNELS] = {NAN, NAN, NAN, NAN, NAN, NAN};  // smoothed and corrected: what is shown and written down
   Smooth soft[CHANNELS], quick;
+  uint32_t fed[CHANNELS] = {};  // the reading that went into soft last
+  bool guess = false;           // the temperature is worked out from the warmth in the case
   uint32_t readAt = 0, noteAt = 0, savedAt = 0, streamAt = 0, nudgedAt = 0;
   bool dirty = false;
   // It had no power for a time that nobody knows until the clock is set again: since when, and rtcS() when it came back
@@ -81,11 +84,14 @@ struct RoomApp : App {
   float editV = 0;
   int stream = 0;         // seconds, 0 = off
   int demo = 0;
+  uint32_t demoAt = 0;
 
   const Log* L() const { return fakeLog ? fakeLog : log; }
   bool has(Ch c) const { return !isnan(val[c]); }
   bool addOn() const { return demo ? demo != 2 && demo != 9 && demo != 12 : chips.count() > 0; }
-  bool guessed() const { return !addOn() && has(TEMP); }  // worked out from the warmth in the case
+  bool guessed() const { return guess && has(TEMP); }
+  bool measured() const { return has(TEMP) && !guess; }
+  void afresh(Ch c) { soft[c].clear(); fed[c] = 0; }
   bool searching() const { return demo ? demo == 12 : !chips.looked; }
 
   // ---------------------------------------------------------------- units and words
@@ -133,7 +139,7 @@ struct RoomApp : App {
   // ---------------------------------------------------------------- pages
   bool can(Page p) const {
     switch (p) {
-      case COMFORT: return has(TEMP) && has(HUMID);
+      case COMFORT: return measured() && has(HUMID);
       case OUTLOOK: case HEIGHT: return has(PRESS);
       default: return p < PAGES;
     }
@@ -189,16 +195,24 @@ struct RoomApp : App {
     const uint32_t now = rtcS();
     bootS = now;
     savedAt = millis();
+    esp_register_shutdown_handler([] { roomApp()->sleeping(); });  // every restart on purpose comes past here, an update too
     File f = LittleFS.exists("/room.bin") ? LittleFS.open("/room.bin", "r") : File();
     const bool good = f && f.size() == sizeof(Log) && f.read((uint8_t*)log, sizeof(Log)) == sizeof(Log) && log->magic == MAGIC && log->size == sizeof(Log) && log->sum == log->check();
     if (f) f.close();
     if (!good) { log->day.clear(now); log->week.clear(now); return true; }
     uint32_t gap = 0;
-    if (log->session == session && now >= log->rtcS) { gap = now - log->rtcS; offSince = log->offSince; bootS = log->bootS; }
-    else if (log->epoch && net::timeValid() && time(nullptr) >= log->epoch) gap = time(nullptr) - log->epoch;
-    else offSince = log->epoch;  // it had no power. How long shows as soon as the clock is set
-    log->day.shift(max<uint32_t>(1, gap / Day::S));
-    log->week.shift(max<uint32_t>(1, gap / Week::S));
+    if (log->session == session && now >= log->rtcS) { // it slept, or started again: the clock went on, so everything is still in its place
+      offSince = log->offSince;
+      bootS = log->bootS;
+      log->day.advance(now);
+      log->week.advance(now);
+      return true;
+    }
+    if (log->epoch && net::timeValid() && time(nullptr) >= log->epoch) gap = time(nullptr) - log->epoch;
+    // it was off twice without knowing the time in between: all of it goes into the last gap
+    else offSince = log->epoch ? log->epoch : log->offSince ? log->offSince + (log->rtcS - log->bootS) : 0;  // it had no power. How long shows as soon as the clock is set
+    log->day.shift(max<uint32_t>(1, (gap + Day::S / 2) / Day::S));
+    log->week.shift(max<uint32_t>(1, (gap + Week::S / 2) / Week::S));
     log->day.begin(now / Day::S);
     log->week.begin(now / Week::S);
     return true;
@@ -239,16 +253,22 @@ struct RoomApp : App {
   // Writing to the flash stops everything for a moment, which the other apps must not feel
   static bool calm() {
     const App* a = currentApp();
-    return !a || !strcmp(a->id, "room") || !strcmp(a->id, "battery") || !strcmp(a->id, "settings");
+    return !a || !strcmp(a->id, "room") || !strcmp(a->id, "battery") || !strcmp(a->id, "settings") || !strcmp(a->id, "clock") || !strcmp(a->id, "light");
   }
   void sleeping() override { chips.sleep(); save(); }
 
   // ---------------------------------------------------------------- measuring
   void read(uint32_t now) {
     float x[CHANNELS];
-    chips.best(now, x);
+    uint32_t from[CHANNELS];
+    chips.ambient = isnan(metres) ? NAN : 1013.25f * powf(1 - 2.25577e-5f * metres, 5.2559f);
+    chips.best(now, x, from);
+    if (!isnan(x[PRESS])) chips.ambient = x[PRESS];
     x[INSIDE] = power.ok ? power.tempC : NAN;
-    if (isnan(x[TEMP]) && !isnan(caseFix) && !isnan(x[INSIDE]) && !power.charging) x[TEMP] = x[INSIDE] + caseFix;
+    const bool was = guess;
+    guess = !chips.hasThermometer() && chips.looked && !isnan(caseFix) && !isnan(x[INSIDE]) && !power.charging;
+    if (guess != was) afresh(TEMP);
+    if (guess) { x[TEMP] = x[INSIDE] + caseFix; from[TEMP] = now | 1; }
     else if (!isnan(x[TEMP]) && tempFix) {
       // The same water in the air means another humidity when the real temperature is another one
       if (!isnan(x[HUMID])) x[HUMID] = humidAt(x[HUMID], x[TEMP], x[TEMP] + tempFix);
@@ -257,11 +277,17 @@ struct RoomApp : App {
     if (!isnan(x[HUMID])) x[HUMID] = constrain(x[HUMID] + humidFix, 0.0f, 100.0f);
     static const float TAU[] = {12, 12, 15, 20, 3, 30}, JUMP[] = {1.5f, 6, 1.5f, 250, 60, 3};
     for (int c = 0; c < CHANNELS; c++) {
-      if (isnan(x[c])) { val[c] = NAN; soft[c].clear(); }
-      else val[c] = soft[c].add(x[c], now, TAU[c], c == LIGHT ? max(JUMP[c], soft[c].v * 0.3f) : JUMP[c]);
+      if (c == INSIDE) from[c] = now | 1;
+      if (isnan(x[c])) { val[c] = NAN; afresh((Ch)c); continue; }
+      if (from[c] == fed[c]) { val[c] = soft[c].v; continue; }  // another sensor had news, not this one
+      if (c == PRESS) quick.add(x[c], now, 1.5f, 0.6f);
+      fed[c] = from[c];
+      val[c] = soft[c].add(x[c], now, TAU[c], c == LIGHT ? max(JUMP[c], soft[c].v * 0.3f) : JUMP[c]);
     }
-    const float p = isnan(x[PRESS]) ? NAN : quick.add(x[PRESS], now, 1.5f, 0.6f);
-    if (isnan(p)) { quick.clear(); lift = zero = NAN; steps.clear(); }
+    const float p = isnan(x[PRESS]) ? NAN : quick.v;
+    if (isnan(p)) {
+      for (auto& c : chips.chip) if (about(c.kind).pressRank) return;  // it is only quiet for a moment
+      quick.clear(); lift = zero = NAN; steps.clear(); }
     else {
       if (isnan(zero)) zero = p;
       lift = climbed(zero, p, val[TEMP]);
@@ -271,6 +297,7 @@ struct RoomApp : App {
   void background() override {
     const uint32_t now = millis();
     if (stream && !demo && now - streamAt >= stream * 1000u) tell(now);
+    if (demo && !isOpen(this) && now - demoAt > 1000) endDemo();  // something else opened instead
     if (demo || !ready()) return;
     const App* a = currentApp();
     if (a && !strcmp(a->id, "nfc")) return;  // the wires belong to the tag reader for now
@@ -371,10 +398,10 @@ struct RoomApp : App {
     optIds.clear();
     auto add = [&](Opt o, const char* label, const String& v) { opts.add(label, v); optIds.push_back(o); };
     add(UNITS, "Units", metric ? "C and hPa" : "F and inches");
-    if (addOn() && has(TEMP)) add(TEMP_FIX, "Correct the temperature", plus(metric ? tempFix : tempFix * 1.8f, 1, metric ? "C" : "F"));
+    if (measured()) add(TEMP_FIX, "Correct the temperature", plus(metric ? tempFix : tempFix * 1.8f, 1, metric ? "C" : "F"));
     if (has(HUMID)) add(HUMID_FIX, "Correct the humidity", plus(humidFix, 0, "%"));
     if (has(PRESS)) add(HIGH_UP, "Height of this place", isnan(metres) ? String("not set") : tall(metres));
-    if (!addOn()) add(FROM_CASE, "Guess the room", isnan(caseFix) ? "off" : "on");
+    if (demo ? !addOn() : !chips.hasThermometer()) add(FROM_CASE, "Guess the room", isnan(caseFix) ? "off" : "on");
     if (has(CO2)) add(NUDGE, "Say when it is stuffy", nudge ? "on" : "off");
     add(CLEAR, "Start the history again", "");
     opts.sel = constrain(keep, 0, (int)optIds.size() - 1);
@@ -402,17 +429,17 @@ struct RoomApp : App {
   float editC() const { return metric ? editV : (editV - 32) / 1.8f; }
   void keepEdit() {
     if (demo) return;
-    if (editing == TEMP_FIX && has(TEMP)) { tempFix = constrain(tempFix + editC() - val[TEMP], -15.0f, 15.0f); soft[TEMP].clear(); soft[HUMID].clear(); }
-    if (editing == HUMID_FIX && has(HUMID)) { humidFix = constrain(humidFix + editV - val[HUMID], -30.0f, 30.0f); soft[HUMID].clear(); }
+    if (editing == TEMP_FIX && measured()) { tempFix = constrain(tempFix + editC() - val[TEMP], -15.0f, 15.0f); afresh(TEMP); afresh(HUMID); }
+    if (editing == HUMID_FIX && has(HUMID)) { humidFix = constrain(humidFix + editV - val[HUMID], -30.0f, 30.0f); afresh(HUMID); }
     if (editing == HIGH_UP) metres = metric ? editV : editV / 3.28084f;
-    if (editing == FROM_CASE && has(INSIDE)) { caseFix = constrain(editC() - val[INSIDE], -30.0f, 15.0f); soft[TEMP].clear(); }
+    if (editing == FROM_CASE && has(INSIDE)) { caseFix = constrain(editC() - val[INSIDE], -30.0f, 15.0f); afresh(TEMP); }
     saveOptions();
     readAt = 0;
   }
   void forgetEdit() {
     if (demo) return;
-    if (editing == TEMP_FIX) tempFix = 0, soft[TEMP].clear(), soft[HUMID].clear();
-    if (editing == HUMID_FIX) humidFix = 0, soft[HUMID].clear();
+    if (editing == TEMP_FIX) tempFix = 0, afresh(TEMP), afresh(HUMID);
+    if (editing == HUMID_FIX) humidFix = 0, afresh(HUMID);
     if (editing == HIGH_UP) metres = NAN;
     if (editing == FROM_CASE) caseFix = NAN;
     saveOptions();
@@ -498,7 +525,7 @@ struct RoomApp : App {
       const float per = slope(L()->day, main, 30);
       if (!isnan(per) && fabsf(per) > 0.4f) arrow(g, 26 + w, 66, 7, per / 3, c);
     }
-    const Say s = comfort(has(TEMP) && !guessed() ? val[TEMP] : NAN, val[HUMID]);
+    const Say s = comfort(measured() ? val[TEMP] : NAN, val[HUMID]);
     if (guessed()) {
       ui::text(g, "About", 10, 84, col::text, 2);
       ui::text(g, "Guessed from the", 10, 104, col::dim);
@@ -789,7 +816,7 @@ struct RoomApp : App {
       put(d, "dewC", dewPoint(val[TEMP], val[HUMID]), 1);
       put(d, "feelsC", feelsLike(val[TEMP], val[HUMID]), 1);
     }
-    if (has(TEMP) && !guessed()) d["comfort"] = comfort(val[TEMP], val[HUMID]).word;
+    if (measured()) d["comfort"] = comfort(val[TEMP], val[HUMID]).word;
     if (has(CO2)) d["air"] = freshness(val[CO2]).word;
     if (has(PRESS)) {
       const Weather& w = weatherNow();
@@ -853,11 +880,11 @@ struct RoomApp : App {
     } else if (verb == "correct" && (a == "temp" || a == "humidity") && b.length()) {
       const bool t = a == "temp", off = b == "off";
       const float to = b.toFloat();
-      if (!off && (!has(t ? TEMP : HUMID) || (t && guessed()))) { cmd::error("no sensor measures that right now"); return true; }
+      if (!off && !(t ? measured() : has(HUMID))) { cmd::error("no sensor measures that right now"); return true; }
       if (!off && !(t ? to > -40 && to < 60 : to >= 0 && to <= 100)) { cmd::error("that can't be right"); return true; }
-      if (t) { tempFix = off ? 0 : constrain(tempFix + to - val[TEMP], -15.0f, 15.0f); soft[TEMP].clear(); }
+      if (t) { tempFix = off ? 0 : constrain(tempFix + to - val[TEMP], -15.0f, 15.0f); afresh(TEMP); }
       else humidFix = off ? 0 : constrain(humidFix + to - val[HUMID], -30.0f, 30.0f);
-      soft[HUMID].clear();
+      afresh(HUMID);
       readAt = 0;
       saveOptions();
       d["ok"] = true;
@@ -895,7 +922,7 @@ struct RoomApp : App {
   }
 
   // ---------------------------------------------------------------- invented data for pictures. The real history goes on afterwards
-  struct Kept { float val[CHANNELS], shown, zero, lift, metres, humidFix, tempFix; bool metric; Ch what; int span; } kept;
+  struct Kept { float val[CHANNELS], shown, zero, lift, metres, humidFix, tempFix; bool metric, guess; Ch what; int span; } kept;
   bool demoPage(int n) {
     constexpr int MAX = 13;
     if (n < 1 || n > MAX) { cmd::error("demo 1 to " + String(MAX)); return true; }
@@ -903,8 +930,10 @@ struct RoomApp : App {
     fakeLog = (Log*)heap_caps_malloc(sizeof(Log), MALLOC_CAP_SPIRAM);
     if (!fakeLog) { cmd::error("no memory"); return true; }
     memcpy(kept.val, val, sizeof val);
-    kept.shown = shown, kept.zero = zero, kept.lift = lift, kept.metres = metres, kept.humidFix = humidFix, kept.tempFix = tempFix, kept.metric = metric, kept.what = what, kept.span = span;
+    kept.shown = shown, kept.zero = zero, kept.lift = lift, kept.metres = metres, kept.humidFix = humidFix, kept.tempFix = tempFix, kept.metric = metric, kept.what = what, kept.span = span, kept.guess = guess;
     demo = n;
+    demoAt = millis();
+    guess = false;
     metric = false;
     metres = 270;
     tempFix = -0.8f;
@@ -962,7 +991,9 @@ struct RoomApp : App {
     free(fakeLog);
     fakeLog = nullptr;
     memcpy(val, kept.val, sizeof val);
-    shown = kept.shown, zero = kept.zero, lift = kept.lift, metres = kept.metres, humidFix = kept.humidFix, tempFix = kept.tempFix, metric = kept.metric, what = kept.what, span = kept.span;
+    shown = kept.shown, zero = kept.zero, lift = kept.lift, metres = kept.metres, humidFix = kept.humidFix, tempFix = kept.tempFix, metric = kept.metric, what = kept.what, span = kept.span, guess = kept.guess;
+    for (float& v : val) v = NAN;  // from before the pictures: the next reading fills them
+    readAt = 0;
     steps.clear();
     skyAt = 0;
     page = NOW;

@@ -218,7 +218,7 @@ float slope(const T& t, Ch c, int slots) {
 
 // Air pressure over the last three hours. Carrying the device up one floor changes it as much as hours of weather do,
 // but within a minute. Such steps are taken out again, so that only the weather is left.
-constexpr float STEP_HPA = 0.25f;  // in two minutes. The fastest weather is about 0.1
+constexpr float STEP_HPA = 0.25f, FASTEST_HPA = 0.06f;  // more than this between two values, and what the wildest weather adds for every further two minutes
 struct Weather {
   float change = NAN;  // hPa in 3 hours
   bool moved = false;
@@ -227,13 +227,16 @@ struct Weather {
 inline Weather weather(const Day& d) {
   constexpr int N = 90;
   Weather w;
-  float shift = 0, was = NAN;
-  int n = 0, wasAge = 0, span = 0;
+  float shift = 0, was = NAN, was2 = NAN;
+  int n = 0, wasAge = 0, was2Age = 0, span = 0;
   double sx = 0, sy = 0, sxx = 0, sxy = 0;
   for (int a = 0; a < N; a++) {
     float p = d.at(PRESS, a);
     if (isnan(p)) continue;
-    if (!isnan(was) && fabsf(p - was) > STEP_HPA * (a - wasAge)) { shift += was - p; w.moved = true; }
+    auto step = [&](float from, int age) { return !isnan(from) && fabsf(p - from) > STEP_HPA + FASTEST_HPA * (a - age - 1); };
+    if (step(was, wasAge)) { shift += was - p; w.moved = true; was2 = NAN; }
+    else if (step(was2, was2Age)) { shift += was - p; w.moved = true; was = NAN; }  // the stairs fell into the middle of a value. Its first half is in already, small enough
+    was2 = was, was2Age = wasAge;
     was = p, wasAge = a;
     const double x = -a / 30.0, y = p + shift;  // x in hours
     sx += x, sy += y, sxx += x * x, sxy += x * y;

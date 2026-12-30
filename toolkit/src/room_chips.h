@@ -36,6 +36,8 @@ struct Chip {
   uint32_t at = 0;           // when the running step may go on
   uint32_t goodAt = 0;       // the last good reading, 0 = none yet
   float v[CHANNELS];
+  uint8_t mark[8];           // the start of its calibration: tells whether it is still the same board
+  uint16_t told = 0;         // the air pressure a CO2 sensor was told
   Bosch280 c280;
   Bosch390 c390;
   void none() { for (float& x : v) x = NAN; }
@@ -47,8 +49,10 @@ class Chips {
   Chip chip[MAX];
   bool looked = false;       // went through all addresses once
   uint32_t every = 2000;     // ms between two readings
+  float ambient = NAN;       // hPa. In thin air a CO2 sensor reads too little unless it knows
 
   explicit Chips(Wires& w) : w(w) {}
+  bool hasThermometer() const { for (auto& c : chip) if (about(c.kind).tempRank) return true; return false; }
   int count() const { int n = 0; for (auto& c : chip) n += c.kind != NO_CHIP; return n; }
   void forget() { for (auto& c : chip) c = Chip(); looked = false; next = 0; }
 
@@ -69,14 +73,18 @@ class Chips {
     return false;
   }
   // The best reading of each thing, NAN = nobody measures it. Older than 20 s does not count
-  void best(uint32_t now, float* out) const {
+  // from: when that reading came, to tell a new one from one that was seen before
+  void best(uint32_t now, float* out, uint32_t* from = nullptr) const {
     uint8_t rank[CHANNELS] = {};
-    for (int i = 0; i < CHANNELS; i++) out[i] = NAN;
+    for (int i = 0; i < CHANNELS; i++) { out[i] = NAN; if (from) from[i] = 0; }
     for (auto& c : chip) {
       if (c.kind == NO_CHIP || !c.goodAt || now - c.goodAt > 20000 + every) continue;
       const About& a = about(c.kind);
       const uint8_t r[CHANNELS] = {a.tempRank, a.humidRank, a.pressRank, 1, 1, 0};
-      for (int i = 0; i < CHANNELS; i++) if (!isnan(c.v[i]) && r[i] > rank[i]) rank[i] = r[i], out[i] = c.v[i];
+      for (int i = 0; i < CHANNELS; i++) if (!isnan(c.v[i]) && r[i] > rank[i]) {
+        rank[i] = r[i], out[i] = c.v[i];
+        if (from) from[i] = c.goodAt;
+      }
     }
   }
   // Before the T-Embed sleeps: a CO2 sensor would go on measuring and take as much power as all the rest
@@ -114,6 +122,7 @@ class Chips {
         if (w.reg(a, 0xD0, &id, 1) && (id == 0x60 || (id >= 0x56 && id <= 0x58))) {
           if (!w.reg(a, 0x88, b, 24)) return NO_CHIP;
           c.c280.read(b);
+          memcpy(c.mark, b, 8);
           if (!c.c280.T1 || !c.c280.P1) return NO_CHIP;
           if (id != 0x60) return BMP280;
           uint8_t h1;
@@ -124,6 +133,7 @@ class Chips {
         if (w.reg(a, 0x00, &id, 1) && (id == 0x50 || id == 0x60)) {
           if (!w.reg(a, 0x31, b, 21)) return NO_CHIP;
           c.c390.read(b);
+          memcpy(c.mark, b, 8);
           return BMP390;
         }
         return NO_CHIP;
@@ -147,6 +157,14 @@ class Chips {
     return NO_CHIP;
   }
 
+  // Another board of the same kind in the same socket has another calibration. With the old one its numbers would look right and be wrong
+  bool same(Chip& c, uint8_t reg) {
+    uint8_t b[8];
+    if (!w.reg(c.addr, reg, b, 8)) return false;
+    if (!memcmp(b, c.mark, 8)) return true;
+    c.misses = 100;  // forget it, the search finds the new one
+    return false;
+  }
   bool wait(Chip& c, uint32_t now, uint32_t ms) { c.step++; c.at = now + ms; return true; }
   bool again(Chip& c, uint32_t now) {  // not ready: a little later, but not for ever
     c.at = now + 10;
@@ -170,7 +188,7 @@ class Chips {
     const uint8_t a = c.addr;
     switch (c.kind) {
       case BME280: case BMP280:
-        if (c.step == 0) return (c.kind == BMP280 || w.cmd(a, {0xF2, 1})) && w.cmd(a, {0xF5, 0}) && w.cmd(a, {0xF4, 2 << 5 | 5 << 2 | 1}) && wait(c, now, 50);
+        if (c.step == 0) return same(c, 0x88) && (c.kind == BMP280 || w.cmd(a, {0xF2, 1})) && w.cmd(a, {0xF5, 0}) && w.cmd(a, {0xF4, 2 << 5 | 5 << 2 | 1}) && wait(c, now, 50);
         {
           uint8_t s;
           if (!w.reg(a, 0xF3, &s, 1)) return false;
@@ -182,7 +200,7 @@ class Chips {
           return done(c, now, f / 5120, c.kind == BME280 ? c.c280.humid(be16(b + 6), f) : NAN, p == 0x80000 ? NAN : c.c280.hPa(p, f));
         }
       case BMP390:
-        if (c.step == 0) return w.cmd(a, {0x1C, 3}) && w.cmd(a, {0x1B, 0x13}) && wait(c, now, 30);
+        if (c.step == 0) return same(c, 0x31) && w.cmd(a, {0x1C, 3}) && w.cmd(a, {0x1B, 0x13}) && wait(c, now, 30);
         {
           uint8_t s;
           if (!w.reg(a, 0x03, &s, 1)) return false;
@@ -208,8 +226,15 @@ class Chips {
         if (b[0] & 0x80) return again(c, now);
         return crc8(b, 6) == b[6] && done(c, now, ahtTemp(b), ahtHumid(b), NAN, NAN, NAN, 1);
       case SCD4X:
-        if (c.step == 0) { w.cmd(a, {0x3F, 0x86}); return wait(c, now, 520); }      // it may still be running from before: stop
+        if (c.step == 0) { c.told = 0; w.cmd(a, {0x3F, 0x86}); return wait(c, now, 520); }      // it may still be running from before: stop
         if (c.step == 1) return w.cmd(a, {0x21, 0xB1}) && wait(c, now, 5200);        // measure every 5 s
+        if (c.step == 2 && ambient >= 700 && ambient <= 1200 && fabsf(ambient - c.told) > 2) {
+          c.told = lroundf(ambient);
+          const uint8_t p[2] = {(uint8_t)(c.told >> 8), (uint8_t)c.told};
+          w.cmd(a, {0xE0, 0x00, p[0], p[1], crc8(p, 2)});
+          c.at = now + 3;
+          return true;
+        }
         if (c.step == 2) return w.cmd(a, {0xE4, 0xB8}) && wait(c, now, 2);           // anything new?
         if (c.step == 3) {
           if (!w.read(a, b, 3) || !words(b, 1)) return false;
@@ -224,11 +249,19 @@ class Chips {
         if (!be16(b)) { c.step = 2; c.at = now + 1000; return true; }                // warming up
         return done(c, now, shtTemp(be16(b + 3)), sht3Humid(be16(b + 6)), NAN, be16(b), NAN, 2);
       case BH1750:
-        if (c.step == 0) return w.cmd(a, {0x01}) && w.cmd(a, {0x10}) && wait(c, now, 185);
-        return w.read(a, b, 2) && done(c, now, NAN, NAN, NAN, NAN, be16(b) / 1.2f, 1);
+        // Started again for each reading: after a loose contact it would be off and say 0 lux for ever
+        if (c.step == 0) return w.cmd(a, {0x01}) && w.cmd(a, {0x20}) && wait(c, now, 185);
+        return w.read(a, b, 2) && done(c, now, NAN, NAN, NAN, NAN, be16(b) / 1.2f);
       case LPS22:
-        if (c.step == 0) return w.cmd(a, {0x10, 0x12}) && wait(c, now, 1100);
-        return w.reg(a, 0x28, b, 5) && done(c, now, (int16_t)le16(b + 3) / 100.0f, NAN, ((int32_t)b[2] << 16 | b[1] << 8 | b[0]) / 4096.0f, NAN, NAN, 1);
+        if (c.step == 0) return w.cmd(a, {0x10, 0x00}) && w.cmd(a, {0x11, 0x11}) && wait(c, now, 100);  // one measurement
+        {
+          uint8_t s;
+          if (!w.reg(a, 0x27, &s, 1)) return false;
+          if ((s & 3) != 3) return again(c, now);
+          if (!w.reg(a, 0x28, b, 5)) return false;
+          const int32_t p = (int32_t)b[2] << 16 | b[1] << 8 | b[0];
+          return p && done(c, now, (int16_t)le16(b + 3) / 100.0f, NAN, p / 4096.0f);
+        }
       default: return false;
     }
   }

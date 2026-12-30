@@ -92,7 +92,7 @@ int main() {
     bme->r[0xFD] = 28000 >> 8; bme->r[0xFE] = 28000 & 255;
     auto sht = std::make_shared<Talker>(); sht->says[{0x89}] = sealed({1, 2}); sht->says[{0xFD}] = sealed({0x6000, 0x7000});
     auto scd = std::make_shared<Talker>(); scd->strict = false; scd->says[{0xE4, 0xB8}] = sealed({0x8000}); scd->says[{0xEC, 0x05}] = sealed({762, 0x6800, 0x6000});
-    auto lux = std::make_shared<Talker>(); lux->says[{0x01}] = {}; lux->says[{0x10}] = {1, 0};
+    auto lux = std::make_shared<Talker>(); lux->says[{0x01}] = {}; lux->says[{0x20}] = {1, 0};
     w.parts[0x76] = bme; w.parts[0x44] = sht; w.parts[0x62] = scd; w.parts[0x23] = lux;
     Chips c(w);
     float v[CHANNELS];
@@ -121,6 +121,18 @@ int main() {
     t = run(c, t, 12000);
     c.best(t, v);
     check(c.count() == 4 && near(v[TEMP], shtTemp(0x6000), 0.01), "plugged in again: it is back");
+    c.ambient = 842.3f;
+    scd->heard.clear();
+    t = run(c, t, 9000);
+    int told = 0;
+    for (auto& h : scd->heard) told += h == std::vector<uint8_t>({0xE0, 0x00, 842 >> 8, 842 & 255, crc8(std::vector<uint8_t>{842 >> 8, 842 & 255}.data(), 2)});
+    c.best(t, v);
+    check(told == 1 && v[CO2] == 762, "the CO2 sensor is told once how thin the air is");
+    bme->r[0x88]++;
+    t = run(c, t, 9000);
+    int fresh = 0;
+    for (auto& k : c.chip) fresh += k.kind == BME280 && k.c280.T1 == 27505 && k.goodAt;
+    check(fresh == 1, "another BME280 in the same socket: its own calibration is read");
     scd->heard.clear();
     c.sleep();
     check(scd->heard.size() == 1 && scd->heard[0] == std::vector<uint8_t>({0x3F, 0x86}), "going to sleep stops the CO2 sensor"); }
@@ -129,7 +141,7 @@ int main() {
     auto s3 = std::make_shared<Talker>(); s3->says[{0xF3, 0x2D}] = sealed({0}); s3->says[{0x24, 0x00}] = sealed({0x6666, 0x8000});
     auto aht = std::make_shared<Talker>(); std::vector<uint8_t> a = {0x1C, 0x80, 0x00, 0x06, 0x00, 0x00}; a.push_back(crc8(a.data(), 6));
     aht->says[{}] = a; aht->says[{0xAC, 0x33, 0x00}] = a;
-    auto lps = std::make_shared<Regs>(); lps->r[0x0F] = 0xB1; const uint32_t raw = 1000 * 4096; lps->r[0x28] = raw, lps->r[0x29] = raw >> 8, lps->r[0x2A] = raw >> 16; put16(lps->r + 0x2B, 2150);
+    auto lps = std::make_shared<Regs>(); lps->r[0x0F] = 0xB1; lps->r[0x27] = 3; const uint32_t raw = 1000 * 4096; lps->r[0x28] = raw, lps->r[0x29] = raw >> 8, lps->r[0x2A] = raw >> 16; put16(lps->r + 0x2B, 2150);
     w.parts[0x77] = p; w.parts[0x45] = s3; w.parts[0x38] = aht; w.parts[0x5D] = lps;
     Chips c(w);
     float v[CHANNELS];
@@ -167,6 +179,8 @@ int main() {
   { Weather w = pressure([](float h) { return 990 + h * 1.2f; }, 200); check(near(w.change, -3.6, 0.05) && !w.moved, "falling 3.6 in three hours");
     check(!strcmp(outlook(w.change, NAN).word, "Wind and rain likely"), "that means wind and rain"); }
   { Weather w = pressure([](float h) { return 990 + h * 0.3f - (h < 1 ? 2.4f : 0); }, 200); check(near(w.change, -0.9, 0.1) && w.moved, "carried upstairs an hour ago: only the weather counts"); }
+  { Weather w = pressure([](float h) { return h < 2 / 3.0f ? 845.0f : h < 5 / 3.0f ? NAN : 851.0f; }, 90); check(near(w.change, 0, 0.1) && w.moved, "driven up a hill while it slept: no storm"); }
+  { Weather w = pressure([](float h) { return h < 0.98f ? 989.64f : h < 1.02f ? 989.82f : 990.0f; }, 90); check(near(w.change, 0, 0.35) && w.moved, "stairs in the middle of a value"); }
   { Weather w = pressure([](float h) { return 990 - h; }, 20); check(isnan(w.change) && w.minutes == 38, "40 minutes are too little"); }
   { Weather w = pressure([](float h) { return h > 0.5f && h < 1.2f ? NAN : 990 - h * 0.5f; }, 90); check(near(w.change, 1.5, 0.1) && !w.moved, "a gap does no harm"); }
 
