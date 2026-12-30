@@ -81,13 +81,27 @@ Download [`pc/room.html`](../pc/room.html) (the arrow at the top right of that p
 
 - Five minutes to seven days, and new values every two seconds. 30 days and one year show up when there is enough: the T-Embed knows the lowest and highest of every day, and the browser keeps what it saw for a year.
 - The charge of the battery is there too, with how long until it is full, what the T-Embed takes, and how much the battery still holds.
-- It says what stands out: when it was coldest and warmest, how long it was damp or stuffy, whether somebody aired the room and how fast the air was replaced, how much water is in the air, and how long it was dark.
+- It says what stands out: when it was coldest and warmest, how long it was damp or stuffy, whether somebody aired the room and how fast the air was replaced, from when to when a window was open, how much water is in the air, and how long it was dark.
 - **Compare** draws the day, week or hours before in gray behind each graph.
 - **Hour by hour** shows each day as a row of 24 squares, darker where it was more, and says at which hour it is usually highest and lowest. With 30 days there are up to 30 rows, from what this browser has seen.
 - Point at a graph, or use the arrow keys, to see all values at that time. **Save as CSV** makes a table for a spreadsheet, and **Open CSV** shows one again, also on a computer without the T-Embed.
 - **Print**, or Ctrl+P, gives one or two pages on Letter or A4: what stands out, all graphs of the chosen time and the hours, in light colors also when the screen is dark.
 - **Check the T-Embed** opens its calm apps one after the other for about two minutes and says what works: sensors, battery, storage, memory and how smoothly each screen moves. Good right after installing. **Copy the result** puts it on the clipboard, without the name of your Wi-Fi.
-- **Apps you made** lists the small [Lua apps](SCRIPTING.md) on the T-Embed: open one, save a copy of it, remove it, or add one from a .lua file, also by dropping it on the page. **Save a copy of all** makes one file with every app and the values it saved, and **Bring back** puts the ones you tick back.
+- **Apps and backup** lists the small [Lua apps](SCRIPTING.md) on the T-Embed: open one, save a copy of it, remove it, or add one from a .lua file, also by dropping it on the page.
+- **Save a backup**, in the same place, makes one file. **Bring back** reads it and puts back what you tick. For the history, Room, Clock, Lights and the games the T-Embed restarts once, by itself.
+
+  | In the backup | Left out |
+  |---|---|
+  | The history of Room: seven days and the year. Up to 20 minutes can be missing, as it is written that often | Everything that can hold a password, a code or a key: Wi-Fi, the phone link, guests, Bluetooth, radio, infrared, NFC, smart home |
+  | The settings of Room, the alarms and the town of the clock, the lamp, the records of the games | Timers that are running |
+  | Brightness, lights, volume, sleep, screen direction, clicks, time zone | |
+  | Your Lua apps and what they saved. If you typed a password into one of them, it is in the file | |
+
+- **New version** installs a new T-Kit over the cable, without Wi-Fi. Choose `firmware.bin`, or the zip with it inside, and press **Install**. It takes about a minute, and the T-Embed shows how far it is.
+  - The page looks at the file first, and says no to one that is cut off, for another device, or not T-Kit.
+  - The T-Embed takes the new version only when all of it arrived right. If the cable comes out before that, nothing has changed.
+  - The new version has to run for 20 seconds. If it does not manage that, the old one comes back by itself.
+  - It needs a T-Kit that knows this already. The first time, install it the way you did before.
 - Nothing leaves the computer. The page loads nothing from the internet and works without it.
 
 ## As a table on a computer
@@ -134,5 +148,6 @@ room stream 5
 - `asleep <on|off>`: measure every 15 minutes while it sleeps.
 - `stream <seconds>` sends an event that often until `room stream off`.
 - `warn <warm|cold|damp> <C, or %, or off>` sets a warning. It arrives as `!{"event":"room","warning":"temp", ...}`.
+- Over USB only: `file restore room.bin` takes over a file that was put beside the real one as `/room.bin.new`, and restarts. `update` takes a new version in pieces. [`cable.cpp`](../toolkit/src/cable.cpp) has the rules for both.
 - `sensors` lists the boards with their addresses and uncorrected readings.
 - `hPa` is what the sensor measures. `seaHpa` only comes when the height of the place is set.
