@@ -104,6 +104,7 @@ const KINDS = [
   { key: 'co2', ask: 'co2', name: 'CO2', unit: 'ppm', digits: 0, span: 200, mark: [1200, 'Time to air: 1,200'] },
   { key: 'lux', ask: 'light', name: 'Light', unit: 'lux', digits: 0, span: 20, zero: true },
   { key: 'caseC', ask: 'inside', name: 'Inside the case', digits: 1, span: 4 },
+  { key: 'battery', name: 'Battery', unit: '%', digits: 0, span: 20 },  // from the Battery app, which knows one day
 ]
 const isTemp = k => k.key === 'tempC' || k.key === 'caseC'
 const unitOf = (k, f) => isTemp(k) ? (f ? '°F' : '°C') : k.key === 'hPa' ? (f ? 'inHg' : 'hPa') : k.unit
@@ -117,8 +118,13 @@ class Log {
   constructor() { this.fine = {}; this.coarse = {}; this.live = []; for (const k of KINDS) { this.fine[k.key] = new Map(); this.coarse[k.key] = new Map() } }
   // A list from the device: the last value is now
   take(key, everyMinutes, values, now) {
-    const step = everyMinutes * MIN, to = step >= 15 * MIN ? this.coarse[key] : this.fine[key], last = Math.round(now / step)
-    values.forEach((v, i) => { if (typeof v === 'number' && isFinite(v)) to.set(last - (values.length - 1 - i), [v, 1, v, v]) })
+    const step = everyMinutes * MIN, put = (map, unit) => {
+      const part = new Map()
+      values.forEach((v, i) => { if (typeof v === 'number' && isFinite(v)) this.put(part, Math.round((now - (values.length - 1 - i) * step) / unit), v) })
+      for (const [slot, o] of part) map.set(slot, o)
+    }
+    if (step < 15 * MIN) put(this.fine[key], 2 * MIN)
+    if (step >= 15 * MIN || !KINDS.find(k => k.key === key).ask) put(this.coarse[key], 15 * MIN)
   }
   // One reading
   add(now, d) {
@@ -308,7 +314,7 @@ const $ = s => document.querySelector(s), el = (tag, text, cls) => { const e = d
 const NS = 'http://www.w3.org/2000/svg', sv = (tag, at, text) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); if (text != null) e.textContent = text; return e }
 const RANGES = [['5 min', 5 * MIN], ['1 hour', HOUR], ['6 hours', 6 * HOUR], ['24 hours', DAY], ['7 days', 7 * DAY], ['30 days', 30 * DAY], ['1 year', 365 * DAY]]
 const store = { get(k) { try { return JSON.parse(localStorage.getItem('tkit-room-' + k)) } catch { return null } }, set(k, v) { try { localStorage.setItem('tkit-room-' + k, JSON.stringify(v)); return true } catch { return false } } }
-let log = new Log(), usb = null, now = null, nowAt = 0, range = store.get('range') ?? DAY, f = store.get('f') ?? /US|LR|MM/.test(navigator.language), end = 0, invented = false, table = false, hover = null, timers = [], unkept = false
+let log = new Log(), usb = null, now = null, nowAt = 0, range = store.get('range') ?? DAY, f = store.get('f') ?? /US|LR|MM/.test(navigator.language), end = 0, invented = false, table = false, hover = null, timers = [], unkept = false, batt = null
 if (!RANGES.some(r => r[1] === range)) range = DAY
 
 const setState = (text, cls = '') => { $('#state').className = cls; $('#state span').textContent = text }
@@ -336,6 +342,7 @@ async function begin(port) {
     await leave()
     return tell(/unknown/i.test(first.error) ? 'This T-Embed has an older version without the Room app. Install the new firmware first.' : first.error + '. Unplug it, plug it in again and press Connect.', true)
   }
+  await battery()
   got(first)
   $('#start').hidden = true
   $('#room').hidden = false
@@ -346,13 +353,14 @@ async function begin(port) {
   const s = await mine.ask('room stream 2')
   if (usb !== mine) return
   setState(s.error ? 'Connected' : 'Live', 'on')
-  timers = [setInterval(() => mine.ask('ping'), 5000), setInterval(history, 10 * MIN), setInterval(() => { if (usb && Date.now() - nowAt > 12000) mine.ask('room stream 2') }, 6000)]  // it stops sending when it was restarted or nobody spoke to it
+  timers = [setInterval(() => mine.ask('ping'), 5000), setInterval(battery, 30000), setInterval(history, 10 * MIN), setInterval(() => { if (usb && Date.now() - nowAt > 12000) mine.ask('room stream 2') }, 6000)]  // it stops sending when it was restarted or nobody spoke to it
 }
 async function leave() { const u = usb; usb = null; stopTimers(); keep(); if (u) await u.close(); setState('Not connected'); buttons() }
 function stopTimers() { timers.forEach(clearInterval); timers = [] }
 async function history() {
-  const u = usb
-  for (const hours of [24, 168]) for (const k of KINDS) {
+  const u = usb, b = await u?.ask('battery history 24', 15000)
+  if (Array.isArray(b?.percent) && b.everyMinutes > 0) log.take('battery', b.everyMinutes, b.percent, Date.now())
+  for (const hours of [24, 168]) for (const k of KINDS.filter(k => k.ask)) {
     if (!u || usb !== u) return
     const r = await u.ask(`room history ${k.ask} ${hours}`, 15000)
     if (Array.isArray(r.values) && r.everyMinutes > 0) log.take(k.key, r.everyMinutes, r.values, Date.now())
@@ -360,13 +368,15 @@ async function history() {
   }
   keep()
 }
+async function battery() { const r = await usb?.ask('battery status'); batt = r && !r.error && typeof r.percent === 'number' ? { ...r, at: Date.now() } : null }
 function heard(d) {
   if (d.event !== 'room') return
   if (d.warning) return tell(`${KINDS.find(k => k.ask === d.warning)?.name || 'A value'} is past the limit you set on the T-Embed.`, true)
   got(d)
   draw()
 }
-function got(d) { now = d; nowAt = Date.now(); log.add(nowAt, d); unkept = true }
+const batteryWords = b => !b ? '' : b.minutesToFull ? `${b.state}, full in ${hours(b.minutesToFull * MIN)}` : b.minutesLeft ? `${hours(b.minutesLeft * MIN)} left` : b.state || ''
+function got(d) { if (batt && Date.now() - batt.at < 70000) d.battery = batt.percent; now = d; nowAt = Date.now(); log.add(nowAt, d); unkept = true }
 // The seven days that the device remembers stay in this browser, so over time it is a year
 function keep() {
   if (invented || end || !unkept) return
@@ -463,7 +473,7 @@ function paint() {
     const { k } = o, v = fresh && !end ? now?.[k.key] : undefined
     o.u.textContent = v == null ? '' : unitOf(k, f)
     o.v.textContent = v == null ? '' : num(shown(k, v, f), digitsOf(k, f))
-    o.w.textContent = v == null ? (end ? '' : 'no reading right now') : k.key === 'tempC' ? now.tempGuessed ? 'guessed from the case' : now.comfort || '' : k.key === 'co2' ? now.air || '' : k.key === 'hPa' ? now.outlook || '' : k.key === 'humidity' && now.dewC != null ? `dew point ${say(KINDS[0], now.dewC, f)}` : ''
+    o.w.textContent = v == null ? (end ? '' : 'no reading right now') : k.key === 'tempC' ? now.tempGuessed ? 'guessed from the case' : now.comfort || '' : k.key === 'co2' ? now.air || '' : k.key === 'hPa' ? now.outlook || '' : k.key === 'battery' ? batteryWords(now.battery_ || batt) : k.key === 'humidity' && now.dewC != null ? `dew point ${say(KINDS[0], now.dewC, f)}` : ''
     o.sum.textContent = ''
     graph(o, from, to)
   }
@@ -537,11 +547,11 @@ function invent() {
   const at = t => {
     const o = new Date(t).getHours() + new Date(t).getMinutes() / 60, home = o < 8 || o > 17, airing = Math.abs(o - 7.4) < 0.25 || Math.abs(o - 18.3) < 0.25
     co2 += ((airing ? 430 : home ? 1700 : 450) - co2) * (airing ? 0.14 : 0.009)
-    return { tempC: 21.4 + 1.3 * wave(t, 9) + rnd() * 0.12 - (airing ? 1 : 0), humidity: 46 - 5 * wave(t, 9) + rnd(), hPa: 1013 + 7 * Math.sin(t / HOUR / 21) + rnd() * 0.1, co2: co2 + rnd() * 18, lux: Math.max(0, o > 7 && o < 17 ? 420 * Math.sin((o - 7) * Math.PI / 10) + rnd() * 60 : o >= 17 && o < 23 ? 140 + rnd() * 8 : rnd()), caseC: 27.5 + 1.6 * wave(t, 9) + rnd() * 0.2 }
+    return { tempC: 21.4 + 1.3 * wave(t, 9) + rnd() * 0.12 - (airing ? 1 : 0), humidity: 46 - 5 * wave(t, 9) + rnd(), hPa: 1013 + 7 * Math.sin(t / HOUR / 21) + rnd() * 0.1, co2: co2 + rnd() * 18, lux: Math.max(0, o > 7 && o < 17 ? 420 * Math.sin((o - 7) * Math.PI / 10) + rnd() * 60 : o >= 17 && o < 23 ? 140 + rnd() * 8 : rnd()), caseC: 27.5 + 1.6 * wave(t, 9) + rnd() * 0.2, battery: o < 8 ? Math.min(100, 38 + o * 11) : 100 - (o - 8) * 3.9 }
   }
   for (let t = t1 - 8 * DAY; t < t1 - 6 * MIN; t += 2 * MIN) log.add(t, at(t))
   log.live = []
-  const next = () => { const v = at(Date.now()); now = { ...v, comfort: 'Comfortable', air: v.co2 > 1200 ? 'Stuffy' : 'Okay', outlook: 'No big change', dewC: 9.6 } }
+  const next = () => { const v = at(Date.now()); now = { ...v, comfort: 'Comfortable', air: v.co2 > 1200 ? 'Stuffy' : 'Okay', outlook: 'No big change', dewC: 9.6, battery_: { state: 'On battery', minutesLeft: v.battery * 14 } } }
   for (let t = t1 - 5 * MIN; t < t1; t += 2000) log.add(t, at(t))
   next()
   $('#start').hidden = true

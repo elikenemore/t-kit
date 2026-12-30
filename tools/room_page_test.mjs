@@ -56,9 +56,10 @@ const shot = (p, n, full = true) => p.screenshot({ path: path.join(out, n + '.pn
   await p.waitForTimeout(5500)
   check(p.seen.includes('ping'), 'stays in touch')
   const cards = await p.locator('.card h3').allInnerTexts()
-  check(cards.join() === 'Temperature,Humidity,Air pressure,Inside the case', 'a graph for everything that is measured: ' + cards)
+  check(cards.join() === 'Temperature,Humidity,Air pressure,Inside the case,Battery', 'a graph for everything that is measured: ' + cards)
   const r = await p.evaluate(() => { const l = log.points('tempC', Date.now() - DAY, Date.now()); return { n: l.length, live: log.live.length, t: now.tempC, first: l[0].v, lo: Math.min(...l.map(x => x.v)), hi: Math.max(...l.map(x => x.v)), seaming: Math.max(...l.slice(1).map((x, i) => x.t - l[i].t)) } })
   check(r.n > 300 && r.live >= 3 && r.lo > 18.5 && r.hi < 23.5 && r.seaming < 15 * 60000, 'the day is there without holes: ' + JSON.stringify(r))
+  check(/^Battery\n7\d\n%\nCharging, full in/.test(await p.locator('.card').last().innerText()), 'the battery too: ' + (await p.locator('.card').last().innerText()).replaceAll('\n', ' '))
   check(/°F/.test(await text(p, '.card .now')), 'Fahrenheit here')
   await shot(p, 'day')
   await p.hover('.card svg >> nth=0', { position: { x: 300, y: 80 } })
@@ -77,7 +78,7 @@ const shot = (p, n, full = true) => p.screenshot({ path: path.join(out, n + '.pn
   check(await p.locator('#list tr').count() > 100, 'a table')
   const [file] = await Promise.all([p.waitForEvent('download'), p.click('#save')]), csv = readFileSync(await file.path(), 'utf8')
   writeFileSync(path.join(out, 'room.csv'), csv)
-  check(/^time,tempC,humidity,hPa,caseC\r\n\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d/.test(csv) && csv.split('\r\n').length > 300, 'saves a table: ' + csv.split('\r\n').length + ' lines')
+  check(/^time,tempC,humidity,hPa,caseC,battery\r\n\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d/.test(csv) && csv.split('\r\n').length > 300, 'saves a table: ' + csv.split('\r\n').length + ' lines')
   await p.click('#table')
   await p.click('text=5 min')
   await p.waitForTimeout(300)
@@ -101,7 +102,7 @@ const shot = (p, n, full = true) => p.screenshot({ path: path.join(out, n + '.pn
   await p.waitForTimeout(300)
   check(p.seen.includes('room stream off') && await p.evaluate(() => portClosed), 'disconnect ends the stream and frees the port')
   await p.reload()
-  check(await p.locator('.card').count() === 4 && await p.evaluate(() => log.coarse.tempC.size) > 90, 'it remembers after a reload')
+  check(await p.locator('.card').count() === 5 && await p.evaluate(() => log.coarse.tempC.size) > 90, 'it remembers after a reload')
   // someone else has the port
   await p.evaluate(() => { window.busy = true })
   await p.click('#connect')
@@ -111,7 +112,7 @@ const shot = (p, n, full = true) => p.screenshot({ path: path.join(out, n + '.pn
 }
 { // older firmware
   const p = await open()
-  p.hit = l => l.startsWith('room') ? '>{"error":"unknown command, try help"}\r\n' : null
+  p.hit = l => /^(room|battery)/.test(l) ? '>{"error":"unknown command, try help"}\r\n' : null
   await p.click('#connect2')
   await p.waitForSelector('#say:not([hidden])')
   check(/older version/.test(await text(p, '#say')), 'an older firmware is explained')
@@ -124,7 +125,7 @@ const shot = (p, n, full = true) => p.screenshot({ path: path.join(out, n + '.pn
   await p.setInputFiles('#file', path.join(out, 'room.csv'))
   await p.waitForSelector('.card')
   await p.waitForTimeout(200)
-  check(await p.locator('.card').count() === 4 && /Table: room.csv/.test(await text(p, '#state')), 'opens a saved table')
+  check(await p.locator('.card').count() === 5 && /Table: room.csv/.test(await text(p, '#state')), 'opens a saved table')
   check(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing sticks out on a phone')
   await shot(p, 'phone_table')
   await p.setInputFiles('#file', { name: 'x.csv', mimeType: 'text/csv', buffer: Buffer.from('a,b\n1,2') })

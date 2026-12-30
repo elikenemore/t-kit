@@ -392,21 +392,26 @@ static int later(bool broken) {
 static int talk() {
   canvas.setColorDepth(16);
   canvas.createSprite(SCREEN_W, SCREEN_H);
-  apps = {roomApp()};
-  power.ok = true, power.percent = 72, power.tempC = 31;
+  apps = {roomApp(), batteryApp()};
+  power.ok = true, power.percent = 72, power.tempC = 31, power.usb = power.charging = true, power.fullMah = 1236, power.leftMah = 890, power.designMah = 1300, power.ma = 420, power.mv = 4020;
   wall = time(nullptr) ? 1798680600 : 0;
   plugIn();
   plugged = true;
   openApp("room");
-  for (int i = 0; i < 26 * 3600; i++) { airC = 21 + 2 * sinf(i / 14000.0f); airH = 48 - 6 * sinf(i / 14000.0f); ms += 1000; roomApp()->background(); if (i % 8 == 0) roomApp()->loop(Input()); }
+  for (int i = 0; i < 26 * 3600; i++) { airC = 21 + 2 * sinf(i / 14000.0f); airH = 48 - 6 * sinf(i / 14000.0f); ms += 1000; power.percent = 60 + i / 8000; roomApp()->background(); batteryApp()->background(); if (i % 8 == 0) roomApp()->loop(Input()); }
   cmd::aloud = true;
   char l[300];
   while (fgets(l, sizeof l, stdin)) {
     l[strcspn(l, "\r\n")] = 0;
     if (!strncmp(l, "wait ", 5)) { for (int n = atoi(l + 5) / 100; n > 0; n--) pass(Input(), 100); puts("."); }
     else if (!strcmp(l, "ping")) cmd::ok();
-    else if (strncmp(l, "room ", 5)) cmd::error("unknown command, try help");
-    else { const std::string s = l + 5; const size_t sp = s.find(' '); if (!roomApp()->command(s.substr(0, sp), sp == std::string::npos ? String() : String(s.substr(sp + 1)))) cmd::error("unknown room command"); }
+    else {
+      const std::string s = l;
+      const size_t a = s.find(' '), b = s.find(' ', a + 1);
+      App* app = findApp(String(s.substr(0, a)));
+      if (!app || a == std::string::npos) cmd::error("unknown command, try help");
+      else if (!app->command(s.substr(a + 1, b == std::string::npos ? b : b - a - 1), b == std::string::npos ? String() : String(s.substr(b + 1)))) cmd::error("unknown " + String(app->id) + " command");
+    }
     fflush(stdout);
   }
   return 0;

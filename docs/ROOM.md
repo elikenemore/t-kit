@@ -64,6 +64,7 @@ Download [`pc/room.html`](../pc/room.html) (the arrow at the top right of that p
 <sub>Invented readings, from the button "Look around with invented readings".</sub>
 
 - Five minutes to seven days, and new values every two seconds. The browser keeps what it saw for a year, so 30 days and one year show up when there is enough.
+- The charge of the battery is there too, with how long until it is full.
 - It says what stands out: when it was coldest and warmest, how long it was damp or stuffy, whether somebody aired the room and how fast the air was replaced, how much water is in the air, and how long it was dark.
 - Point at a graph, or use the arrow keys, to see all values at that time. **Save as CSV** makes a table for a spreadsheet, and **Open CSV** shows one again, also on a computer without the T-Embed.
 - Nothing leaves the computer. The page loads nothing from the internet and works without it.
