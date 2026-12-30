@@ -215,7 +215,8 @@ struct ClockApp : App {
   enum Ring : uint8_t { QUIET, TIMER_RING, ALARM_RING } ringing = QUIET;
   Digits font[4];
   int face = 0, tile = 0;
-  bool h24 = false, loaded = false, unsaved = false;
+  bool& h24 = ui::hours24;
+  bool loaded = false, unsaved = false;
   uint32_t touched = 0;
   bool demo = false;
   // timer
@@ -329,8 +330,8 @@ struct ClockApp : App {
 
   // ---------------------------------------------------------------- time helpers
   static struct tm local(time_t t) { struct tm m; localtime_r(&t, &m); return m; }
-  String hm(int h, int m) const { char b[8]; snprintf(b, sizeof b, "%d:%02d", h24 ? h : h % 12 ? h % 12 : 12, m); return b; }
-  String hmText(int h, int m) const { return hm(h, m) + (h24 ? "" : h < 12 ? " AM" : " PM"); }
+  String hm(int h, int m) const { return ui::clockText(h, m, false); }
+  String hmText(int h, int m) const { return ui::clockText(h, m); }
   String whenText(time_t t) const { struct tm m = local(t); return hmText(m.tm_hour, m.tm_min); }
   Digits& digits(int h) {
     for (auto& f : font) if (f.h == h) return f;
@@ -449,7 +450,7 @@ struct ClockApp : App {
       sfx::tone(rest ? 880 : 660, 140);
       sfx::tone(rest ? 660 : 880, 260);
       noteActivity();
-      ui::toast(rest ? "Break: " + String(fMs(fPart) / 60000) + " minutes" : String("Back to work"), rest ? col::good : col::warn, 5000);
+      ui::toast(rest ? "Break: " + String(fMs(fPart) / 60000) + (fMs(fPart) < 120000 ? " minute" : " minutes") : String("Back to work"), rest ? col::good : col::warn, 5000);
       JsonDocument d;
       d["event"] = id;
       d["focus"] = fName(fPart);
@@ -998,7 +999,7 @@ struct ClockApp : App {
         ui::text(g, h24 ? "24" : "12", ix, iy - 10, c, 3, ui::C);
         v = h24 ? "hours" : "am, pm";
       }
-      ui::text(g, ui::fit(g, v, w - 40, 1), x + w - 8, y + 12, on ? col::text : col::dim, 1, ui::R);
+      ui::text(g, ui::fit(g, v, w - 38, 1), x + w - 8, y + 12, on ? col::text : col::dim, 1, ui::R);
       ui::text(g, NAMES[k], x + 9, y + h - 21, col::text, 1);
     }
     ui::footer(g, "Choose", tile == 5 ? "Change" : "Open");
@@ -1023,18 +1024,18 @@ struct ClockApp : App {
       ui::text(g, "apps too", x, 130, col::dim);
     } else {
       ui::text(g, fresh ? "How long?" : "Paused", x, 38, fresh ? col::text : col::warn, 2);
-      ui::text(g, fresh ? "Turn the knob to set it," : "Click to go on.", x, 66, col::dim);
-      ui::text(g, fresh ? "click to start." : "Hold to start over.", x, 83, col::dim);
+      ui::text(g, fresh ? "Turn the knob to set it," : "Press to go on.", x, 66, col::dim);
+      ui::text(g, fresh ? "press to start." : "Hold to start over.", x, 83, col::dim);
       if (settings.volume == 0) { ui::text(g, "The sound is off, so", x, 114, col::warn); ui::text(g, "only lights will blink.", x, 130, col::warn); }
     }
-    ui::footer(g, running ? "1 minute" : fresh ? "Set time" : "", running ? "Pause" : "Start", "Back", fresh && !running ? "" : "Reset");
+    ui::footer(g, running ? "+/- 1 min" : fresh ? "Set time" : "", running ? "Pause" : "Start", "Back", fresh && !running ? "" : "Reset");
   }
   void watchDraw(TFT_eSprite& g) {
     ui::header(g, "Stopwatch", color);
     String s = lapTime(watch());
     int n = laps.size();
     digits(40).draw(g, s, SCREEN_W / 2, n ? 32 : 54, swOn ? col::text : watch() ? col::warn : col::dim);
-    if (!n) ui::text(g, swOn ? "Turn the knob for a lap" : watch() ? "Stopped" : "Click to start", SCREEN_W / 2, 112, col::dim, 1, ui::C);
+    if (!n) ui::text(g, swOn ? "Turn the knob for a lap" : watch() ? "Stopped" : "Press to start", SCREEN_W / 2, 112, col::dim, 1, ui::C);
     uint32_t best = UINT32_MAX, worst = 0;
     for (int i = 0; i < n; i++) { uint32_t d = laps[i] - (i ? laps[i - 1] : 0); best = min(best, d); worst = max(worst, d); }
     for (int k = 0; k < 4; k++) {
@@ -1189,15 +1190,21 @@ struct ClockApp : App {
       ui::text(g, i ? DAY[d.wd] : "Today", x + 5, y + 5, i ? col::dim : color, 0);
       sky(g, d.code, true, x + 46, y + 16, 21, col::panel);
       ui::text(g, d.rain ? String(d.rain) + "%" : String("dry"), x + 6, y + 19, d.rain >= 30 ? SKY : col::dim, 0);
-      degText(g, temp(d.hi), x + 5, y + 33, col::text);
-      degText(g, temp(d.lo), x + w - 4, y + 33, col::dim, 1, ui::R);
+      const int hi = temp(d.hi), lo = temp(d.lo);
+      if (ui::textW(g, String(hi)) + ui::textW(g, String(lo)) > 34) {  // 102 and 77: no room for the rings
+        ui::text(g, String(hi), x + 5, y + 33, col::text);
+        ui::text(g, String(lo), x + w - 4, y + 33, col::dim, 1, ui::R);
+        continue;
+      }
+      degText(g, hi, x + 5, y + 33, col::text);
+      degText(g, lo, x + w - 4, y + 33, col::dim, 1, ui::R);
     }
     ui::footer(g, "", "Other town", "Back", place.f ? "Celsius" : "Fahrenheit");
   }
   void townsDraw(TFT_eSprite& g) {
     ui::header(g, "Which one?", color);
     if (!towns.empty()) { townList.draw(g, color); ui::footer(g, "Choose", "Take it"); return; }
-    if (netError.length()) { ui::message(g, netError, netError.startsWith("No town") ? "Try the English name, or a bigger town nearby." : "Click to type the name again.", col::warn); ui::footer(g, "", "Type again"); return; }
+    if (netError.length()) { ui::message(g, netError, netError.startsWith("No town") ? "Try the English name, or a bigger town nearby." : "Press to type the name again.", col::warn); ui::footer(g, "", "Type again"); return; }
     ui::spinner(g, SCREEN_W / 2, 70, 14, color);
     ui::text(g, up && !net::connected() ? "Joining your Wi-Fi" : "Looking for the town", SCREEN_W / 2, 100, col::dim, 1, ui::C);
     ui::footer(g, "", "", "Cancel");

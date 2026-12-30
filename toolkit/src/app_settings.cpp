@@ -193,7 +193,7 @@ struct SettingsApp : App {
     const int rx = SCREEN_W - 18;
     for (int r = 0; r < ROWS; r++) {
       int y = ui::TOP + rowY(r) - lroundf(scroll);
-      if (y < ui::TOP - 26 || y > ui::BOTTOM) continue;
+      if (y < ui::TOP - 14 || y > ui::BOTTOM) continue;
       if (heading(r)) { int w = ui::text(g, label(r), 12, y + 7, color, 0); g.drawFastHLine(18 + w, y + 10, rx - 18 - w, col::panel2); continue; }
       bool on = r == sel;
       uint16_t bg = on ? ui::blend(col::panel, color, 60) : col::bg;
@@ -228,7 +228,7 @@ struct SettingsApp : App {
     g.fillRect(0, ui::BOTTOM + 1, SCREEN_W, SCREEN_H - ui::BOTTOM - 1, col::bg);
     ui::footer(g, "Choose", sel == FLIP || sel == CLICKS || sel == DIM ? "On or off" : sel == SYNC ? "Do it" : sel == WIFI || sel == ABOUT ? "Open" : sel >= RESTART ? "Open" : "Change");
   }
-  static String clock() { time_t t = time(nullptr); struct tm m; localtime_r(&t, &m); char b[12]; snprintf(b, sizeof b, "%d:%02d %s", m.tm_hour % 12 ? m.tm_hour % 12 : 12, m.tm_min, m.tm_hour < 12 ? "AM" : "PM"); return b; }
+  static String clock() { time_t t = time(nullptr); struct tm m; localtime_r(&t, &m); return ui::clockText(m.tm_hour, m.tm_min); }
 
   // ---------------------------------------------------------------- one setting, large
   void steps(TFT_eSprite& g, int n, int on, uint16_t c) {  // the bar at the bottom of a page
@@ -280,7 +280,7 @@ struct SettingsApp : App {
         ui::text(g, SLEEPS[k] ? String(SLEEPS[k]) : String("never"), x + 21, 74, on ? col::bg : col::dim, 1, ui::C);
       }
       ui::text(g, S().sleepMin ? "of nobody touching it. The side button wakes it." : "Remember to put it to sleep yourself.", SCREEN_W / 2, 104, col::dim, 1, ui::C);
-      ui::text(g, "On USB only the screen goes dark.", SCREEN_W / 2, 122, col::dim, 1, ui::C);
+      ui::text(g, S().sleepMin ? "On USB only the screen goes dark." : "The screen stays on, also on USB.", SCREEN_W / 2, 122, col::dim, 1, ui::C);
     } else if (sel == ZONE) {
       int z = zone();
       for (int k = -2; k <= 2; k++) {

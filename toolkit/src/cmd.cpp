@@ -394,9 +394,10 @@ static void handle(String line) {
   }
   if (verb == "i2c") {
     JsonDocument d;
+    JsonArray l = d["found"].to<JsonArray>();
     for (int a = 8; a < 120; a++) {
       Wire.beginTransmission(a);
-      if (Wire.endTransmission() == 0) d["found"].add(String("0x") + String(a, HEX));
+      if (Wire.endTransmission() == 0) l.add(String("0x") + String(a, HEX));
     }
     return reply(d);
   }

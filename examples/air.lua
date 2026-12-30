@@ -85,8 +85,8 @@ function draw()
   screen.text(k.name, 150, 30, "text", 2)
   screen.text(color == "good" and "Good" or color == "warn" and "Could be better" or "Not good", 150, 50, color)
   screen.graph(past, 150, 74, 160, 44, k.lo, k.hi, color)
-  screen.text("the last hours", 310, 122, "dim", 0, "right")
-  screen.text("All in all " .. s .. " of 100", 150, 134, "dim")
+  screen.text("the last 5 hours, " .. k.lo .. " to " .. k.hi, 310, 122, "dim", 0, "right")
+  screen.text("Air score " .. s .. " of 100", 150, 134, "dim")
   screen.footer(count > 1 and "Next value" or "", "Read again")
 end
 

@@ -517,7 +517,7 @@ struct Safe : Game {
       if (i < found) g.fillSmoothCircle(bx, 38, 9, col::good, col::bg);
       else { g.drawCircle(bx, 38, 9, i == found ? color : col::line); g.drawCircle(bx, 38, 8, i == found ? color : col::line); }
     }
-    ui::text(g, "Turn " + String(way > 0 ? "right" : "left"), x, 55, color, 2);
+    ui::text(g, openT ? String("Well done") : "Turn " + String(way > 0 ? "right" : "left"), x, 55, color, 2);
     g.fillRoundRect(x, 80, w, 86, 5, col::panel);
     ui::text(g, "TICKS", x + 6, 85, col::dim, 0);
     g.drawFastHLine(x + 4, 130, w - 8, col::line);

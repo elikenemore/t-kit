@@ -552,6 +552,8 @@ struct SoundApp : App {
     ui::text(g, "Loudest", x + 88, 54, col::dim);
     ui::text(g, dbN ? String((int)dbMax) : String("-"), x + 142, 54);
     k->trace.draw(g, x, 76, SCREEN_W - x - 8, 72, 30, 100, color);
+    ui::text(g, "100", x + 2, 77, col::dim, 0);
+    ui::text(g, "30", x + 2, 139, col::dim, 0);
     ui::footer(g, "", "Start again");
   }
   void drawSpec(TFT_eSprite& g) {
@@ -613,7 +615,7 @@ struct SoundApp : App {
       String n = noteName(note);
       big(g, n.substring(0, n.length() - 1), cx, 78, ref ? color : c);
       ui::text(g, String(n[n.length() - 1]), cx + (n.length() > 2 ? 34 : 22), 100, col::dim);
-      const char* what = t.n ? (cents < 0 ? " low: tighten" : " high: loosen") : cents < 0 ? " too low" : " too high";
+      const char* what = t.n ? (cents < 0 ? " cents: tighten" : " cents: loosen") : cents < 0 ? " cents low" : " cents high";
       ui::text(g, ref ? "Listen: " + String(hzOf(note), 1) + " Hz" : good ? String("In tune") : String(abs((int)lroundf(cents))) + what, 14, 108, ref ? color : c);
       if (live) ui::text(g, String(hz, 1) + " Hz", SCREEN_W - 14, 108, col::dim, 1, ui::R);
     } else ui::text(g, t.n ? "Play a string" : "Play or sing a note", cx, 90, col::text, 2, ui::C);
@@ -626,7 +628,7 @@ struct SoundApp : App {
         ui::text(g, noteName(t.midi[i]), x + 17, 131, on ? col::bg : col::dim, 1, ui::C);
       }
     } else ui::text(g, "Turn for guitar, ukulele, violin or bass", cx, 131, col::dim, 1, ui::C);
-    ui::footer(g, t.name, t.n ? "Hear the string" : "Hear A");
+    ui::footer(g, "Instrument", t.n ? "Hear the string" : "Hear A");
   }
   void drawRec(TFT_eSprite& g) {
     ui::header(g, "Voice recorder", color);
@@ -687,7 +689,7 @@ struct SoundApp : App {
       else { g.fillSmoothCircle(x, 129, 6, col::panel2, col::bg); if (!i) g.drawCircle(x, 129, 6, col::warn); }
     }
     if (!settings.volume) ui::text(g, "volume 0: only the lights", SCREEN_W - 8, 138, col::dim, 0, ui::R);
-    ui::footer(g, "Speed", sounding() ? "Stop" : "Start", "Back", String(beats) + (beats == 1 ? " beat" : " beats"));
+    ui::footer(g, "Speed", sounding() ? "Stop" : "Start", "Back", "Beats");
   }
   void drawSynth(TFT_eSprite& g) {
     ui::header(g, "Synth", color);

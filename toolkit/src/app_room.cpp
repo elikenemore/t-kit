@@ -310,7 +310,7 @@ struct RoomApp : App {
     if (!ready()) return;
     asleep = false;
     saveOptions();
-    ui::toast("Measuring while asleep went wrong, so it is off now", col::warn, 6000);
+    ui::toast("Asleep measuring failed. It is off now", col::warn, 6000);
   }
   void placeOld() {  // the clock is set now: what was measured before the power cut moves to where it belongs
     if (offSince <= 0 || !net::timeValid()) return;
@@ -460,8 +460,8 @@ struct RoomApp : App {
       log->day.add(s, val);
       log->week.add(s, val);
       dirty = true;
-      if (warm.feed(measured() ? val[TEMP] : NAN, 0.3f, now)) warn(TEMP, !isnan(warm.hi) && val[TEMP] > warm.hi - 0.3f ? "It is too warm: " : "It is too cold: ");
-      if (damp.feed(val[HUMID], 2, now)) warn(HUMID, "It is too damp: ");
+      if (warm.feed(measured() ? val[TEMP] : NAN, 0.3f, now)) warn(TEMP, !isnan(warm.hi) && val[TEMP] > warm.hi - 0.3f ? "Warmer than your limit: " : "Colder than your limit: ");
+      if (damp.feed(val[HUMID], 2, now)) warn(HUMID, "Damper than your limit: ");
       if (nudge && has(CO2) && val[CO2] > 1500 && (!nudgedAt || now - nudgedAt > 3600000)) {
         nudgedAt = now | 1;
         ui::toast("Stuffy in here. Open a window?", col::warn, 5000);
@@ -517,7 +517,8 @@ struct RoomApp : App {
       if (in.click) switch (page) {
         case YEAR: yearSpan = (yearSpan + 1) % 3; sfx::tick(); break;
         case NEWS: newsWeek = !newsWeek; newsAt = 0; sfx::tick(); break;
-        case NOW: case DAYS: case USUAL: case COMFORT: metric = !metric; shown = NAN; saveOptions(); sfx::tick(); break;
+        case DAYS: case USUAL: if (!*otherUnit()) break;  // fall through
+        case NOW: case COMFORT: metric = !metric; shown = NAN; saveOptions(); sfx::tick(); break;
         case GRAPH: span = (span + 1) % 4; sfx::tick(); break;
         case HEIGHT: zero = quick.v; lift = 0; steps.clear(); sfx::ok(); break;
         case PLUGS: openOptions(); sfx::tick(); break;
@@ -584,7 +585,7 @@ struct RoomApp : App {
       add(TOO_WARM, "Warn when it is warmer than", isnan(warm.hi) ? String("off") : num(TEMP, warm.hi) + " " + unit(TEMP));
       add(TOO_COLD, "Warn when it is colder than", isnan(warm.lo) ? String("off") : num(TEMP, warm.lo) + " " + unit(TEMP));
     }
-    if (has(HUMID)) add(TOO_DAMP, "Warn when it is damper than", isnan(damp.hi) ? String("off") : num(HUMID, damp.hi) + " %");
+    if (has(HUMID)) add(TOO_DAMP, "Warn when it is damper than", isnan(damp.hi) ? String("off") : num(HUMID, damp.hi) + "%");
     if (has(CO2)) add(NUDGE, "Say when it is stuffy", nudge ? "on" : "off");
     add(ASLEEP, "Measure while it sleeps", asleep ? "on" : "off");
     add(CLEAR, "Start the history again", "");
@@ -693,10 +694,13 @@ struct RoomApp : App {
     const uint16_t k = colorOf(c);
     g.fillRoundRect(x, y, w, h, 6, col::panel);
     static const char* const SHORT[] = {"TEMPERATURE", "HUMIDITY", "PRESSURE", "CO2", "LIGHT", "IN THE CASE"};
-    ui::text(g, SHORT[c], x + 7, y + 5, col::dim, 0);
     String s = c == PRESS && metric ? String(lroundf(val[c])) : c == LIGHT && val[c] >= 10000 ? String(val[c] / 1000, 0) + "k" : num(c, val[c]);
-    const int vw = ui::text(g, s, x + 7, y + 15, col::text, 3);
-    if (x + 12 + vw + ui::textW(g, unit(c), 0) < x + w - 3) ui::text(g, unit(c), x + 10 + vw, y + 28, col::dim, 0);
+    const int vw = ui::textW(g, s, 3), uw = ui::textW(g, unit(c), 0);
+    const bool beside = 12 + vw + uw < w - 3;  // else the unit goes to the top right
+    ui::text(g, s, x + 7, y + 15, col::text, 3);
+    ui::text(g, c == PRESS && !beside && w < 90 ? "AIR" : SHORT[c], x + 7, y + 5, col::dim, 0);
+    if (beside) ui::text(g, unit(c), x + 10 + vw, y + 28, col::dim, 0);
+    else ui::text(g, unit(c), x + w - 5, y + 5, col::dim, 0, ui::R);
     if (h >= 50) spark(g, c, x + 5, y + 40, w - 10, h - 44, k, col::panel);
   }
   void nowDraw(TFT_eSprite& g) {
@@ -770,7 +774,8 @@ struct RoomApp : App {
     const int tw = ui::text(g, nameOf(what), 10, 28, col::text, 2);
     ui::text(g, num(what, val[what]) + " " + unit(what), 18 + tw, 29, c);
     if (r.n > 1) {
-      const String lo = num(what, r.lo), hi = num(what, r.hi);
+      const bool brief = what == PRESS && metric;  // 1001 to 1014: with a digit more it runs into the value
+      const String lo = brief ? String(lroundf(r.lo)) : num(what, r.lo), hi = brief ? String(lroundf(r.hi)) : num(what, r.hi);
       ui::text(g, lo + " to " + hi, SCREEN_W - 10, 29, col::dim, 1, ui::R);
     }
     static const float LEAST[] = {2, 6, 2, 200, 40, 2}, LEAST_US[] = {3.6f, 6, 0.06f, 200, 40, 3.6f};
@@ -807,8 +812,8 @@ struct RoomApp : App {
       const Range r = range(t, what, to, from);
       const String name = k == 0 ? clock ? String("Today") : String("24 h") : clock ? String(DAY[(m.tm_wday + 7 - k) % 7]) : "-" + String(k) + " d";
       ui::text(g, name, 10, y, k ? col::dim : col::text);
+      if (!r.n) { ui::text(g, "not measured", x + w / 2, y + 4, col::dim, 0, ui::C); continue; }
       g.fillRoundRect(x, y + 5, w, 6, 3, col::panel);
-      if (!r.n) { ui::text(g, "not measured", x + w / 2, y + 4, col::line, 0, ui::C); continue; }
       ui::text(g, brief(r.lo), x - 7, y, col::dim, 1, ui::R);
       ui::text(g, brief(r.hi), x + w + 7, y, col::text);
       const int a = at(r.lo), b = at(r.hi) + 6;
@@ -869,13 +874,13 @@ struct RoomApp : App {
     row(85, "Water", String(waterGrams(val[TEMP], val[HUMID]), 1) + " g/m3");
     if (has(CO2)) {
       const Say f = freshness(val[CO2]);
-      row(102, "Humidity", num(HUMID, val[HUMID]) + " %");
+      row(102, "Humidity", num(HUMID, val[HUMID]) + "%");
       ui::text(g, "Air", tx, 119, col::dim);
       ui::text(g, f.word, SCREEN_W - 10, 119, f.mood == FINE ? col::good : moodColor(f.mood), 1, ui::R);
     } else {
       const Range r = range(L()->day, HUMID, Day::N);
-      row(102, "Humidity", num(HUMID, val[HUMID]) + " %");
-      if (r.n > 60) row(119, "24 hours", String(lroundf(r.lo)) + " to " + String(lroundf(r.hi)) + " %");
+      row(102, "Humidity", num(HUMID, val[HUMID]) + "%");
+      if (r.n > 60) row(119, "24 hours", String(lroundf(r.lo)) + " to " + String(lroundf(r.hi)) + "%");
     }
   }
 
@@ -938,7 +943,7 @@ struct RoomApp : App {
     static const char* const H[] = {"12 AM", "6 AM", "12 PM", "6 PM"};
     for (int i = 0; i < 4; i++) {
       g.drawFastVLine(px(i * 24), y + h, 3, col::line);
-      ui::text(g, H[i], i ? px(i * 24) : x - 4, y + h + 5, col::dim, 0, i ? ui::C : ui::L);
+      ui::text(g, ui::hours24 ? String(i * 6) + ":00" : String(H[i]), i ? px(i * 24) : x - 4, y + h + 5, col::dim, 0, i ? ui::C : ui::L);
     }
     for (int q = 1; q < 96; q++) {
       if (band[q].n && band[q - 1].n) g.drawLine(px(q - 1), py(band[q - 1].mean), px(q), py(band[q].mean), ui::blend(col::bg, c, 170));
@@ -948,6 +953,7 @@ struct RoomApp : App {
     if (!known) ui::text(g, "Tomorrow it shows what is usual", x + w / 2, y + 4, col::dim, 1, ui::C);
   }
 
+  const char* otherUnit() const { return what == TEMP || what == INSIDE ? metric ? "Show F" : "Show C" : what == PRESS ? metric ? "Show inHg" : "Show hPa" : ""; }
   static const char* yearName(int s) { static const char* const N[] = {"30 days", "90 days", "1 year"}; return N[s]; }
   // One column for each day, from the lowest to the highest. A year has more days than columns, so there some share one
   void yearDraw(TFT_eSprite& g) {
@@ -1019,10 +1025,8 @@ struct RoomApp : App {
     struct tm m;
     localtime_r(&t, &m);
     static const char* const DAY[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
-    const String h = String(m.tm_hour % 12 ? m.tm_hour % 12 : 12);
-    const char* half = m.tm_hour < 12 ? " AM" : " PM";
-    if (now - t > 22 * 3600) return String(DAY[m.tm_wday]) + " " + h + half;
-    return h + (m.tm_min < 10 ? ":0" : ":") + String(m.tm_min) + half;
+    if (now - t <= 22 * 3600) return ui::clockText(m.tm_hour, m.tm_min);
+    return String(DAY[m.tm_wday]) + " " + (ui::hours24 ? ui::clockText(m.tm_hour, 0) : String(m.tm_hour % 12 ? m.tm_hour % 12 : 12) + (m.tm_hour < 12 ? " AM" : " PM"));
   }
   static String length(int steps, int step) { const int m = steps * step / 60; return m < 90 ? String(m) + " minutes" : String((m + 30) / 60) + " hours"; }
   String warmth(float v) const { return String(conv(TEMP, v), 0); }
@@ -1048,14 +1052,14 @@ struct RoomApp : App {
     if (has(HUMID)) {
       const int wet = lasting(t, HUMID, T::N, [](float v) { return v > 60; }, &known), dry = lasting(t, HUMID, T::N, [](float v) { return v < 30; });
       if (known >= enough) {
-        if (wet * 5 > known) say(HUMID, wet * 2 > known ? BAD : NOTE, "Damp for " + length(wet, S) + " of " + String((known * S + 1800) / 3600), "Over 60 %. Air more, or heat a little");
-        else if (dry * 5 > known) say(HUMID, NOTE, "Dry for " + length(dry, S) + " of " + String((known * S + 1800) / 3600), "Under 30 %. Hard on skin and throat");
-        else say(HUMID, FINE, "The humidity was fine", "Between 30 and 60 % nearly all the time");
+        if (wet * 5 > known) say(HUMID, wet * 2 > known ? BAD : NOTE, "Damp for " + length(wet, S) + " of " + String((known * S + 1800) / 3600), "Over 60%. Air more, or heat a little");
+        else if (dry * 5 > known) say(HUMID, NOTE, "Dry for " + length(dry, S) + " of " + String((known * S + 1800) / 3600), "Under 30%. Hard on skin and throat");
+        else say(HUMID, FINE, "The humidity was fine", "Between 30 and 60% nearly all the time");
       }
       if (measured()) {
         const float now = waterGrams(val[TEMP], val[HUMID]), was = waterGrams(L()->day.at(TEMP, 60), L()->day.at(HUMID, 60));
-        if (now - was > 1) say(HUMID, NOTE, String(100 * (now / was - 1), 0) + " % more water in the air", "Than two hours ago: cooking, a shower?");
-        else if (was - now > 1) say(HUMID, FINE, String(100 * (1 - now / was), 0) + " % less water in the air", "Than two hours ago: drier air came in");
+        if (now - was > 1) say(HUMID, NOTE, String(100 * (now / was - 1), 0) + "% more water in the air", "Than two hours ago: cooking, a shower?");
+        else if (was - now > 1) say(HUMID, FINE, String(100 * (1 - now / was), 0) + "% less water in the air", "Than two hours ago: drier air came in");
       }
     }
     const Ch warm = measured() ? TEMP : INSIDE;
@@ -1130,7 +1134,7 @@ struct RoomApp : App {
       const int x = bx + bw * k / 24, h = n ? max(2, (int)(bh * (sum / n - lo) / (hi - lo))) : 1;
       g.fillRect(x, by + bh - h, bw / 24 - 1, h, n ? ui::blend(ui::blend(col::bg, SKY, 90), SKY, k * 255 / 23) : col::panel2);
     }
-    ui::text(g, w.moved ? "24 h. Your own ups and downs are left out" : "the last 24 hours", bx, by + bh + 4, col::dim, 0);
+    ui::text(g, w.moved ? "24 hours, stairs left out" : "the last 24 hours", bx, by + bh + 4, col::dim, 0);
   }
 
   void heightDraw(TFT_eSprite& g) {
@@ -1160,6 +1164,7 @@ struct RoomApp : App {
     float lo = -1.5f, hi = 1.5f;
     for (int i = 0; i < steps.n; i++) lo = min(lo, steps.at(i) - 0.5f), hi = max(hi, steps.at(i) + 0.5f);
     steps.draw(g, tx, 64, SCREEN_W - tx - 10, 56, lo, hi, color);
+    ui::text(g, String(metric ? hi : hi * 3.28084f, 0) + (metric ? " m" : " ft"), tx + 2, 66, col::dim, 0);
     ui::text(g, "From the air pressure. The weather", tx, 126, col::dim, 0);
     ui::text(g, "shifts it slowly: set zero again.", tx, 136, col::dim, 0);
   }
@@ -1202,7 +1207,7 @@ struct RoomApp : App {
 
   void editDraw(TFT_eSprite& g) {
     static const char* const Q[] = {"", "What is the real temperature?", "What is the real humidity?", "How high up is this place?", "How warm is it in the room now?", "", "", "Warn above this temperature", "Warn below this temperature", "Warn above this humidity"};
-    const char* why = editing >= TOO_WARM ? "It beeps and says so. It stays awake for this, so keep it on USB." : editing == HIGH_UP ? "Then the pressure reads like in the weather report. A map app knows it." : editing == FROM_CASE ? "It learns how much warmer the case is. Wait until the T-Embed was on for half an hour." : "Put a good thermometer next to the sensor and wait a while.";
+    const char* why = editing >= TOO_WARM ? "It beeps and says so. It stays awake for this, so keep it on USB." : editing == HIGH_UP ? "Then the pressure reads like in the weather report. A map app knows it." : editing == FROM_CASE ? "It learns how much warmer the case is. Wait until it was on for 30 minutes." : "Put a good thermometer next to the sensor and wait a while.";
     ui::text(g, Q[editing], SCREEN_W / 2, 30, col::text, 2, ui::C);
     const String s = String(editV, inDegrees(editing) ? 1 : 0), u = editing == HIGH_UP ? metric ? "m" : "ft" : !inDegrees(editing) ? "%" : metric ? "C" : "F";
     g.setTextFont(6);
@@ -1214,7 +1219,7 @@ struct RoomApp : App {
 
   void draw(TFT_eSprite& g) override {
     static const char* const T[] = {"Room", "Room history", "Day by day", "", "", "What stands out", "Comfort", "Weather outlook", "Height", "Sensors plugged in", "", "Adjust", "Adjust", "Start again"};
-    ui::header(g, page == DAYS || page == USUAL || page == YEAR ? nameOf(what) : page == NEWS ? newsWeek ? "The last 7 days" : "The last 24 hours" : T[page], color);
+    ui::header(g, page == DAYS || page == USUAL ? String(nameOf(what)) + ", " + unit(what) : page == YEAR ? nameOf(what) : page == NEWS ? newsWeek ? "The last 7 days" : "The last 24 hours" : T[page], color);
     if (!L()) { ui::message(g, "Not enough memory", "Try Settings, Restart.", col::bad); ui::footer(g, "", ""); return; }
     const char* units = metric ? "Show F" : "Show C";
     switch (page) {
@@ -1226,8 +1231,8 @@ struct RoomApp : App {
         ui::footer(g, "Pages", spanName((span + 1) % 4), "Back", k > 1 ? "Next one" : "");
         break;
       }
-      case DAYS: daysDraw(g); ui::footer(g, "Pages", units, "Back", "Next one"); break;
-      case USUAL: usualDraw(g); ui::footer(g, "Pages", units, "Back", "Next one"); break;
+      case DAYS: daysDraw(g); ui::footer(g, "Pages", otherUnit(), "Back", "Next one"); break;
+      case USUAL: usualDraw(g); ui::footer(g, "Pages", otherUnit(), "Back", "Next one"); break;
       case YEAR: yearDraw(g); ui::footer(g, "Pages", yearName((yearSpan + 1) % 3), "Back", "Next one"); break;
       case NEWS: newsDraw(g); ui::footer(g, "Pages", newsWeek ? "24 hours" : "7 days", "Back", "Adjust"); break;
       case COMFORT: comfortDraw(g); ui::footer(g, "Pages", units, "Back", "Adjust"); break;

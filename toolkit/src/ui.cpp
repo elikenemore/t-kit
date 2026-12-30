@@ -99,6 +99,12 @@ int text(TFT_eSprite& g, const String& s, int x, int y, uint16_t color, int size
   return w;
 }
 
+bool hours24 = false;
+String clockText(int h, int m, bool half) {
+  char b[12];
+  snprintf(b, sizeof b, "%d:%02d%s", hours24 ? h : h % 12 ? h % 12 : 12, m, hours24 || !half ? "" : h < 12 ? " AM" : " PM");
+  return b;
+}
 void header(TFT_eSprite& g, const String& title, uint16_t accent) {
   g.fillRect(0, 0, SCREEN_W, HEAD, col::panel);
   g.fillRect(0, HEAD - 2, SCREEN_W, 2, accent);
@@ -116,10 +122,7 @@ void header(TFT_eSprite& g, const String& title, uint16_t accent) {
     time_t now = time(nullptr);
     struct tm t;
     localtime_r(&now, &t);
-    char b[12];
-    int h = t.tm_hour % 12;
-    snprintf(b, sizeof b, "%d:%02d", h ? h : 12, t.tm_min);
-    right -= text(g, b, right, 3, col::text, 1, R) + 8;
+    right -= text(g, clockText(t.tm_hour, t.tm_min, false), right, 3, col::text, 1, R) + 8;
   }
   if (guests) {  // two people, and how many phones are on
     int n = guest::on() ? guest::phones() : extender::count();

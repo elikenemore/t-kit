@@ -347,7 +347,7 @@ struct LightApp : App {
   void drawMood(TFT_eSprite& g) {
     if (hidden) { g.fillSprite(TFT_BLACK); return; }
     float t = millis() % 3600000 / 1000.0f, f = demo ? 1 : fade();
-    for (int y = 0; y < SCREEN_H; y += 5) g.fillRect(0, y, SCREEN_W, 5, to565(dimmed(moodAt(t / 40 + y / 340.0f), f * 0.75f)));
+    for (int y = 0; y < SCREEN_H; y += 5) g.fillRect(0, y, SCREEN_W, 5, to565(dimmed(moodAt(t / 40 + y / 340.0f), f * 0.5f)));
     ui::text(g, MOODS[mood].name, 14, 12, col::text, 3);
     ui::text(g, endsAt ? "fades out in" : "stays on", SCREEN_W / 2, 56, col::text, 1, ui::C);
     if (endsAt) {

@@ -188,7 +188,7 @@ struct BatteryApp : App {
   }
   static const char* healthWord(int h) { return h >= 90 ? "Like new" : h >= 80 ? "Good" : h >= 60 ? "Getting old" : "Worn out"; }
   int health() const { return p().designMah ? min(100, p().fullMah * 100 / p().designMah) : 0; }
-  static const char* heatWord(float t) { return t < 5 ? "cold" : t < 40 ? "comfortable" : t < 50 ? "warm" : "too hot, let it cool"; }
+  static const char* heatWord(float t) { return t < 5 ? "cold" : t < 40 ? "comfortable" : t < 50 ? "warm" : "too hot"; }
   static uint16_t tint(int pct) { return pct > 30 ? col::good : pct > 12 ? col::warn : col::bad; }
 
   // ---------------------------------------------------------------- drawing
@@ -208,7 +208,8 @@ struct BatteryApp : App {
       g.drawFastHLine(x + fw - 4, y + 6 + j, 10 + lroundf(2.5f * sinf(j / 8.0f + millis() % 3600000 / 450.0f)), dark);
     if (p().charging && fw < full - 8) for (int k = 0; k < 3; k++) {  // arrows run towards full
       int a = x + 12 + fw + (int)(millis() / 25 + k * 14) % 42;
-      if (a < x + w - 14) { g.drawWideLine(a, y + 23, a + 6, y + 30, 2, dark); g.drawWideLine(a + 6, y + 30, a, y + 37, 2, dark); }
+      if (a < x + w - 14 && (a > x + w / 2 + 27 || a + 6 < x + w / 2 - 27)) {  // not through the number
+        g.drawWideLine(a, y + 23, a + 6, y + 30, 2, dark); g.drawWideLine(a + 6, y + 30, a, y + 37, 2, dark); }
     }
     ui::text(g, String(pct) + "%", x + w / 2, y + 19, TFT_WHITE, 3, ui::C);
 
@@ -299,7 +300,7 @@ struct BatteryApp : App {
     g.fillSmoothCircle(x + constrain((int)((t + 5) / 65 * tw), 3, tw - 3), ty + 2, 5, col::text, col::bg);
     g.fillSmoothCircle(x + constrain((int)((t + 5) / 65 * tw), 3, tw - 3), ty + 2, 3, tc, col::text);
     ui::text(g, String(lroundf(t)) + " C, " + String(lroundf(t * 1.8f + 32)) + " F: " + heatWord(t), x, 107, col::text);
-    ui::text(g, String(p().mv / 1000.0f, 2) + " volts" + (p().usb ? ", USB gives " + String(p().vbusMv / 1000.0f, 1) : String()), x, 124, col::dim);
+    ui::text(g, String(p().mv / 1000.0f, 2) + " V" + (p().usb ? ", USB gives " + String(p().vbusMv / 1000.0f, 1) + " V" : String()), x, 124, col::dim);
     ui::footer(g, "Pages", "Sleep, off");
   }
   void draw(TFT_eSprite& g) override {

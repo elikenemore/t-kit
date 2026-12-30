@@ -63,9 +63,7 @@ void timeAxis(TFT_eSprite& g, int x, int y, int w, int minutes) {
       time_t t = time(nullptr) - ago * 60;
       struct tm m;
       localtime_r(&t, &m);
-      char b[8];
-      snprintf(b, sizeof b, "%d:%02d", m.tm_hour % 12 ? m.tm_hour % 12 : 12, m.tm_min);
-      s = days ? DAY[m.tm_wday] : b;
+      s = days ? String(DAY[m.tm_wday]) : clockText(m.tm_hour, m.tm_min, minutes >= 720);  // over half a day the same time comes twice
     } else if (ago) s = days ? "-" + String(ago / 1440.0f, ago % 1440 ? 1 : 0) + " d" : ago < 60 ? "-" + String(ago) + " min" : "-" + String(ago / 60.0f, ago % 60 ? 1 : 0) + " h";
     text(g, s, x + w * k / 4, y, col::dim, 0, k == 4 ? R : k ? C : L);
   }
@@ -145,7 +143,7 @@ void gauge(TFT_eSprite& g, int cx, int cy, int r, int th, float v, uint16_t colo
     float p = (45 + 270 * constrain(peak, 0.0f, 1.0f)) * DEG_TO_RAD;
     g.drawWideLine(cx - sinf(p) * (r - th), cy + cosf(p) * (r - th), cx - sinf(p) * r, cy + cosf(p) * r, 2, col::warn);
   }
-  bool huge = r > 45;
+  bool huge = r > 45 && textW(g, big, 4) <= 1.7f * (r - th);
   text(g, big, cx, cy - (huge ? 24 : 13), col::text, huge ? 4 : 3, C);
   text(g, unit, cx, cy + (huge ? 28 : 11), col::dim, 1, C);
 }

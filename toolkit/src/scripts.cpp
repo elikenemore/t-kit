@@ -45,7 +45,7 @@ bool fromLua(lua_State* L, int i, JsonVariant out, int depth = 0) {
     case LUA_TTABLE: break;
     default: return false;
   }
-  if (depth > 12 || !lua_checkstack(L, 4)) return false;
+  if (depth > 7 || !lua_checkstack(L, 4)) return false;  // reading it back stops at ten levels, and the file and the answers add some
   int n = lua_rawlen(L, i);
   lua_pushnil(L);
   bool empty = !lua_next(L, i);
@@ -149,7 +149,7 @@ struct ScriptApp : App {
   static void hook(lua_State* L, lua_Debug*) {
     if ((int32_t)(millis() - of(L).deadline) <= 0) return;
     lua_sethook(L, hook, LUA_MASKCOUNT, 1);  // from now on every step fails, so pcall() cannot swallow this one
-    luaL_error(L, "this took too long. Do a little on every loop() instead of waiting");
+    luaL_error(L, "This took too long. Do a little on every loop() instead of waiting");
   }
   static ScriptApp& of(lua_State* L) { return **(ScriptApp**)lua_getextraspace(L); }
   static int trace(lua_State* L) {

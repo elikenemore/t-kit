@@ -93,6 +93,8 @@ int textW(TFT_eSprite& g, const String& s, int size = 1);
 String fit(TFT_eSprite& g, const String& s, int maxW, int size = 1);  // cut with ".." to fit
 String ascii(const String& s, bool lines = false);  // what the fonts can draw: letters without their dots, '?' for the rest. lines: keep \n
 void header(TFT_eSprite& g, const String& title, uint16_t accent);    // title, clock, battery
+extern bool hours24;  // as chosen in the Clock app
+String clockText(int h, int m, bool half = true);  // 7:05 PM or 19:05. half: with AM or PM
 void footer(TFT_eSprite& g, const String& turn, const String& click, const String& back = "Back", const String& hold = "");  // "" hides one
 void bar(TFT_eSprite& g, int x, int y, int w, int h, float v01, uint16_t color);
 void card(TFT_eSprite& g, int x, int y, int w, int h, const String& label, const String& value, uint16_t color = col::text);

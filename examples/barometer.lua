@@ -98,7 +98,7 @@ function draw()
   screen.text(us and "inHg" or "hPa", x + w + 7, 38, "dim")
   local d = was and p - was or 0
   local moved = us and math.abs(d) / 33.8639 or math.abs(d)
-  if not was then screen.text("Click to set the needle", x, 62, "dim")
+  if not was then screen.text("Press to set the needle", x, 62, "dim")
   elseif math.abs(d) < 0.3 then screen.text("Same as when you set it", x, 62, "dim")
   else screen.text((d > 0 and "Up " or "Down ") .. string.format(us and "%.2f" or "%.1f", moved) .. " since you set it", x, 62, d > 0 and "good" or "warn") end
   screen.text(now.outlook or "It needs three hours", x, 82, "accent")
