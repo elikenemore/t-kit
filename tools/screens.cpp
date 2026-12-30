@@ -1506,7 +1506,23 @@ static void todayTests() {
   save("real_today_listen");
   pass(back, 50);
 
-  // how much work. The first number is the slowest round of the main loop while it opens
+  {  // the sun and the moon of a day: it is full on January 22, 2027 at 6:17 AM in Kansas City
+    const time_t here = wall;
+    digest::Clock c;
+    bool right = true;
+    for (int day = 1; day <= 31; day++) for (int hour : {0, 5, 7, 12, 23}) {
+      tm d = {};
+      d.tm_year = 127, d.tm_mday = day, d.tm_hour = hour, d.tm_min = 30, d.tm_isdst = -1;
+      wall = mktime(&d) - ms / 1000;
+      clockToday(c);
+      right &= !!c.fullMoon == (day == 22) && !!c.newMoon == (day == 7) && c.sun > time(nullptr) && c.sun - time(nullptr) < 15 * 3600 && c.rises == (hour < 7 || hour == 23 || (hour == 7 && c.sun - time(nullptr) < 3600)) && *c.longer;
+    }
+    check(right, "the next sunrise or sunset, and the two days with a full and a new moon");
+    wall = here;
+    clockToday(c);
+  }
+
+  // how much work, in microseconds on this computer
   auto took = [&](const std::function<void()>& f) {
     double best = 1e9;
     for (int i = 0; i < 9; i++) { timespec a, b; clock_gettime(CLOCK_MONOTONIC, &a); f(); clock_gettime(CLOCK_MONOTONIC, &b); best = std::min(best, (b.tv_sec - a.tv_sec) * 1e6 + (b.tv_nsec - a.tv_nsec) / 1e3); }
