@@ -3,6 +3,7 @@
 **Tools > Room** shows what the air around you is like. The T-Embed has no thermometer for the room and no barometer inside, so plug in a small sensor board. Without one, Room still shows and records how warm it is inside the case.
 
 <img src="room/now.png" width="420" alt="Temperature, humidity, CO2, pressure and light on one page"> <img src="room/history.png" width="420" alt="Temperature over 24 hours">
+<img src="room/days.png" width="420" alt="The lowest and highest of each day"> <img src="room/height.png" width="420" alt="Floors climbed">
 <img src="room/comfort.png" width="420" alt="The comfort map"> <img src="room/outlook.png" width="420" alt="Weather outlook from the air pressure">
 
 <sub>These pictures were drawn on a PC by the firmware's own drawing code (`tools/screens.sh`). The readings are invented.</sub>
@@ -31,6 +32,7 @@ When two sensors measure the same thing, the more exact one is shown.
 |---|---|
 | **Now** | Everything at once, with the last three hours in small |
 | **History** | One hour to seven days. Hold the knob for the next value. A dotted line means that it was asleep or off |
+| **Day by day** | The lowest and highest of each of the last seven days. The white dot is now |
 | **Comfort** | Where you are between too cold, too hot, too dry and too damp, and where you came from in the last six hours |
 | **Weather outlook** | What the air pressure of the last three hours usually means. A hint, not a forecast |
 | **Height** | Press where you start, then climb: feet or metres, and floors |
@@ -77,6 +79,7 @@ room stream 5
 ```
 
 - `history <temp|humidity|pressure|co2|light|inside> <hours>`: oldest first, the last one is now. Above 24 hours there is one value every 15 minutes.
+- `days <what>` has the lowest, highest and mean of each of the last seven days, today first.
 - `stream <seconds>` sends an event that often until `room stream off`.
 - `warn <warm|cold|damp> <C, or %, or off>` sets a warning. It arrives as `!{"event":"room","warning":"temp", ...}`.
 - `sensors` lists the boards with their addresses and uncorrected readings.

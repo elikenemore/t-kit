@@ -183,10 +183,10 @@ using Week = Track<672, 900>;  // 7 days, every 15 minutes
 
 struct Range { float lo = NAN, hi = NAN, mean = NAN; int loAge = 0, hiAge = 0, n = 0; };
 template <class T>
-Range range(const T& t, Ch c, int slots) {
+Range range(const T& t, Ch c, int slots, int from = 0) {  // from: so many steps ago, 0 = now
   Range r;
   double sum = 0;
-  for (int a = 0; a < slots && a < T::N; a++) {
+  for (int a = from; a < slots && a < T::N; a++) {
     float x = t.at(c, a);
     if (isnan(x)) continue;
     if (isnan(r.lo) || x < r.lo) r.lo = x, r.loAge = a;
@@ -196,6 +196,12 @@ Range range(const T& t, Ch c, int slots) {
   }
   if (r.n) r.mean = sum / r.n;
   return r;
+}
+
+// The steps that belong to the day k days ago, when today is this many seconds old. from up to, not including, to
+inline void dayOf(int k, int todayS, int step, int& from, int& to) {
+  from = k ? (todayS + (k - 1) * 86400) / step + 1 : 0;
+  to = (todayS + k * 86400) / step + 1;
 }
 
 // How fast it changes, per hour: the straight line that fits best. NAN when less than a third of the time is known

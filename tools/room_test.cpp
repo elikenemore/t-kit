@@ -174,6 +174,18 @@ int main() {
     d.openGap(0, 100000); check(range(d, TEMP, 720).n == 0, "even longer than a day");
     d.shift(5000000); check(isnan(d.at(TEMP, 0)), "off for a year"); }
 
+  { bool good = true;  // every step of a week belongs to exactly one day
+    for (int today : {0, 1, 899, 900, 30000, 86399}) {
+      int next = 0;
+      for (int k = 0; k < 7; k++) {
+        int from, to;
+        dayOf(k, today, 900, from, to);
+        good &= from == next && to > from && (k == 0 || to - from == 96);
+        next = to;
+      }
+    }
+    check(good, "days fit together without a gap"); }
+
   puts("-- weather");
   auto pressure = [](std::function<float(float)> f, int slots) { static Day d; d.clear(0); for (int a = 0; a < slots; a++) d.v[PRESS][Day::N - 1 - a] = pack(PRESS, f(a / 30.0f)); return weather(d); };
   { Weather w = pressure([](float h) { return 990 + h * 1.2f; }, 200); check(near(w.change, -3.6, 0.05) && !w.moved, "falling 3.6 in three hours");

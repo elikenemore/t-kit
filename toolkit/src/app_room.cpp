@@ -50,7 +50,7 @@ constexpr uint16_t WATER = rgb(96, 165, 250), SKY = rgb(167, 139, 250), LEAF = r
 
 struct RoomApp : App {
   RoomApp() : App("room", "Room", "Temperature, air and pressure here", Icon::Home, WARM), chips(wire) {}
-  enum Page : uint8_t { NOW, GRAPH, COMFORT, OUTLOOK, HEIGHT, PLUGS, PAGES, OPTIONS, EDIT, WIPE } page = NOW;
+  enum Page : uint8_t { NOW, GRAPH, DAYS, COMFORT, OUTLOOK, HEIGHT, PLUGS, PAGES, OPTIONS, EDIT, WIPE } page = NOW;
   enum Opt : uint8_t { UNITS, TEMP_FIX, HUMID_FIX, HIGH_UP, FROM_CASE, NUDGE, CLEAR, TOO_WARM, TOO_COLD, TOO_DAMP };
 
   I2c wire;
@@ -370,11 +370,11 @@ struct RoomApp : App {
       if (in.turn) turnPage(in.turn);
       if (!can(page)) page = NOW;  // the sensor was unplugged
       if (in.hold) {
-        if (page == GRAPH) { nextChannel(); sfx::tick(); }
+        if (page == GRAPH || page == DAYS) { nextChannel(); sfx::tick(); }
         else { openOptions(); sfx::tick(); }
       }
       if (in.click) switch (page) {
-        case NOW: case COMFORT: metric = !metric; shown = NAN; saveOptions(); sfx::tick(); break;
+        case NOW: case DAYS: case COMFORT: metric = !metric; shown = NAN; saveOptions(); sfx::tick(); break;
         case GRAPH: span = (span + 1) % 4; sfx::tick(); break;
         case HEIGHT: zero = quick.v; lift = 0; steps.clear(); sfx::ok(); break;
         case PLUGS: openOptions(); sfx::tick(); break;
@@ -630,6 +630,42 @@ struct RoomApp : App {
     }
   }
 
+  void daysDraw(TFT_eSprite& g) {  // one row for each day: the lowest, the highest and where they lie between those of the week
+    if (!has(what)) nextChannel();
+    const Week& t = L()->week;
+    int today = 86399;
+    struct tm m = {};
+    const bool clock = net::timeValid();
+    if (clock) { const time_t now = time(nullptr); localtime_r(&now, &m); today = m.tm_hour * 3600 + m.tm_min * 60 + m.tm_sec; }
+    const Range all = range(t, what, Week::N);
+    static const char* const DAY[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+    static const float LEAST[] = {1, 4, 1, 100, 50, 1};
+    const float least = max(all.hi - all.lo, LEAST[what]);
+    const int x = 100, w = 154;
+    auto at = [&](float v) { return x + (int)((w - 6) * (v - all.lo) / least); };
+    const int decimals = what == PRESS ? digits(PRESS) : 0;
+    auto brief = [&](float v) { return what == LIGHT && v >= 10000 ? String(v / 1000, 0) + "k" : String(conv(what, v), decimals); };
+    for (int k = 0; k < 7; k++) {
+      const int y = 28 + k * 16;
+      int from, to;
+      dayOf(k, today, Week::S, from, to);
+      const Range r = range(t, what, to, from);
+      const String name = k == 0 ? clock ? String("Today") : String("24 h") : clock ? String(DAY[(m.tm_wday + 7 - k) % 7]) : "-" + String(k) + " d";
+      ui::text(g, name, 10, y, k ? col::dim : col::text);
+      g.fillRoundRect(x, y + 5, w, 6, 3, col::panel);
+      if (!r.n) { ui::text(g, "not measured", x + w / 2, y + 4, col::line, 0, ui::C); continue; }
+      ui::text(g, brief(r.lo), x - 7, y, col::dim, 1, ui::R);
+      ui::text(g, brief(r.hi), x + w + 7, y, col::text);
+      const int a = at(r.lo), b = at(r.hi) + 6;
+      for (int q = a; q < b; q++) {
+        const float v = all.lo + least * (q - x) / (w - 6);
+        const int edge = q == a || q == b - 1 ? 1 : 0;
+        g.drawFastVLine(q, y + 5 + edge, 6 - 2 * edge, what == TEMP || what == INSIDE ? tempColor(v) : what == CO2 ? freshness(v).mood == BAD ? col::bad : freshness(v).mood == NOTE ? col::warn : LEAF : colorOf(what));
+      }
+      if (!k) { const int q = constrain(at(val[what]) + 3, x + 3, x + w - 3); g.fillSmoothCircle(q, y + 7, 4, col::bg); g.fillSmoothCircle(q, y + 7, 3, col::text); }
+    }
+  }
+
   void comfortDraw(TFT_eSprite& g) {
     // Every temperature with every humidity: green is where people feel well
     constexpr int X = 30, Y = 30, W = 152, H = 96, CELL = 4;
@@ -813,8 +849,8 @@ struct RoomApp : App {
   }
 
   void draw(TFT_eSprite& g) override {
-    static const char* const T[] = {"Room", "Room history", "Comfort", "Weather outlook", "Height", "Sensors plugged in", "", "Adjust", "Adjust", "Start again"};
-    ui::header(g, T[page], color);
+    static const char* const T[] = {"Room", "Room history", "Day by day", "Comfort", "Weather outlook", "Height", "Sensors plugged in", "", "Adjust", "Adjust", "Start again"};
+    ui::header(g, page == DAYS ? nameOf(what) : T[page], color);
     if (!L()) { ui::message(g, "Not enough memory", "Try Settings, Restart.", col::bad); ui::footer(g, "", ""); return; }
     const char* units = metric ? "Show F" : "Show C";
     switch (page) {
@@ -826,6 +862,7 @@ struct RoomApp : App {
         ui::footer(g, "Pages", spanName((span + 1) % 4), "Back", k > 1 ? "Next one" : "");
         break;
       }
+      case DAYS: daysDraw(g); ui::footer(g, "Pages", units, "Back", "Next one"); break;
       case COMFORT: comfortDraw(g); ui::footer(g, "Pages", units, "Back", "Adjust"); break;
       case OUTLOOK: outlookDraw(g); ui::footer(g, "Pages", "", "Back", "Adjust"); break;
       case HEIGHT: heightDraw(g); ui::footer(g, "Pages", "Zero here", "Back", "Adjust"); break;
@@ -840,7 +877,7 @@ struct RoomApp : App {
 
   // ---------------------------------------------------------------- commands
   const char* help() override {
-    return "now | history <temp|humidity|pressure|co2|light|inside> <hours, 1 to 168> | sensors | units <c|f> | correct <temp|humidity> <real value now, in C or %, or off> | height <metres above the sea|off> | warn <warm|cold|damp> <C, or %, or off> | zero | stream <seconds|off> | page <1-6> | clear yes";
+    return "now | history <temp|humidity|pressure|co2|light|inside> <hours, 1 to 168> | sensors | units <c|f> | correct <temp|humidity> <real value now, in C or %, or off> | height <metres above the sea|off> | warn <warm|cold|damp> <C, or %, or off> | zero | stream <seconds|off> | days <what> | page <1-7> | clear yes";
   }
   static void put(JsonDocument& d, const char* k, float v, int digits) { if (!isnan(v)) d[k] = serialized(String(v, digits)); }
   void nowJson(JsonDocument& d) {  // always in C, %, hPa, ppm and lux. What nobody measures is left out
@@ -901,6 +938,27 @@ struct RoomApp : App {
         const float x = wide ? log->week.at((Ch)c, i) : log->day.at((Ch)c, i);
         if (isnan(x)) v.add(nullptr); else v.add(serialized(String(x, c == PRESS ? 2 : c == CO2 || c == LIGHT ? 0 : 1)));
       }
+    } else if (verb == "days") {
+      int c = 0;
+      while (c < CHANNELS && args != idOf((Ch)c)) c++;
+      if (c == CHANNELS) { cmd::error("days <temp|humidity|pressure|co2|light|inside>"); return true; }
+      int today = 86399;
+      if (net::timeValid()) { const time_t t = time(nullptr); struct tm m; localtime_r(&t, &m); today = m.tm_hour * 3600 + m.tm_min * 60 + m.tm_sec; }
+      d["what"] = idOf((Ch)c);
+      JsonArray l = d["days"].to<JsonArray>();  // today first. Without the time: the last 24 hours, the 24 before ...
+      for (int k = 0; k < 7; k++) {
+        int from, to;
+        dayOf(k, today, Week::S, from, to);
+        const Range r = range(log->week, (Ch)c, to, from);
+        JsonObject o = l.add<JsonObject>();
+        o["daysAgo"] = k;
+        if (!r.n) continue;
+        const int dg = c == PRESS ? 2 : c == CO2 || c == LIGHT ? 0 : 1;
+        o["low"] = serialized(String(r.lo, dg));
+        o["high"] = serialized(String(r.hi, dg));
+        o["mean"] = serialized(String(r.mean, dg));
+        o["hours"] = serialized(String(r.n / 4.0f, 1));
+      }
     } else if (verb == "sensors") {
       JsonArray l = d["sensors"].to<JsonArray>();
       for (auto& c : chips.chip) {
@@ -959,7 +1017,7 @@ struct RoomApp : App {
       d["every"] = stream;
     } else if (verb == "page") {
       const int n = args.toInt();
-      if (n < 1 || n > PAGES) { cmd::error("page 1 now, 2 history, 3 comfort, 4 outlook, 5 height, 6 sensors"); return true; }
+      if (n < 1 || n > PAGES) { cmd::error("page 1 now, 2 history, 3 days, 4 comfort, 5 outlook, 6 height, 7 sensors"); return true; }
       if (!isOpen(this)) { cmd::error("open room first"); return true; }
       if (!can((Page)(n - 1))) { cmd::error("no sensor for that page is plugged in"); return true; }
       page = (Page)(n - 1);
@@ -976,7 +1034,7 @@ struct RoomApp : App {
   // ---------------------------------------------------------------- invented data for pictures. The real history goes on afterwards
   struct Kept { float val[CHANNELS], shown, zero, lift, metres, humidFix, tempFix; bool metric, guess; Ch what; int span; } kept;
   bool demoPage(int n) {
-    constexpr int MAX = 14;
+    constexpr int MAX = 15;
     if (n < 1 || n > MAX) { cmd::error("demo 1 to " + String(MAX)); return true; }
     if (demo) endDemo();
     fakeLog = (Log*)heap_caps_malloc(sizeof(Log), MALLOC_CAP_SPIRAM);
@@ -995,7 +1053,7 @@ struct RoomApp : App {
     const bool alone = !addOn();
     auto at = [&](float ago, float* x) {  // hours ago. A flat with a heater, two people and a front coming in
       const float hour = fmodf(19.5f - ago + 240, 24), sun = max(0.0f, sinf((hour - 7) / 10 * PI)) * (hour > 7 && hour < 17), home = hour > 17 || hour < 8 ? 1 : 0.25f;
-      x[TEMP] = 20.4f + 1.9f * sinf((hour - 10) / 24 * TWO_PI) + 0.6f * sun + 0.12f * sinf(ago * 9);
+      x[TEMP] = 20.4f + 1.9f * sinf((hour - 10) / 24 * TWO_PI) + 0.6f * sun + 0.12f * sinf(ago * 9) + 1.7f * sinf(ago / 26) * (1 + ago / 200);
       x[HUMID] = 43 + 5 * home - 4 * sun + 2.2f * sinf(ago * 0.7f) + 0.5f * sinf(ago * 11);
       x[PRESS] = 981.2f + (ago < 9 ? ago * 0.62f : 5.6f + 1.5f * sinf((ago - 9) / 11)) + 0.05f * sinf(ago * 17);
       x[CO2] = 520 + 620 * home * (0.6f + 0.4f * sinf(ago * 1.9f)) - (hour > 18.6f ? 200 : 0);
@@ -1021,7 +1079,7 @@ struct RoomApp : App {
     span = n == 4 ? 3 : 2;
     steps.clear();
     lift = zero = NAN;
-    static const Page P[] = {NOW, NOW, GRAPH, GRAPH, COMFORT, OUTLOOK, HEIGHT, PLUGS, PLUGS, OPTIONS, EDIT, NOW, OUTLOOK, EDIT};
+    static const Page P[] = {NOW, NOW, GRAPH, GRAPH, COMFORT, OUTLOOK, HEIGHT, PLUGS, PLUGS, OPTIONS, EDIT, NOW, OUTLOOK, EDIT, DAYS};
     page = P[n - 1];
     if (page == HEIGHT) {
       for (int i = 0; i < 150; i++) steps.push(i < 40 ? 0.1f * sinf(i) : i < 62 ? (i - 40) * 0.14f : i < 95 ? 3.05f + 0.1f * sinf(i) : i < 118 ? 3 + (i - 95) * 0.14f : 6.1f + 0.1f * sinf(i));

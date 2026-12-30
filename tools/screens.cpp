@@ -199,7 +199,7 @@ int main(int argc, char** argv) {
   check(!system((std::string(argv[0]) + " later").c_str()), "a new start reads it");
   printf("the file has %d bytes\n", (int)disk["/room.bin"].size());
   check(!room->command("bad", ""), "an unknown command is not answered");
-  for (const char* c : {"history", "history x 3", "history temp 900", "correct temp 20", "correct temp", "height 99999", "page 5", "page 99", "zero", "clear"}) {
+  for (const char* c : {"history", "history x 3", "history temp 900", "correct temp 20", "correct temp", "height 99999", "page 6", "page 99", "zero", "clear", "days", "days x"}) {
     const std::string s = c;
     const size_t sp = s.find(' ');
     answer.clear();
@@ -242,7 +242,7 @@ int main(int argc, char** argv) {
     else if (r < 60) in.click = true;
     else if (r < 70) in.hold = true;
     else if (r < 74) in.back = true;
-    if (rand() % 400 == 0) room->command("demo", String(1 + rand() % 14));
+    if (rand() % 400 == 0) room->command("demo", String(1 + rand() % 15));
     if (rand() % 700 == 0) plugged = !plugged;
     if (rand() % 900 == 0) power.ok = !power.ok;
     if (rand() % 900 == 0) power.usb = power.charging = !power.usb;
