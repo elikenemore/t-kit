@@ -1215,7 +1215,7 @@ const list = (...a) => a.filter(x => x != null && x !== '' && x !== false).join(
 const SAY = { // event → [icon, title, details], or nothing if it is not worth a line
   ir: e => e.timer ? ['clock', `Timer: ${e.button}`, e.remote] : e.listen ? null : ['ir', e.what || 'Remote button', list(e.detail, e.type && `${e.type} ${e.value || ''}`)],
   rf: e => e.what === 'press' ? ['radio', e.model || (e.use ? `Remote, ${e.use}` : 'Radio remote'), list(`${e.mhz} MHz`, e.dbm && `${e.dbm} dBm`, e.code && `code: ${e.code}`, e.text)] : e.what === 'check' ? ['key', 'Checked the code: ' + e.result, `${e.mhz} MHz`] : null,
-  sensors: e => ['sensor', e.what === 'alarm' ? e.text : e.sensor?.name || e.sensor?.model || 'Sensor', e.sensor && list(...reading(e.sensor, R.sensors?.units || 'F'))],
+  sensors: e => ['sensor', e.what === 'alarm' ? e.text : e.sensor?.name || e.sensor?.model || 'Sensor', e.sensor && list(...reading(e.sensor, e.units ? e : R.sensors))],
   nfc: e => ['nfc', e.records?.[0]?.text || e.kind || 'Tag', list(e.kind, e.size)],
   nfcwrite: e => ['nfc', e.ok ? 'Tag written' : 'Tag not written', e.result],
   radio: e => e.title ? ['music', e.title, e.station] : null,
@@ -1283,16 +1283,19 @@ function part(id, html) { // only what changed is drawn again, and never under a
   el.innerHTML = html
 }
 const degrees = (s, u) => s[u === 'F' ? 'tempF' : 'tempC']
-function reading(s, u) { // the one value that matters most, and the rest in words
-  const v = []
-  if (s.tirePsi != null) v.push(s.tirePsi + ' psi')
+function reading(s, prefs = {}) { // the one value that matters most, and the rest in words
+  const v = [], u = prefs.units || 'F'
+  const mph = prefs.windUnit ? prefs.windUnit === 'mph' : u === 'F'
+  const inches = prefs.rainUnit ? prefs.rainUnit === 'in' : u === 'F'
+  if (s.tireBar != null) v.push(s.tireBar + ' bar')
+  else if (s.tirePsi != null) v.push(s.tirePsi + ' psi')
   if (degrees(s, u) != null) v.push(Math.round(degrees(s, u) * 10) / 10 + ' °' + u)
   if (s.open != null) v.push(s.open ? 'Open' : 'Closed')
   if (s.active != null) v.push(s.active ? 'Active' : 'Quiet')
   if (s.humidity != null) v.push(s.humidity + ' % humidity')
-  if (s.windKmh != null) v.push(u === 'F' ? Math.round(s.windKmh / 1.609) + ' mph wind' : Math.round(s.windKmh) + ' km/h wind')
-  if (s.rainMm != null) v.push(u === 'F' ? Math.round(s.rainMm / .254) / 100 + ' in rain' : s.rainMm + ' mm rain')
-  if (s.hPa != null) v.push(Math.round(s.hPa) + ' hPa')
+  if (s.windKmh != null) v.push(mph ? Math.round(s.windKmh / 1.609344) + ' mph wind' : Math.round(s.windKmh) + ' km/h wind')
+  if (s.rainMm != null) v.push(inches ? Math.round(s.rainMm / .254) / 100 + ' in rain' : s.rainMm + ' mm rain')
+  if (s.hPa != null) v.push(prefs.pressureUnit === 'psi' ? (s.hPa / 33.8639).toFixed(2) + ' inHg' : Math.round(s.hPa) + ' hPa')
   if (s.lowBattery) v.push('battery low')
   return v
 }
@@ -1306,7 +1309,7 @@ function drawRemotes(k) {
     const on = ['connecting', 'buffering', 'playing', 'retrying'].includes(ra?.state)
     part('music', !info?.wifi || !ra?.state ? '' : `<h2>Music</h2><div class="list"><div>${icon('music')}<span class="grow">${esc(ra.title || ra.station || 'Internet radio')}<small>${esc(ra.error || (on ? (ra.state === 'playing' ? (ra.title ? ra.station : 'Playing') : 'Starting') : ra.kind || 'Off'))}</small></span><button class="round small" data-play="${on ? 'pause' : 'play'}" aria-label="${on ? 'Pause' : 'Play'}">${icon(on ? 'pause' : 'play')}</button></div><div>${icon('sound')}<input type="range" data-set="volume" min="0" max="10" value="${info.settings.volume}" aria-label="Volume"><output>${info.settings.volume}</output></div></div>${favs.length ? `<div class="chips">${favs.map(s => `<button data-station="${esc(s.name)}" class="${on && s.name === ra.station ? 'on' : ''}">${esc(s.name)}</button>`).join('')}</div>` : ''}`)
   }
-  if (!k || k === 'sensors') part('sensors', !sen.length ? '' : `<h2>Sensors nearby</h2><div class="list">${sen.map(s => { const [a, ...b] = reading(s, R.sensors.units); return `<div>${icon(s.kind === 'door' ? 'door' : s.kind === 'tire' ? 'car' : 'sensor')}<span class="grow">${esc(s.name || s.model)}<small>${esc([...b, passed(s.agoS)].filter(Boolean).join(', '))}</small></span><b>${esc(a || '')}</b></div>` }).join('')}</div>`)
+  if (!k || k === 'sensors') part('sensors', !sen.length ? '' : `<h2>Sensors nearby</h2><div class="list">${sen.map(s => { const [a, ...b] = reading(s, R.sensors); return `<div>${icon(s.kind === 'door' ? 'door' : s.kind === 'tire' ? 'car' : 'sensor')}<span class="grow">${esc(s.name || s.model)}<small>${esc([...b, passed(s.agoS)].filter(Boolean).join(', '))}</small></span><b>${esc(a || '')}</b></div>` }).join('')}</div>`)
   const some = ir.length || rf.length
   part('none', some || !R.rf ? '' : `<h2>Remotes</h2><p>Buttons you teach the T-Embed show up here, ready to tap.</p><div class="list" style="margin-top:12px"><button data-app="ir">${icon('ir')}<span class="grow">Set up a TV, air conditioner or infrared remote<small>In the app Infrared on the device</small></span></button><button data-app="rf">${icon('radio')}<span class="grow">Save a radio remote<small>In the app RF Scanner on the device</small></span></button></div>`)
 }
@@ -1390,7 +1393,7 @@ function irSheet(m) {
 }
 function acSheet(m) {
   const pick = (k, l) => `<div class="seg">${l.map(n => `<button data-${k}="${n.toLowerCase()}" class="${String(m[k]).toLowerCase() === n.toLowerCase() ? 'on' : ''}">${n}</button>`).join('')}</div>`
-  const s = openSheet(`<h2>${esc(m.name)}</h2><div class="list" style="margin-bottom:10px"><div><span class="grow">${m.on ? 'On' : 'Off'}</span><input type="checkbox" id="ac-on" ${m.on ? 'checked' : ''} aria-label="On"></div></div><div class="degrees"><button class="round" data-step="-1" aria-label="Cooler">−</button><b>${m.degrees}°</b><button class="round" data-step="1" aria-label="Warmer">+</button></div>${pick('mode', ['Auto', 'Cool', 'Heat', 'Dry', 'Fan'])}<p class="note" style="margin:4px 2px 6px">Fan</p>${pick('fan', ['Auto', 'Low', 'Medium', 'High'])}`)
+  const s = openSheet(`<h2>${esc(m.name)}</h2><div class="list" style="margin-bottom:10px"><div><span class="grow">${m.on ? 'On' : 'Off'}</span><input type="checkbox" id="ac-on" ${m.on ? 'checked' : ''} aria-label="On"></div></div><div class="degrees"><button class="round" data-step="-1" aria-label="Cooler">−</button><b>${m.degrees}°${esc(m.unit)}</b><button class="round" data-step="1" aria-label="Warmer">+</button></div>${pick('mode', ['Auto', 'Cool', 'Heat', 'Dry', 'Fan'])}<p class="note" style="margin:4px 2px 6px">Fan</p>${pick('fan', ['Auto', 'Low', 'Medium', 'High'])}`)
   const go = async a => { const r = await tell(`ir ac ${m.name} ${a}`); if (!r.error) Object.assign(m, r); if (sheet.open) acSheet(m); later('ir') }
   s.querySelector('#ac-on').onchange = e => go(e.target.checked ? 'on' : 'off')
   s.querySelector('.degrees').onclick = e => { const n = e.target.closest('button')?.dataset.step; if (n) go(m.degrees + +n) }

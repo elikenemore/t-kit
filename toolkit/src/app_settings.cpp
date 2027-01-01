@@ -17,8 +17,9 @@ constexpr int SLEEP_N = sizeof(SLEEPS);
 
 struct SettingsApp : App {
   SettingsApp() : App("settings", "Settings", "Screen, sound, time, about", Icon::Gear, rgb(148, 163, 184)) {}
-  enum Row { G_LOOK, BRIGHT, FLIP, LEDS, G_SOUND, VOLUME, CLICKS, G_TIME, ZONE, SYNC, SLEEP, G_DEVICE, WIFI, ABOUT, RESTART, OFF, RESET, ROWS };
-  enum Page { LIST, EDIT, ABOUT_PAGE, ASK } page = LIST;
+  enum Row { G_LOOK, BRIGHT, FLIP, LEDS, G_SOUND, VOLUME, CLICKS, G_TIME, ZONE, SYNC, SLEEP, G_DEVICE, UNITS, WIFI, ABOUT, RESTART, OFF, RESET, ROWS };
+  enum Page { LIST, EDIT, UNITS_PAGE, ABOUT_PAGE, ASK } page = LIST;
+  ui::List units;
   int sel = BRIGHT, ask = RESTART, choice = 0;
   float scroll = 0;
   Settings before, fake;  // fake: for demo pages
@@ -30,7 +31,7 @@ struct SettingsApp : App {
 
   static bool heading(int r) { return r == G_LOOK || r == G_SOUND || r == G_TIME || r == G_DEVICE; }
   static const char* label(int r) {
-    static const char* const L[] = {"SCREEN AND LIGHTS", "Screen brightness", "Turn the screen around", "Ring lights", "SOUND", "Volume", "Clicks when turning", "TIME AND SLEEP", "Time zone", "Set the clock from Wi-Fi", "Go to sleep after", "THIS DEVICE", "Wi-Fi", "About", "Restart", "Power off", "Start afresh"};
+    static const char* const L[] = {"SCREEN AND LIGHTS", "Screen brightness", "Turn the screen around", "Ring lights", "SOUND", "Volume", "Clicks when turning", "TIME AND SLEEP", "Time zone", "Set the clock from Wi-Fi", "Go to sleep after", "THIS DEVICE", "Units", "Wi-Fi", "About", "Restart", "Power off", "Start afresh"};
     return L[r];
   }
   int zone() const { for (int i = 0; i < ZONE_N; i++) if (S().tz == ZONES[i].tz) return i; return -1; }
@@ -96,6 +97,19 @@ struct SettingsApp : App {
     cmd::event(d);
   }
 
+  void unitRows() {
+    static const char* const names[] = {"Temperature", "Pressure", "Wind speed", "Rain"};
+    static const char* const metric[] = {"Celsius", "bar, hPa", "km/h", "mm"};
+    static const char* const us[] = {"Fahrenheit", "psi, inHg", "mph", "inches"};
+    int selected = units.sel;
+    units.clear();
+    for (int i = 0; i < Units::Count; i++) {
+      auto c = S().units.choice[i];
+      units.add(names[i], c == Units::App ? "By app" : c == Units::Metric ? metric[i] : us[i]);
+    }
+    units.sel = selected;
+  }
+
   void loop(const Input& in) override {
     syncLoop();
     if (demo && in.any()) { endDemo(); return; }
@@ -117,6 +131,18 @@ struct SettingsApp : App {
         else if (in.back) { undo(); sfx::tick(); }
         else if (sel == LEDS) { for (int i = 0; i < LED_COUNT; i++) leds::hsv(i, (millis() / 20 + i * 45) % 360, 200, 255); leds::show(); }
         break;
+      case UNITS_PAGE: {
+        if (in.back) { page = LIST; break; }
+        int i = units.handle(in);
+        if (i >= 0) {
+          auto& c = settings.units.choice[i];
+          c = c == Units::App ? Units::Metric : c == Units::Metric ? Units::US : Units::App;
+          saveSettings();
+          unitRows();
+          sfx::tick();
+        }
+        break;
+      }
       case ABOUT_PAGE: if (in.click || in.back) page = LIST; break;
       case ASK: {
         int n = ask == RESET ? 3 : 2;
@@ -133,6 +159,7 @@ struct SettingsApp : App {
       case FLIP: settings.flip = !settings.flip; saveSettings(); break;
       case CLICKS: settings.clicks = !settings.clicks; saveSettings(); break;
       case SYNC: sync(); break;
+      case UNITS: unitRows(); page = UNITS_PAGE; break;
       case WIFI: openApp("wifi"); break;
       case ABOUT: page = ABOUT_PAGE; used = LittleFS.usedBytes(); total = LittleFS.totalBytes(); break;
       case RESTART: case OFF: case RESET: page = ASK; ask = r; choice = 0; break;
@@ -142,7 +169,7 @@ struct SettingsApp : App {
   void sure(int c) {
     if (ask == RESTART) ESP.restart();
     if (ask == OFF) { if (power.usb) ui::toast("Unplug the USB cable first", col::warn, 2200); else powerOff(); }
-    if (ask == RESET) { reset(c == 2); page = LIST; sfx::ok(); ui::toast("Brightness, sound, lights and sleep are reset", col::good, 2200); }
+    if (ask == RESET) { reset(c == 2); page = LIST; sfx::ok(); ui::toast("Screen, sound, lights, sleep and units reset", col::good, 2200); }
   }
   static void reset(bool wifiToo) {  // saved cards, remotes and apps are files and stay
     Settings s;
@@ -200,7 +227,7 @@ struct SettingsApp : App {
     // rows that slide under the header and footer are covered again
     ui::header(g, title, color);
     g.fillRect(0, ui::BOTTOM + 1, SCREEN_W, SCREEN_H - ui::BOTTOM - 1, col::bg);
-    ui::footer(g, "Choose", sel == FLIP || sel == CLICKS ? "On or off" : sel == SYNC ? "Do it" : sel == WIFI || sel == ABOUT ? "Open" : sel >= RESTART ? "Open" : "Change");
+    ui::footer(g, "Choose", sel == FLIP || sel == CLICKS ? "On or off" : sel == SYNC ? "Do it" : sel >= UNITS ? "Open" : "Change");
   }
   static String clock() { time_t t = time(nullptr); struct tm m; localtime_r(&t, &m); char b[12]; snprintf(b, sizeof b, "%d:%02d %s", m.tm_hour % 12 ? m.tm_hour % 12 : 12, m.tm_min, m.tm_hour < 12 ? "AM" : "PM"); return b; }
 
@@ -291,7 +318,7 @@ struct SettingsApp : App {
   }
   void askDraw(TFT_eSprite& g) {
     static const char* const Q[] = {"Restart now?", "Turn it off completely?", "Start afresh?"};
-    static const char* const E[] = {"It takes about three seconds.", "Only plugging in USB starts it again.", "Brightness, sound, lights and sleep go back. Your cards, remotes and apps stay."};
+    static const char* const E[] = {"It takes about three seconds.", "Only plugging in USB starts it again.", "Screen, sound, lights, sleep and units reset. Your cards, remotes and apps stay."};
     static const char* const YES[] = {"Yes, restart", "Yes, turn it off", "Yes, but keep my Wi-Fi", "Yes, and forget my Wi-Fi"};
     int k = ask - RESTART, n = ask == RESET ? 3 : 2;
     ui::header(g, label(ask), k ? col::bad : color);
@@ -308,6 +335,12 @@ struct SettingsApp : App {
   void draw(TFT_eSprite& g) override {
     if (page == LIST) listDraw(g);
     if (page == EDIT) editDraw(g);
+    if (page == UNITS_PAGE) {
+      ui::header(g, "Units", color);
+      units.draw(g, color);
+      ui::text(g, "By app keeps the app's own choice", SCREEN_W / 2, 132, col::dim, 0, ui::C);
+      ui::footer(g, "Choose", "Change");
+    }
     if (page == ABOUT_PAGE) aboutDraw(g);
     if (page == ASK) askDraw(g);
   }
@@ -390,8 +423,8 @@ struct SettingsApp : App {
     return true;
   }
   bool demoPage(int n) {
-    static const uint8_t WHAT[] = {BRIGHT, LEDS, VOLUME, SLEEP, ZONE, ABOUT, RESTART, OFF, RESET, BRIGHT, CLICKS, OFF};
-    if (n < 1 || n > 12) { cmd::error("demo 1 to 12"); return true; }
+    static const uint8_t WHAT[] = {BRIGHT, LEDS, VOLUME, SLEEP, ZONE, ABOUT, RESTART, OFF, RESET, BRIGHT, CLICKS, OFF, UNITS};
+    if (n < 1 || n > 13) { cmd::error("demo 1 to 13"); return true; }
     endDemo();  // first, or it would undo to settings that were never kept
     if (page == EDIT) undo();
     demo = true;
@@ -401,6 +434,7 @@ struct SettingsApp : App {
     fake.ssid = "Home";
     sel = WHAT[n - 1];
     page = n <= 5 ? EDIT : n == 6 ? ABOUT_PAGE : n <= 9 ? ASK : LIST;
+    if (sel == UNITS) { fake.units.choice[Units::Temperature] = Units::Metric; unitRows(); page = UNITS_PAGE; }
     ask = sel;
     choice = n == 9 ? 1 : 0;
     scroll = max(0, rowY(sel) - 60);
@@ -408,7 +442,7 @@ struct SettingsApp : App {
     noteActivity();
     JsonDocument d;
     d["ok"] = true;
-    d["pages"] = 12;
+    d["pages"] = 13;
     cmd::reply(d);
     return true;
   }

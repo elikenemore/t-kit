@@ -65,10 +65,13 @@ String ago(uint32_t at) {
 String readingText(const decode::Reading& r) {
   String s;
   auto add = [&](const String& x) { s += (s.length() ? ", " : "") + x; };
-  if (!isnan(r.tempC)) add(String(r.tempC * 1.8f + 32, 0) + " F");
+  const Units& u = settings.units;
+  if (!isnan(r.tempC)) add(String(u.temperature(r.tempC), 0) + (u.celsius() ? " C" : " F"));
   if (!isnan(r.humidity)) add(String((int)r.humidity) + " %");
-  if (!isnan(r.kPa)) add(String(r.kPa * 0.145038f, 0) + " psi");
-  if (!isnan(r.rainMm)) add(String(r.rainMm, 1) + " mm rain");
+  if (!isnan(r.kPa)) add(String(u.tire(r.kPa), u.bar() ? 1 : 0) + (u.bar() ? " bar" : " psi"));
+  if (!isnan(r.rainMm)) add(String(u.rain(r.rainMm, true), u.mm(true) ? 1 : 2) + (u.mm(true) ? " mm rain" : " in rain"));
+  if (!isnan(r.windKmh)) add(String(u.wind(r.windKmh, true), 0) + (u.kmh(true) ? " km/h" : " mph"));
+  if (!isnan(r.hPa)) add(String(u.air(r.hPa, true), u.bar(true) ? 0 : 2) + (u.bar(true) ? " hPa" : " inHg"));
   if (r.open >= 0) add(r.kind == decode::Reading::MOTION ? (r.open ? "motion" : "still") : r.open ? "open" : "closed");
   if (r.lowBattery == 1) add("battery low");
   return s.length() ? s : String("heard");

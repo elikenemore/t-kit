@@ -504,7 +504,7 @@ struct BleApp : App, NimBLEScanCallbacks {
   }
   static String note(const Dev& d) {  // the short value in lists
     if (d.f.tag.make) return d.f.tag.away == 1 ? "alone" : "";
-    if (d.f.climate.ok && !isnan(d.f.climate.c)) return String(d.f.climate.c * 1.8f + 32, 0) + " F";
+    if (d.f.climate.ok && !isnan(d.f.climate.c)) return String(settings.units.temperature(d.f.climate.c), 0) + (settings.units.celsius() ? " C" : " F");
     const int b = ble::battery(d.f);
     return b >= 0 ? String(b) + "%" : String();
   }
@@ -599,12 +599,32 @@ struct BleApp : App, NimBLEScanCallbacks {
     }
   }
   static bool locked(const Row& r) { return r.rc == 0x105 || r.rc == 0x108 || r.rc == 0x10F; }
+  static float displayed(uint16_t id, float v) {
+    if (id == 0x2A6E || id == 0x2A1C) return settings.units.temperature(v, true);
+    if (id == 0x2A6D) return settings.units.air(v, true);
+    return v;
+  }
+  static const char* displayUnit(uint16_t id) {
+    if (id == 0x2A6E || id == 0x2A1C) return settings.units.celsius(true) ? "C" : "F";
+    if (id == 0x2A6D) return settings.units.bar(true) ? "hPa" : "inHg";
+    return valueUnit(id);
+  }
+  static bool readingText(const Row& r, char* b, size_t size) {
+    if (r.id == 0x2A6E || r.id == 0x2A1C || r.id == 0x2A6D) {
+      float v = valueNumber(r.id, r.v, r.n);
+      if (!isnan(v)) {
+        snprintf(b, size, "%.1f %s", displayed(r.id, v), displayUnit(r.id));
+        return true;
+      }
+    }
+    return valueText(r.id, r.v, r.n, b, size);
+  }
   static String said(const Row& r) {
     if (locked(r)) return "only when paired";
     if (r.rc > 0) return "not given";
     if (r.rc < 0) return r.push ? "sent on change" : "takes orders";
     char b[72];
-    valueText(r.id, r.v, r.n, b, sizeof b);
+    readingText(r, b, sizeof b);
     return b;
   }
   void watch() {
@@ -810,7 +830,12 @@ struct BleApp : App, NimBLEScanCallbacks {
     if ((f.pods.ok && !f.pods.single) || (!f.pods.ok && (f.buds[0] != NONE || f.buds[1] != NONE))) { earbuds(g, f); return; }
     if (f.climate.ok) {
       const bool warm = !isnan(f.climate.c), damp = !isnan(f.climate.rh);
-      if (warm) ui::stat(g, 6, 30, 150, 58, "TEMPERATURE", String(f.climate.c * 1.8f + 32, 1), "F  " + String(f.climate.c, 1) + " C", col::text);
+      if (warm) {
+        const Units& u = settings.units;
+        String label = u.celsius() ? "C" : "F";
+        if (u.choice[Units::Temperature] == Units::App) label += "  " + String(f.climate.c, 1) + " C";
+        ui::stat(g, 6, 30, 150, 58, "TEMPERATURE", String(u.temperature(f.climate.c), 1), label, col::text);
+      }
       if (damp) {
         ui::stat(g, 162, 30, 152, 58, "HUMIDITY", String(f.climate.rh, 0), "%", col::text);
         ui::bar(g, 224, 66, 82, 7, f.climate.rh / 100, rgb(56, 189, 248));
@@ -1045,9 +1070,9 @@ struct BleApp : App, NimBLEScanCallbacks {
     if (!isnan(v)) {
       badge(g, 34, 54, 20, {l.icon, l.color}, r.id == 0x2A19 ? (int)v : -1);
       const bool fine = r.id == 0x2A6E || r.id == 0x2A6F || r.id == 0x2A6D || r.id == 0x2A1C || r.id == 0x2A9D;
-      const int w = ui::text(g, String(v, fine ? 1 : 0), 68, 38, col::text, 3);
-      String unit = valueUnit(r.id);
-      if (unit == "C") unit = "C,  " + String(v * 1.8f + 32, 1) + " F";
+      const int w = ui::text(g, String(displayed(r.id, v), fine ? 1 : 0), 68, 38, col::text, 3);
+      String unit = displayUnit(r.id);
+      if (unit == "C" && settings.units.choice[Units::Temperature] == Units::App) unit = "C,  " + String(settings.units.temperature(v), 1) + " F";
       ui::text(g, unit, 76 + w, 46, col::dim);
       const ui::Trace& t = big->value;
       float lo = v, hi = v;
@@ -1055,7 +1080,7 @@ struct BleApp : App, NimBLEScanCallbacks {
       const float room = max(1.0f, (hi - lo) * 0.2f);
       valueLine(g, t, lo - room, hi + room, l.color);
       if (hi > lo) for (int i = 0; i < 2; i++) {  // the scale, on a plate because the line runs under it
-        const String s = String(i ? lo : hi, fine ? 1 : 0);
+        const String s = String(displayed(r.id, i ? lo : hi), fine ? 1 : 0);
         const int w = ui::textW(g, s, 0) + 6, y = i ? 119 : 83;
         g.fillRect(9, y, w, 12, col::panel);
         ui::text(g, s, 12, y + 2, col::dim, 0);
@@ -1266,7 +1291,7 @@ struct BleApp : App, NimBLEScanCallbacks {
         v["name"] = k ? String(k) : String(r.uuid).substring(0, r.id ? 6 : 13);
         v["of"] = s ? String(s->name) : String(r.home).substring(0, r.svc ? 6 : 13);
         char b[72];
-        if (!r.rc && valueText(r.id, r.v, r.n, b, sizeof b)) v["value"] = b;
+        if (!r.rc && readingText(r, b, sizeof b)) v["value"] = b;
         else if (!r.rc) v["hex"] = hex(r.v, r.n, 16);
         else v["note"] = said(r);
         if (r.live) v["live"] = true;

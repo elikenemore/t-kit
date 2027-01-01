@@ -9,6 +9,7 @@
 #include <functional>
 #include <vector>
 #include "board.h"
+#include "units.h"
 using fs::File;  // TFT_eSPI hides the global one
 
 #define FW_NAME "T-Kit"
@@ -222,6 +223,7 @@ bool save(const char* path, const JsonDocument& doc); // written to a temp file 
 
 // ---------------------------------------------------------------- settings (NVS)
 struct Settings {
+  Units units;
   uint8_t brightness = 12;  // 1..16
   uint8_t ledLevel = 60;    // 0..255
   uint8_t volume = 4;       // 0..10

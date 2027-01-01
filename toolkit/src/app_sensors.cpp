@@ -12,27 +12,43 @@ using decode::Reading;
 
 // ================================================================ measured things and their units
 enum Q : uint8_t { TEMP, HUMID, TIRE, RAINED, WIND, AIR, NONE };
-bool metric = false;  // C, bar, mm. Else F, psi, inches
+bool metric = false;  // local choice for dimensions set to By app
+const Units& units = settings.units;
 
 float shown(Q q, float v) {
-  if (metric) return q == TIRE ? v / 100 : v;
   switch (q) {
-    case TEMP: return v * 1.8f + 32;
-    case TIRE: return v / 6.8948f;
-    case RAINED: return v / 25.4f;
-    case WIND: return v / 1.6093f;
-    case AIR: return v / 33.8639f;
+    case TEMP: return units.temperature(v, metric);
+    case TIRE: return units.tire(v, metric);
+    case RAINED: return units.rain(v, metric);
+    case WIND: return units.wind(v, metric);
+    case AIR: return units.air(v, metric);
     default: return v;
   }
 }
-float stored(Q q, float v) { return q == TEMP ? (metric ? v : (v - 32) / 1.8f) : metric ? v * 100 : v * 6.8948f; }  // the way back, for limits
+float stored(Q q, float v) { return q == TEMP ? units.toC(v, metric) : units.toKPa(v, metric); }
 const char* unit(Q q) {
-  static const char* const US[] = {"F", "%", "psi", "in", "mph", "inHg", ""}, *const SI[] = {"C", "%", "bar", "mm", "km/h", "hPa", ""};
-  return (metric ? SI : US)[q];
+  switch (q) {
+    case TEMP: return units.celsius(metric) ? "C" : "F";
+    case HUMID: return "%";
+    case TIRE: return units.bar(metric) ? "bar" : "psi";
+    case RAINED: return units.mm(metric) ? "mm" : "in";
+    case WIND: return units.kmh(metric) ? "km/h" : "mph";
+    case AIR: return units.bar(metric) ? "hPa" : "inHg";
+    default: return "";
+  }
+}
+int digitsFor(Q q) {
+  switch (q) {
+    case TEMP: return 1;
+    case TIRE: return units.bar(metric) ? 1 : 0;
+    case RAINED: return units.mm(metric) ? 1 : 2;
+    case AIR: return units.bar(metric) ? 0 : 2;
+    default: return 0;
+  }
 }
 String num(Q q, float v) {
   if (isnan(v)) return "--";
-  int digits = q == TEMP ? 1 : q == TIRE ? metric : q == RAINED ? (metric ? 1 : 2) : q == AIR ? (metric ? 0 : 2) : 0;
+  int digits = digitsFor(q);
   String s(shown(q, v), digits);
   return s == "-0.0" ? String("0.0") : s;
 }
@@ -721,12 +737,13 @@ struct SensorsApp : App {
     add(NAME, "Name", s.name[0] ? String(s.name) : String("give it one"));
     if (s.event()) add(ON_OPEN, s.r.kind == Reading::DOOR ? "Alarm when it opens" : s.r.kind == Reading::MOTION ? "Alarm when someone moves" : "Alarm when it goes off", s.onOpen ? "On" : "Off");
     Q q = s.mainQ();
-    auto limit = [&](int which, float v) { return editing == which ? "< " + String(editV, q == TIRE && metric ? 1 : 0) + " " + unit(q) + " >" : isnan(v) ? String("Off") : String(shown(q, v), q == TIRE && metric ? 1 : 0) + " " + unit(q); };
+    int digits = q == TIRE ? digitsFor(q) : 0;
+    auto limit = [&](int which, float v) { return editing == which ? "< " + String(editV, digits) + " " + unit(q) + " >" : isnan(v) ? String("Off") : String(shown(q, v), digits) + " " + unit(q); };
     if (q == TEMP || q == TIRE) add(BELOW, q == TEMP ? "Alarm if colder than" : "Alarm if below", limit(0, s.below), editing == 0 ? color : col::text);
     if (q == TEMP) add(ABOVE, "Alarm if warmer than", limit(1, s.above), editing == 1 ? color : col::text);
     if (s.alarmed()) add(TRY, "Try the alarm", "");
     add(ON_DESK, "Show in desk view", s.desk ? "Yes" : "No");
-    add(UNITS, "Units", metric ? "C, bar, mm" : "F, psi, inches");
+    add(UNITS, units.pack() ? "Local units" : "Units", metric ? "Metric" : "US");
     add(FORGET, "Forget this sensor", "", col::bad);
     opts.sel = min(keep, (int)opts.items.size() - 1);
   }
@@ -744,7 +761,7 @@ struct SensorsApp : App {
     Q q = s.mainQ();
     if (editing >= 0) {
       float& limit = editing ? s.above : s.below;
-      if (in.turn) { editV += in.turn * (q == TIRE && metric ? 0.1f : 1); sfx::tick(); }
+      if (in.turn) { editV += in.turn * (q == TIRE && units.bar(metric) ? 0.1f : 1); sfx::tick(); }
       if (in.click || in.hold) {
         limit = in.hold ? NAN : stored(q, editV);
         s.rang = false;
@@ -766,11 +783,22 @@ struct SensorsApp : App {
         save();
         ui::toast(s.onOpen ? "On while Sensors is open. Stays on " + String(BANDS[s.band].label) : String("Alarm off"), col::good, 2600);
         break;
-      case BELOW: editing = 0; editV = roundf(isnan(s.below) ? q == TIRE ? (metric ? 19 : 28) : metric ? 2 : 36 : shown(q, s.below) * (q == TIRE && metric ? 10 : 1)) / (q == TIRE && metric ? 10 : 1); break;
-      case ABOVE: editing = 1; editV = roundf(isnan(s.above) ? (metric ? 28 : 82) : shown(q, s.above)); break;
+      case BELOW: {
+        editing = 0;
+        float scale = q == TIRE && units.bar(metric) ? 10 : 1;
+        if (!isnan(s.below)) editV = roundf(shown(q, s.below) * scale) / scale;
+        else if (q == TIRE) editV = units.bar(metric) ? 1.9f : 28;
+        else editV = units.celsius(metric) ? 2 : 36;
+        break;
+      }
+      case ABOVE: editing = 1; editV = roundf(isnan(s.above) ? (units.celsius(metric) ? 28 : 82) : shown(q, s.above)); break;
       case TRY: ring(cur, "Only a test"); return;
       case ON_DESK: s.desk = !s.desk; save(); break;
-      case UNITS: metric = !metric; save(); break;
+      case UNITS:
+        metric = !metric;
+        save();
+        if (units.pack()) ui::toast("Settings > Units takes priority", color);
+        break;
       case FORGET: s.used = false; save(); page = LIST; sel = 0; ui::toast("Forgotten"); return;
     }
     fillOptions();
@@ -1152,6 +1180,7 @@ struct SensorsApp : App {
     f("rainMm", s.r.rainMm, 1);
     f("hPa", s.r.hPa, 1);
     f("tirePsi", s.r.kPa / 6.8948f, 1);
+    if (units.bar(metric)) f("tireBar", shown(TIRE, s.r.kPa), 1);
     if (s.r.open >= 0) o[s.r.kind == Reading::DOOR ? "open" : "active"] = s.r.open == 1;
     if (s.r.lowBattery >= 0) o["lowBattery"] = s.r.lowBattery == 1;
     f("dbm", s.dbm, 0);
@@ -1162,11 +1191,18 @@ struct SensorsApp : App {
     f("alarmBelow", isnan(s.below) ? NAN : shown(s.mainQ(), s.below), 1);
     f("alarmAbove", isnan(s.above) ? NAN : shown(s.mainQ(), s.above), 1);
   }
+  void tellUnits(JsonDocument& j) const {
+    j["units"] = unit(TEMP);
+    j["pressureUnit"] = unit(TIRE);
+    j["windUnit"] = unit(WIND);
+    j["rainUnit"] = unit(RAINED);
+  }
   void tellAll(const char* what, int slot) {
     if (demo || !cmd::listening()) return;
     JsonDocument j;
     j["event"] = "sensors";
     j["what"] = what;
+    tellUnits(j);
     if (!strcmp(what, "alarm")) j["text"] = alarmText;
     tell(j["sensor"].to<JsonObject>(), slot);
     cmd::event(j);
@@ -1198,7 +1234,7 @@ struct SensorsApp : App {
     JsonDocument j;
     if (verb == "list") {
       where(j);
-      j["units"] = metric ? "C" : "F";
+      tellUnits(j);
       JsonArray a = j["sensors"].to<JsonArray>();
       uint8_t o[MAX];
       int n = order(o);
@@ -1214,7 +1250,8 @@ struct SensorsApp : App {
       j["firstAgoS"] = s.h.n ? (millis() - s.h.from) / 1000 : 0;
       j["value"] = qName(s.mainQ());
       JsonArray a = j["points"].to<JsonArray>();
-      for (int i = 0; i < s.h.n; i++) if (isnan(s.h.a[i])) a.add(nullptr); else a.add(serialized(String(shown(s.mainQ(), s.h.a[i]), 1)));
+      int digits = max(1, digitsFor(s.mainQ()));
+      for (int i = 0; i < s.h.n; i++) if (isnan(s.h.a[i])) a.add(nullptr); else a.add(serialized(String(shown(s.mainQ(), s.h.a[i]), digits)));
       j["unit"] = unit(s.mainQ());
       JsonArray c = j["changes"].to<JsonArray>();
       for (int i = 0; i < s.changeN; i++) { JsonObject e = c.add<JsonObject>(); e["open"] = s.changes[i].open; e["agoS"] = (millis() - s.changes[i].at) / 1000; }

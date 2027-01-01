@@ -95,18 +95,16 @@ const TvBrand TV_BRANDS[] = {
 
 // ---------------------------------------------------------------- air conditioners
 // An air conditioner remote sends everything at once: on or off, mode, temperature, fan.
-struct Ac {
+struct Ac : Setpoint {
   int type = UNKNOWN;
-  bool on = false, f = true;
-  int temp = 72;  // in the unit that is shown
+  bool on = false;
+  String temperature() const { return String(shown(settings.units)) + (showF(settings.units) ? " F" : " C"); }
   stdAc::opmode_t mode = stdAc::opmode_t::kCool;
   stdAc::fanspeed_t fan = stdAc::fanspeed_t::kAuto;
   uint64_t value = 0;          // the message of the real remote, if it was learned:
   std::vector<uint8_t> state;  // details we do not show, such as the exact model, are kept from it
   bool learned() const { return value || state.size(); }
 };
-int lowest(const Ac& a) { return a.f ? 60 : 16; }
-int highest(const Ac& a) { return a.f ? 86 : 30; }
 const char* const MODES[] = {"Auto", "Cool", "Heat", "Dry", "Fan"};
 const char* const FANS[] = {"Auto", "Low", "Medium", "High"};
 const stdAc::fanspeed_t FAN_OF[] = {stdAc::fanspeed_t::kAuto, stdAc::fanspeed_t::kLow, stdAc::fanspeed_t::kMedium, stdAc::fanspeed_t::kHigh};
@@ -119,7 +117,7 @@ int fanIndex(stdAc::fanspeed_t f) {
   }
 }
 String acWords(const Ac& a) {
-  return String(a.on ? "On, " : "Off, ") + MODES[constrain((int)a.mode, 0, 4)] + ", " + a.temp + (a.f ? " F" : " C") + ", fan " + String(FANS[fanIndex(a.fan)]);
+  return String(a.on ? "On, " : "Off, ") + MODES[constrain((int)a.mode, 0, 4)] + ", " + a.temperature() + ", fan " + String(FANS[fanIndex(a.fan)]);
 }
 
 #define IR_HAS(name, call) \
@@ -263,7 +261,7 @@ bool acRead(const decode_results& r, Ac& a) {
   a.on = s.power;
   a.mode = s.mode < stdAc::opmode_t::kAuto ? stdAc::opmode_t::kCool : s.mode;
   a.fan = FAN_OF[fanIndex(s.fanspeed)];
-  a.temp = constrain((int)lroundf(s.celsius ? s.degrees * 1.8f + 32 : s.degrees), lowest(a), highest(a));
+  a.temp = constrain((int)lroundf(s.celsius ? s.degrees * 1.8f + 32 : s.degrees), Ac::low(a.f), Ac::high(a.f));
   bool bare = r.decode_type == COOLIX || r.decode_type == TRANSCOLD || r.decode_type == FUJITSU_AC || r.decode_type == LG || r.decode_type == LG2;
   if (bare && !a.on) { a.temp = 72; a.mode = stdAc::opmode_t::kCool; }  // their off message says only that
   if (hasACState(r.decode_type)) a.state.assign(r.state, r.state + min<int>(r.bits / 8, kStateSizeMax));
@@ -554,9 +552,10 @@ struct IrApp : App {
         if (!acBuilder(m.ac.type)) continue;
         m.ac.on = a["on"] | false;
         m.ac.f = a["f"] | true;
+        m.ac.localF = a["localF"] | m.ac.f;
         m.ac.mode = (stdAc::opmode_t)constrain(a["m"] | 1, 0, 4);
         m.ac.fan = FAN_OF[constrain(a["w"] | 0, 0, 3)];
-        m.ac.temp = constrain(a["d"] | 72, lowest(m.ac), highest(m.ac));
+        m.ac.temp = constrain(a["d"] | 72, Ac::low(m.ac.f), Ac::high(m.ac.f));
         m.ac.value = strtoull(a["v"] | "0", nullptr, 16);
         bytesFrom(a["s"] | "", m.ac.state);
       } else for (JsonObject k : o["k"].as<JsonArray>()) if (m.keys.size() < MAX_KEYS) m.keys.push_back(keyFrom(k));
@@ -582,6 +581,7 @@ struct IrApp : App {
       else if (m.kind == COOLER) {
         JsonObject a = o["a"].to<JsonObject>();
         a["t"] = typeName(m.ac.type); a["on"] = m.ac.on; a["f"] = m.ac.f; a["d"] = m.ac.temp; a["m"] = (int)m.ac.mode; a["w"] = fanIndex(m.ac.fan);
+        if (m.ac.localF != m.ac.f) a["localF"] = m.ac.localF;
         if (m.ac.state.size()) a["s"] = bytesTo(m.ac.state);
         else if (m.ac.value) a["v"] = hex(m.ac.value);
       } else for (auto& k : m.keys) keyTo(k, o["k"].add<JsonObject>());
@@ -946,7 +946,7 @@ struct IrApp : App {
   }
   static String kindWords(const Remote& m) {
     if (m.kind == TV) return FAMS[m.fam].name;
-    if (m.kind == COOLER) return String(m.ac.on ? "On, " : "Off, ") + m.ac.temp + (m.ac.f ? " F" : " C");
+    if (m.kind == COOLER) return String(m.ac.on ? "On, " : "Off, ") + m.ac.temperature();
     return String(m.keys.size()) + (m.keys.size() == 1 ? " button" : " buttons");
   }
   void go(Page p) {
@@ -1024,7 +1024,7 @@ struct IrApp : App {
         if (m.kind != LEARNED) row(2, "Turn off in ...", "timer", Icon::Clock);
         row(3, "Opens first", cur == fav ? "yes" : "no", Icon::Star);
         if (canAim(m)) row(8, "Aim helper", "", Icon::Light);
-        if (m.kind == COOLER) row(4, "Degrees", m.ac.f ? "Fahrenheit" : "Celsius", Icon::Sensor);
+        if (m.kind == COOLER) row(4, settings.units.choice[Units::Temperature] == Units::App ? "Degrees" : "Local degrees", m.ac.localF ? "Fahrenheit" : "Celsius", Icon::Sensor);
         if (m.kind == COOLER) row(7, "Right now it is", m.ac.on ? "on" : "off", Icon::Gear);
         row(5, "Rename", "", Icon::Keyboard);
         row(6, "Delete", "", Icon::COUNT, col::bad);
@@ -1336,10 +1336,10 @@ struct IrApp : App {
           case 3: fav = fav == cur ? -1 : cur; save(); list.setValue(c, fav == cur ? "yes" : "no"); sfx::tick(); break;
           case 4: {
             Ac& a = remotes[cur].ac;
-            a.f = !a.f;
-            a.temp = constrain((int)lroundf(a.f ? a.temp * 1.8f + 32 : (a.temp - 32) / 1.8f), lowest(a), highest(a));
+            a.localF = !a.localF;
             save();
-            list.setValue(c, a.f ? "Fahrenheit" : "Celsius");
+            list.setValue(c, a.localF ? "Fahrenheit" : "Celsius");
+            if (settings.units.choice[Units::Temperature] != Units::App) ui::toast("Settings > Units takes priority", color);
             break;
           }
           case 7: remotes[cur].ac.on = !remotes[cur].ac.on; save(); list.setValue(c, remotes[cur].ac.on ? "on" : "off"); sfx::tick(); break;  // only corrects the picture
@@ -1429,7 +1429,7 @@ struct IrApp : App {
     Ac& a = remotes[cur].ac;
     if (in.turn) {
       if (!acWaiting) acWas = a.on;
-      if (part == 0) a.temp = constrain(a.temp + in.turn, lowest(a), highest(a));
+      if (part == 0) a.set(a.shown(settings.units) + in.turn, settings.units);
       else if (part == 1) a.mode = (stdAc::opmode_t)constrain((int)a.mode + in.turn, 0, 4);
       else a.fan = FAN_OF[constrain(fanIndex(a.fan) + in.turn, 0, 3)];
       sfx::tick();
@@ -1651,7 +1651,7 @@ struct IrApp : App {
     drawTarget(g, 68, 70);
     int n = tries.size();
     ui::text(g, n > 1 ? "Code " + String(attempt + 1) + " of " + n : String("One code"), 138, 27, col::text, 3);
-    String send = String("Send ") + (cooling ? "on, cool, 72 F" : BTN[testBtn()]);
+    String send = cooling ? "Send on, cool, " + testAc().temperature() : String("Send ") + BTN[testBtn()];
     if (!tested) ui::paragraph(g, "Point the top edge right at the " + String(cooling ? "air conditioner" : testBtn() == B_HOME ? "box" : "TV, switched on") + ". The light is narrow.", 138, 58, 174, 3, col::dim);
     else {
       int l = ui::paragraph(g, cooling ? "Did it beep or start to run?" : testBtn() == B_HOME ? "Did the home screen open?" : "Did the volume change?", 138, 58, 174, 2, col::text);
@@ -1775,9 +1775,11 @@ struct IrApp : App {
     const Ac& a = remotes[cur].ac;
     uint16_t mc = modeColor(a.mode), tone = a.on ? mc : col::line;
     ui::header(g, remotes[cur].name, color);
-    ui::ease(needle, (a.temp - lowest(a)) / (float)(highest(a) - lowest(a)), 70);
+    bool f = a.showF(settings.units);
+    int temp = a.shown(settings.units);
+    ui::ease(needle, (temp - Ac::low(f)) / (float)(Ac::high(f) - Ac::low(f)), 70);
     const int cx = 74, cy = 91;
-    ui::gauge(g, cx, cy, 58, 10, needle, tone, String(a.temp), a.f ? "degrees F" : "degrees C");
+    ui::gauge(g, cx, cy, 58, 10, needle, tone, String(temp), f ? "degrees F" : "degrees C");
     if (part == 0) {  // the knob moves the number
       glyph(g, LEFT, cx - 38, cy, col::text, col::bg);
       glyph(g, RIGHT, cx + 38, cy, col::text, col::bg);
@@ -2122,7 +2124,7 @@ struct IrApp : App {
     b.trim();
   }
   static void acInto(const Remote& m, JsonObject o) {
-    o["on"] = m.ac.on; o["degrees"] = m.ac.temp; o["unit"] = m.ac.f ? "F" : "C";
+    o["on"] = m.ac.on; o["degrees"] = m.ac.shown(settings.units); o["unit"] = m.ac.showF(settings.units) ? "F" : "C";
     o["mode"] = MODES[constrain((int)m.ac.mode, 0, 4)]; o["fan"] = FANS[fanIndex(m.ac.fan)];
     o["type"] = typeName(m.ac.type);
   }
@@ -2243,6 +2245,8 @@ struct IrApp : App {
       if (i < 0) { cmd::error("no air conditioner of that name. ir list shows them, ir addac adds one"); return true; }
       if (!ready()) { cmd::error("still sending the last ones, try again in a second"); return true; }
       Ac want = remotes[i].ac;
+      bool fahrenheit = want.showF(settings.units);
+      int low = Ac::low(fahrenheit), high = Ac::high(fahrenheit);
       bool was = want.on, named = false;
       String rest = args.substring(cut);
       rest.trim();
@@ -2253,10 +2257,10 @@ struct IrApp : App {
         w = a;
         bool known = false;
         if (w == "on" || w == "off") { want.on = w == "on"; known = named = true; }
-        if (isdigit(w[0])) { int t = w.toInt(); if (t >= lowest(want) && t <= highest(want)) { want.temp = t; known = true; } }
+        if (isdigit(w[0])) { int t = w.toInt(); if (t >= low && t <= high) { want.set(t, settings.units); known = true; } }
         for (int m = 0; m < 5; m++) { String n = MODES[m]; n.toLowerCase(); if (w == n) { want.mode = (stdAc::opmode_t)m; known = true; } }
         for (int f = 0; f < 4; f++) { String n = String("fan:") + FANS[f]; n.toLowerCase(); if (w == n) { want.fan = FAN_OF[f]; known = true; } }
-        if (!known) { cmd::error("cannot use " + w + ". Degrees go from " + lowest(want) + " to " + highest(want)); return true; }
+        if (!known) { cmd::error("cannot use " + w + ". Degrees go from " + low + " to " + high + (fahrenheit ? " F" : " C")); return true; }
       }
       bool sent = cut < (int)args.length() && (want.on || named);
       if (cut < (int)args.length()) { remotes[i].ac = want; save(); if (isOpen(this) && page == MAIN) go(MAIN); }
