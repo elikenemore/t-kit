@@ -561,13 +561,14 @@ struct ClockApp : App {
     w.at = millis() | 1;
     wx = w;
   }
-  int temp(float c) const { return lroundf(place.f ? c * 1.8f + 32 : c); }
+  int temp(float c) const { return lroundf(settings.units.temperature(c, !place.f)); }
+  const char* degreeUnit() const { return settings.units.celsius(!place.f) ? "C" : "F"; }
   void weatherJson(JsonObject o) const {
     o["town"] = place.name;
     if (!wx.at) return;
     o["temp"] = temp(wx.now);
     o["feels"] = temp(wx.feels);
-    o["unit"] = place.f ? "F" : "C";
+    o["unit"] = degreeUnit();
     o["sky"] = skyName(wx.code);
     o["windKmh"] = lroundf(wx.wind);
     for (int i = 0; i < wx.days; i++) { JsonObject d = o["days"].add<JsonObject>(); d["day"] = DAY[wx.d[i].wd]; d["sky"] = skyName(wx.d[i].code); d["high"] = temp(wx.d[i].hi); d["low"] = temp(wx.d[i].lo); d["rain"] = wx.d[i].rain; }
@@ -643,7 +644,12 @@ struct ClockApp : App {
       case EDIT: editLoop(in); break;
       case WEATHER:
         if (in.click) askTown();
-        if (in.hold && place.name.length()) { place.f = !place.f; unsaved = true; }
+        if (in.hold && place.name.length()) {
+          if (settings.units.choice[Units::Temperature] == Units::App || settings.units.choice[Units::Wind] == Units::App) {
+            place.f = !place.f;
+            unsaved = true;
+          } else ui::toast("Change in Settings > Units", color);
+        }
         break;
       case TOWNS: {
         int c = townList.handle(in);
@@ -1102,9 +1108,9 @@ struct ClockApp : App {
     f.draw(g, String(abs(v)), x + fw / 2, 34, col::text);
     g.drawCircle(x + fw + 6, 38, 3, col::text);
     g.drawCircle(x + fw + 6, 38, 4, col::text);
-    ui::text(g, place.f ? "F" : "C", x + fw + 15, 34, col::dim);
+    ui::text(g, degreeUnit(), x + fw + 15, 34, col::dim);
     ui::text(g, ui::fit(g, skyName(wx.code), 88), 76, 71, col::text);
-    ui::text(g, "wind " + String(lroundf(place.f ? wx.wind * 0.621f : wx.wind)) + (place.f ? " mph" : " km/h"), 76, 88, col::dim, 0);
+    ui::text(g, "wind " + String(lroundf(settings.units.wind(wx.wind, !place.f))) + (settings.units.kmh(!place.f) ? " km/h" : " mph"), 76, 88, col::dim, 0);
     // the next 24 hours: temperature as a line, chance of rain as bars
     const int gx = 166, gy = 28, gw = 146, gh = 66;
     g.fillRoundRect(gx, gy, gw, gh, 5, col::panel);
@@ -1133,7 +1139,9 @@ struct ClockApp : App {
       degText(g, temp(d.hi), x + 5, y + 33, col::text);
       degText(g, temp(d.lo), x + w - 4, y + 33, col::dim, 1, ui::R);
     }
-    ui::footer(g, "", "Other town", "Back", place.f ? "Celsius" : "Fahrenheit");
+    const char* action = settings.units.choice[Units::Temperature] == Units::App ? (place.f ? "Celsius" : "Fahrenheit")
+                       : settings.units.choice[Units::Wind] == Units::App ? (place.f ? "km/h" : "mph") : "Units";
+    ui::footer(g, "", "Other town", "Back", action);
   }
   void townsDraw(TFT_eSprite& g) {
     ui::header(g, "Which one?", color);

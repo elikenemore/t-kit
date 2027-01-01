@@ -100,7 +100,13 @@ If the port does not show up, hold the knob down while you plug the cable in. To
 | **Games** | Six games made for a knob |
 | **Pranks** | A joke Bluetooth device, hidden noises, a TV remote with a mind of its own |
 | **Battery** | Charge, health, use over time |
-| **Settings** | Screen, sound, time, storage |
+| **Settings** | Screen, sound, time, units, storage |
+
+### Units
+
+In **Settings > Units**, click each row to cycle through **By app**, metric and US units. Set temperature (C or F), pressure (bar and hPa or psi and inHg), wind speed (km/h or mph) and rain (mm or inches) separately. For example, choose Celsius and keep your tire pressure in psi.
+
+**By app** keeps the existing choices in Sensors, Clock and each air conditioner remote. A global choice takes priority until you switch back to **By app**. Changing units does not change saved alarm thresholds or send anything to your air conditioner.
 
 ## Use it from your phone
 

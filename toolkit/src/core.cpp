@@ -292,6 +292,7 @@ static void loadSettings() {
   settings.sleepMin = p.getUChar("sleep", settings.sleepMin);
   settings.flip = p.getBool("flip", settings.flip);
   settings.clicks = p.getBool("clicks", settings.clicks);
+  settings.units.unpack(p.getUChar("units", 0));
   settings.ssid = p.getString("ssid", "");
   settings.pass = p.getString("pass", "");
   settings.user = p.getString("user", "");
@@ -308,6 +309,7 @@ void saveSettings() {
     p.putUChar("sleep", settings.sleepMin);
     p.putBool("flip", settings.flip);
     p.putBool("clicks", settings.clicks);
+    p.putUChar("units", settings.units.pack());
     p.putString("ssid", settings.ssid);
     p.putString("pass", settings.pass);
     p.putString("user", settings.user);
